@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>G15 Storage Test ONLY</title><link rel="stylesheet" href="diagnostic.css"></head>
+<body><h1>G15 global spent — STORAGE TEST ONLY</h1>
+<p>B権限・Owner・READは生成しません。自動実行・poll・resetはありません。</p>
+<p>新規診断拡張のDBは一度だけREADYになります。競合検証を先に行う場合、通常のClaimを押さず、このページを通常ウィンドウの別々の2タブで開きます。</p>
+<button id="status">状態 / commit readback</button>
+<button id="race">2タブ競合へ参加（20秒以内）</button>
+<button id="claim">単発claim / 重複拒否検証</button>
+<button id="unavailable">Unavailable → DENY control</button>
+<p>競合結果ONE_WINNERは最初のREADY状態でのみ判定可能。既にSPENTなら再試験しません。ACK喪失・timeoutはUNKNOWN_DENYで停止します。</p>
+<p>Worker再起動後の確認は「状態」だけを押し、incarnationの変化とSPENT readbackを確認してください。再claim・再install・DB削除で代用しません。</p>
+<h2>今回の応答</h2><pre id="output">NOT_TESTED</pre><h2>直前のincarnation（このタブ）</h2><pre id="previous">NOT_TESTED</pre>
+<script src="diagnostic.js" defer></script></body></html>

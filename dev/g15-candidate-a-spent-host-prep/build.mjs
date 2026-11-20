@@ -1,0 +1,27 @@
+import fs from'node:fs';import path from'node:path';import crypto from'node:crypto';import cp from'node:child_process';import vm from'node:vm';import{fileURLToPath}from'node:url';
+const dir=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(dir,'../..'),hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+const output=path.join(root,'build/g15-candidate-a-spent-host-prep-r2-20261116');if(fs.existsSync(output))throw Error('FRESH_BUILD_REQUIRED');
+const baseline=JSON.parse(fs.readFileSync(path.join(dir,'baseline.json')));
+if(hash(fs.readFileSync(path.join(root,'.git/index')))!==baseline.index||fs.readFileSync(path.join(root,'.git/HEAD'),'utf8').trim()!==baseline.ref||fs.readFileSync(path.join(root,'.git',baseline.ref.slice(5)),'utf8').trim()!==baseline.head)throw Error('BASELINE_DRIFT');
+const tests={};for(const[name,args]of[['red',['--red-real-db']],['green',[]]]){
+ const r=cp.spawnSync(process.execPath,[path.join(dir,'test.cjs'),...args],{cwd:root,encoding:'utf8',timeout:10000});
+ fs.writeFileSync(path.join(dir,name+'-audited.json'),r.stdout,{flag:'wx'});fs.writeFileSync(path.join(dir,name+'-audited-process.json'),JSON.stringify({exit:r.status,error:r.error?.message,stderr:r.stderr}),{flag:'wx'});
+ tests[name]={exit:r.status,report:JSON.parse(r.stdout)};
+}if(tests.red.exit!==1||tests.green.exit!==0)throw Error('TARGETED_TEST_GATE');
+const enginePath='dev/g15-candidate-a-l1-closure-v1/global-spent.cjs',engine=fs.readFileSync(path.join(root,enginePath),'utf8'),diagnostic=fs.readFileSync(path.join(dir,'diagnostic.cjs'),'utf8');
+const worker="'use strict';\n(()=>{\nconst createGlobalSpent=(()=>{const module={exports:{}};\n"+engine+"\nreturn module.exports.createGlobalSpent;})();\nconst installDiagnostic=(()=>{const module={exports:{}};\n"+diagnostic+"\nreturn module.exports.installDiagnostic;})();\ninstallDiagnostic(globalThis.chrome,globalThis.indexedDB,createGlobalSpent);\n})();\n";
+new vm.Script(worker);new vm.Script(fs.readFileSync(path.join(dir,'diagnostic.js'),'utf8'));
+if(!worker.includes(engine)||/\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon|executeScript)\s*\(/.test(worker))throw Error('ACQUISITION_OR_ENGINE_DRIFT');
+const product=JSON.parse(fs.readFileSync(path.join(root,'manifest.json')));
+const manifest={manifest_version:3,name:'LiveFlow G15 Spent STORAGE ONLY',version:product.version,description:'Isolated global spent diagnostic. No acquisition or B effects.',permissions:['storage'],incognito:'not_allowed',background:{service_worker:'worker.js'},action:{default_popup:'diagnostic.html'},content_security_policy:{extension_pages:"script-src 'self'; object-src 'none'; connect-src 'none'; img-src 'none'; style-src 'self'; default-src 'self'"}};
+if(manifest.permissions.some(x=>!product.permissions.includes(x))||manifest.content_scripts||manifest.host_permissions||manifest.externally_connectable)throw Error('PERMISSION_OR_ENTRY_EXPANSION');
+const configuration={id:'G15_CANDIDATE_A_SPENT_STORAGE_ONLY_V1',B_EFFECTS:0,S1:'DISABLED',acquisition:'NOT_PACKAGED',automaticProbes:false,reset:false,scope:'extension-origin native Worker IndexedDB, regular profile only',engineSource:enginePath,engineSha256:hash(engine),nameOnlyMapping:{from:'liveflow-candidate-a-dev-installation-once-v1',to:'liveflow-g15-spent-DIAGNOSTIC-ONLY-v1'},hostProof:'NOT_RUN'};
+const payload={'manifest.json':Buffer.from(JSON.stringify(manifest,null,2)+'\n'),'worker.js':Buffer.from(worker),'configuration.json':Buffer.from(JSON.stringify(configuration,null,2))};
+for(const name of['diagnostic.html','diagnostic.js','diagnostic.css','README.md'])payload[name]=fs.readFileSync(path.join(dir,name));
+const inputPaths=[enginePath,'manifest.json',...['diagnostic.cjs','diagnostic.html','diagnostic.js','diagnostic.css','README.md','test.cjs','build.mjs'].map(x=>'dev/g15-candidate-a-spent-host-prep/'+x)];
+const inputs=Object.fromEntries(inputPaths.sort().map(p=>[p,hash(fs.readFileSync(path.join(root,p)))]));
+const files=Object.fromEntries(Object.entries(payload).sort(([a],[b])=>a.localeCompare(b)).map(([p,b])=>[p,hash(b)]));
+const provenance={output,sourceHash:hash(JSON.stringify(inputs)),manifestHash:hash(payload['manifest.json']),buildHash:hash(JSON.stringify(files)),hashDefinition:'SHA256 of ordered JSON payload-path/SHA256 map; provenance.json excluded to avoid self-reference',inputs,files,configuration,tests:{green:{exit:tests.green.exit,counts:tests.green.report.counts},red:{exit:tests.red.exit,counts:tests.red.report.counts}},engineEmbeddedVerbatim:true,productFilesChanged:0};
+payload['provenance.json']=Buffer.from(JSON.stringify(provenance,null,2));fs.mkdirSync(output);for(const[name,b]of Object.entries(payload))fs.writeFileSync(path.join(output,name),b,{flag:'wx'});
+fs.writeFileSync(path.join(dir,'build-receipt-audited.json'),JSON.stringify(provenance,null,2),{flag:'wx'});
+console.log(JSON.stringify({output,sourceHash:provenance.sourceHash,manifestHash:provenance.manifestHash,buildHash:provenance.buildHash,files:Object.keys(payload).length,tests:provenance.tests}));
