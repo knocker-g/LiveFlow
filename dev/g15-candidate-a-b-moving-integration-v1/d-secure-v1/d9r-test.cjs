@@ -7,7 +7,9 @@ const {liveWitness} = require('./d7-test.cjs');
 const {createEpochExitController} = require('../../../src/epoch-exit-controller.js');
 
 const red = process.argv.includes('--red');
-const shell = createShell(require(red ? './d9-final-reader.cjs' : './d9r-reader.cjs'));
+const recovery = process.argv.includes('--recovery');
+const shell = createShell(require(recovery ? './d9r-plus-reader.cjs' :
+    red ? './d9-final-reader.cjs' : './d9r-reader.cjs'));
 const A = 'target', B = 'BBBBBBBBBBB';
 
 async function start({mutate, setup} = {}) {

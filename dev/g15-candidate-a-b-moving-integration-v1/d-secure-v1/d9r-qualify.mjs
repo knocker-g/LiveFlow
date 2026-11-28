@@ -11,7 +11,8 @@ const require = createRequire(import.meta.url);
 const {qualification: d9} = require('./d9-final-evidence.json');
 const runtime = require('./d9-runtime-evidence.json');
 const options = {b2: true, measure: true, diagnostics: true};
-const reader = require('./d9r-reader.cjs').createReader(options);
+const recovery = process.argv.includes('--recovery');
+const reader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
 const original = require('./d4-reader.cjs').createReader(options);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => fs.readFileSync(path.join(root, file));
@@ -36,6 +37,12 @@ const changed = {
     content: ['d1-console', 'dev-d-reconcile', 'dev-full-l1'],
     worker: ['bootstrap-coordinator', 'bootstrap-extractor', 'd1-console']
 };
+if (recovery) {
+    changed.content.push('dev-b-authority', 'dev-d-client', 'persistent-store');
+    changed.worker.push('dev-b-authority', 'persistent-store');
+    changed.content.sort();
+    changed.worker.sort();
+}
 const targets = {
     content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id)),
     worker: bundle('src/worker-entry.js', source)
@@ -93,12 +100,16 @@ const shell = adapter.exports({contentCode: targets.content.code, workerCode: ta
 const {inject} = require('./d5-test.cjs');
 const {liveWitness} = require('./d7-test.cjs');
 const smoke = {};
-for (const ready of [true, false]) {
+const cases = recovery ? ['directAndSpa', 'recovered', 'exhausted'] : ['directLive', 'sourceNotReady'];
+for (const name of cases) {
+    let ready = name.startsWith('direct'), target = 'target';
     const reasons = new Set();
     const t = await shell({...options, configure({h}) {
         inject(h, args => {
-            if (ready) liveWitness(args);
-            else args.root.data = null;
+            const player = liveWitness(args);
+            player.videoDetails.videoId = target;
+            args.watch.currentVideoEndpoint.watchEndpoint.videoId = target;
+            if (!ready) args.root.data = null;
         });
     }, consoleFor: () => Object.fromEntries(['log', 'info', 'warn', 'error'].map(level =>
         [level, (label, _actor, _stage, _result, reason) => { if (label === 'LF_D1') reasons.add(reason); }]))});
@@ -109,6 +120,18 @@ for (const ready of [true, false]) {
         await t.flush();
         assert.equal(t.launches.filter(name => name === 'liveflow-danmaku').length, 1);
         assert.ok(t.client.measurementReceipt());
+        if (recovery) {
+            t.emit('yt-navigate-start');
+            target = 'BBBBBBBBBBB';
+            ready = false;
+            t.show(target);
+            t.h.advanceClock(1000);
+            t.emit('yt-page-data-updated');
+            await t.flush();
+            assert.equal(t.h.injections.length, 2);
+            assert.equal(t.h.requests.length, 1);
+            assert.ok(reasons.has('RETIREMENT_COMPLETED'));
+        }
     } else {
         assert.ok(reasons.has('WATCH_DATA_NULL') && reasons.has('WAIT_SOURCE_UPDATE'));
         t.emit('yt-page-data-updated');
@@ -116,7 +139,24 @@ for (const ready of [true, false]) {
         assert.equal(t.h.injections.length, 1);
         assert.equal(t.h.requests.length, 0);
     }
-    smoke[ready ? 'directLive' : 'sourceNotReady'] =
-        {data: t.h.injections.length, read: t.h.requests.length, textAnimation: ready};
+    if (recovery) {
+        ready = name !== 'exhausted';
+        t.h.advanceClock(name === 'directAndSpa' ? 1100 : 100);
+        t.emit('yt-page-data-updated');
+        await t.flush();
+        assert.equal(t.h.injections.length, name === 'directAndSpa' ? 3 : 2);
+        assert.ok(reasons.has('RECOVERY_RESERVED'));
+        if (ready) {
+            assert.equal(t.h.requests.length, name === 'directAndSpa' ? 2 : 1);
+            await t.h.answer(t.h.requests.length - 1, t.h.livePayload('fixture-recovered'));
+            await t.flush();
+        } else {
+            assert.ok(reasons.has('RECOVERY_EXHAUSTED'));
+            assert.equal(t.h.requests.length, 0);
+        }
+    }
+    const animations = t.launches.filter(name => name === 'liveflow-danmaku').length;
+    assert.equal(animations, name === 'directAndSpa' ? 2 : ready ? 1 : 0);
+    smoke[name] = {data: t.h.injections.length, read: t.h.requests.length, animations};
 }
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: false}));

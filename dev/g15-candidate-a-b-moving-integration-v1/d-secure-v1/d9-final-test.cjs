@@ -4,7 +4,8 @@ const {createShell,ports}=require('./d9-test.cjs');
 const {inject}=require('./d5-test.cjs');
 const {liveWitness}=require('./d7-test.cjs');
 const A='target', B='BBBBBBBBBBB';
-const base=require(process.argv.includes('--red')?'./d9-reader.cjs':'./d9-final-reader.cjs');
+const recovery=process.argv.includes('--recovery');
+const base=require(recovery?'./d9r-plus-reader.cjs':process.argv.includes('--red')?'./d9-reader.cjs':'./d9-final-reader.cjs');
 
 async function start({badTarget=false,badMode=false,race=false}={}){
     let source=A,pairs;
@@ -80,6 +81,7 @@ const cases=[
         t.emit('canplay');await t.flush();
         assert.equal(t.pairs.length,2);
         assert.equal(t.pairs[1].sent.filter(p=>p.kind==='D_DATA').length,0);
+        if(recovery)t.h.advanceClock(100);
         t.show(B);t.source(B);t.emit('yt-page-data-updated');await t.flush();
         await render(t,0);
         assert.equal(t.h.injections.length,2);
