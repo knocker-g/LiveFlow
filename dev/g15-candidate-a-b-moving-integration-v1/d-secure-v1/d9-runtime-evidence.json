@@ -1,0 +1,324 @@
+{
+  "phase": "D9-RUNTIME-ISOLATED-BUILD",
+  "baseline": "f0968bdf5c7ed80e5d8114c1e4bf89156a6bc9c9",
+  "runtimeSourceChanged": false,
+  "build": {
+    "out": "build/d-secure-v1-live-d9-final-20261128",
+    "artifactWritten": true,
+    "artifactSha256": "ae08667ada98a06bbc0fcb00dba929befc89ae503bdcd2edc5f5b8e936a80e00",
+    "inputCount": 177,
+    "contentModules": 42,
+    "workerModules": 8,
+    "files": 13
+  },
+  "smoke": {
+    "pass": true,
+    "exactBundles": true,
+    "artifactSha256": "ae08667ada98a06bbc0fcb00dba929befc89ae503bdcd2edc5f5b8e936a80e00",
+    "nativeIframeAbsent": true,
+    "cases": {
+      "directLive": {
+        "data": 1,
+        "read": 1,
+        "animations": 1
+      },
+      "staleGeneration": {
+        "data": 1,
+        "read": 1,
+        "animations": 1
+      },
+      "spa": {
+        "data": 2,
+        "read": 2,
+        "animations": 2
+      },
+      "reconnect": {
+        "data": 2,
+        "read": 2,
+        "animations": 2
+      },
+      "wrongTarget": {
+        "data": 1,
+        "read": 0,
+        "animations": 0
+      },
+      "errorData": {
+        "data": 1,
+        "read": 0,
+        "animations": 0
+      },
+      "oldPort": {
+        "data": 1,
+        "read": 0,
+        "animations": 0
+      },
+      "unmountedRace": {
+        "data": 2,
+        "read": 1,
+        "animations": 1
+      },
+      "unknown": {
+        "data": 1,
+        "read": 1,
+        "animations": 0
+      }
+    }
+  },
+  "inputs": {
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-runtime-build.mjs": "3141e6db108f15b6e37261c618cd7effbc650eea977e4f95cc60a420cd636d48",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-runtime-smoke.cjs": "45b9b9db19df67e55933284c9b86e73abd45c3428f7ced2345217bb7771a5710",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-runtime-review.md": "13873b594dbfa01a63063671740d013b9508975b3a8a94f09c1ab64b1b9ccc7e"
+  },
+  "files": {
+    "_locales/en/messages.json": "adfe0aee70b18b9686dbc1fa2326c86616816204c7e7d172c54530f7b16ea5d3",
+    "_locales/ja/messages.json": "ff149027911375b618b75cf3c9756932455b5f8b7848ee828e4826ae743bab85",
+    "dist/content.js": "8b9c082bc3c44a73a997e04e9c8753d95f20823cb61665f6e9aa932bd430374c",
+    "dist/worker.js": "7382983dcb4fc246ea5a749bb81f702e2d9cc9a92be85eecb93a3be69d557514",
+    "icons/icon128.png": "db5396a52537cea39e9bf30a104b9f32823c0a8b27a43c909cb5713d81782269",
+    "icons/icon16.png": "f485b9ff27d48b5586c01e554c0ef87857c26199779b66113b2eb334e87e2da7",
+    "icons/icon32.png": "3e290a9a5545065533cdfb307f38a023f2a4de3388387fa2ba97ed1c69029b66",
+    "icons/icon48.png": "903c7b461029cb8e1147fc1c5d94a5f251c78c884c5b5e139928ace91160ceb3",
+    "manifest.json": "d3e884c44a2be1d6afabe8d3e70c48f09bf6b0115ef57f631a3a75c8d3d760ff",
+    "popup/popup.css": "ca7ae82d504250be4be03f8cadea5b62414bef1f91a51564fd09cea513384955",
+    "popup/popup.html": "11661130529ae7db52a868f98ffdb6bbf9166087f3ffc9631b99c5c554e53786",
+    "popup/popup.js": "bc621a102baffd06ce6e710bca223b8eebd20d30cb1c9afdb1e734f0414f51e9",
+    "src/settings-core.js": "f91ecf53575ece372053b249a9400968d43c58203774819b34f789d7a9117a48"
+  },
+  "graphs": {
+    "content": {
+      "entry": "src/production-entry.js",
+      "links": {
+        "src/acquisition-owner.js": {
+          "./bootstrap-contract.js": "src/bootstrap-contract.js",
+          "./epoch-exit-controller.js": "src/epoch-exit-controller.js",
+          "./native-facts.js": "src/native-facts.js",
+          "./dev-b-authority.js": "src/dev-b-authority.js",
+          "./occurrence-provenance.js": "src/occurrence-provenance.js"
+        },
+        "src/bootstrap-contract.js": {},
+        "src/bootstrap-coordinator.js": {
+          "./bootstrap-extractor.js": "src/bootstrap-extractor.js",
+          "./bootstrap-contract.js": "src/bootstrap-contract.js"
+        },
+        "src/bootstrap-extractor.js": {},
+        "src/bridge-admission.js": {
+          "./pending-selection.js": "src/pending-selection.js"
+        },
+        "src/chat-frame-role-core.js": {},
+        "src/chat-read-core.js": {},
+        "src/d1-console.js": {},
+        "src/dev-b-authority.js": {
+          "./native-facts.js": "src/native-facts.js",
+          "./bootstrap-contract.js": "src/bootstrap-contract.js",
+          "./bootstrap-coordinator.js": "src/bootstrap-coordinator.js",
+          "./persistent-store.js": "src/persistent-store.js"
+        },
+        "src/dev-b-transport.js": {},
+        "src/dev-d-accounting.js": {
+          "./dev-d-body-guard.js": "src/dev-d-body-guard.js",
+          "./chat-read-core.js": "src/chat-read-core.js",
+          "./dev-b-transport.js": "src/dev-b-transport.js",
+          "./response-body.js": "src/response-body.js"
+        },
+        "src/dev-d-body-guard.js": {
+          "./bootstrap-contract.js": "src/bootstrap-contract.js",
+          "./chat-read-core.js": "src/chat-read-core.js"
+        },
+        "src/dev-d-client.js": {
+          "./dev-b-authority.js": "src/dev-b-authority.js",
+          "./dev-d-accounting.js": "src/dev-d-accounting.js",
+          "./dev-d-reconcile.js": "src/dev-d-reconcile.js",
+          "./production-manifest.js": "src/production-manifest.js",
+          "./dev-d-response-policy.js": "src/dev-d-response-policy.js",
+          "./response-body.js": "src/response-body.js"
+        },
+        "src/dev-d-reconcile.js": {
+          "./chat-read-core.js": "src/chat-read-core.js"
+        },
+        "src/dev-d-response-policy.js": {},
+        "src/dev-full-l1.js": {},
+        "src/diagnostic-scope-core.js": {},
+        "src/epoch-exit-controller.js": {},
+        "src/geometry-adapter.js": {},
+        "src/native-facts.js": {},
+        "src/normal-overlap-policy.js": {
+          "./scheduler-foundations.js": "src/scheduler-foundations.js"
+        },
+        "src/occurrence-provenance.js": {},
+        "src/opportunity-aware-density.js": {
+          "./scheduler-foundations.js": "src/scheduler-foundations.js",
+          "./normal-overlap-policy.js": "src/normal-overlap-policy.js",
+          "./overlay-core.js": "src/overlay-core.js"
+        },
+        "src/overlay-core.js": {},
+        "src/owner-terminal-link.js": {},
+        "src/pending-selection.js": {
+          "./scheduler-foundations.js": "src/scheduler-foundations.js"
+        },
+        "src/persistent-store.js": {},
+        "src/phase5-tuning.js": {
+          "./normal-overlap-policy.js": "src/normal-overlap-policy.js"
+        },
+        "src/private-lifetime.js": {},
+        "src/private-pending-scope.js": {},
+        "src/production-content.js": {
+          "./chat-read-core.js": "src/chat-read-core.js",
+          "./replay-control-plane-core.js": "src/replay-control-plane-core.js",
+          "./pending-selection.js": "src/pending-selection.js",
+          "./diagnostic-scope-core.js": "src/diagnostic-scope-core.js",
+          "./native-facts.js": "src/native-facts.js",
+          "./chat-frame-role-core.js": "src/chat-frame-role-core.js",
+          "./acquisition-owner.js": "src/acquisition-owner.js",
+          "./dev-b-authority.js": "src/dev-b-authority.js",
+          "./dev-full-l1.js": "src/dev-full-l1.js",
+          "./owner-terminal-link.js": "src/owner-terminal-link.js",
+          "./private-pending-scope.js": "src/private-pending-scope.js",
+          "./ten-stage-collector.js": "src/ten-stage-collector.js",
+          "./private-lifetime.js": "src/private-lifetime.js",
+          "./runtime-source-registry.js": "src/runtime-source-registry.js",
+          "./production-manifest.js": "src/production-manifest.js",
+          "./settings-core.js": "src/settings-core.js",
+          "./overlay-core.js": "src/overlay-core.js",
+          "./scheduler-foundations.js": "src/scheduler-foundations.js",
+          "./normal-overlap-policy.js": "src/normal-overlap-policy.js",
+          "./geometry-adapter.js": "src/geometry-adapter.js",
+          "./scheduler-runtime.js": "src/scheduler-runtime.js",
+          "./phase5-tuning.js": "src/phase5-tuning.js",
+          "./opportunity-aware-density.js": "src/opportunity-aware-density.js",
+          "./youtube-chat.js": "src/youtube-chat.js"
+        },
+        "src/production-entry.js": {
+          "./settings-core.js": "src/settings-core.js",
+          "./overlay-core.js": "src/overlay-core.js",
+          "./scheduler-foundations.js": "src/scheduler-foundations.js",
+          "./normal-overlap-policy.js": "src/normal-overlap-policy.js",
+          "./geometry-adapter.js": "src/geometry-adapter.js",
+          "./scheduler-runtime.js": "src/scheduler-runtime.js",
+          "./phase5-tuning.js": "src/phase5-tuning.js",
+          "./opportunity-aware-density.js": "src/opportunity-aware-density.js",
+          "./dev-d-client.js": "src/dev-d-client.js",
+          "./d1-console.js": "src/d1-console.js",
+          "./youtube-chat.js": "src/youtube-chat.js",
+          "./production-content.js": "src/production-content.js"
+        },
+        "src/production-manifest.js": {},
+        "src/replay-control-plane-core.js": {},
+        "src/response-body.js": {},
+        "src/runtime-source-registry.js": {
+          "./scheduler-runtime.js": "src/scheduler-runtime.js",
+          "./pending-selection.js": "src/pending-selection.js"
+        },
+        "src/scheduler-foundations.js": {},
+        "src/scheduler-runtime.js": {
+          "./scheduler-foundations.js": "src/scheduler-foundations.js",
+          "./pending-selection.js": "src/pending-selection.js",
+          "./scheduler-state-machine.js": "src/scheduler-state-machine.js",
+          "./geometry-adapter.js": "src/geometry-adapter.js",
+          "./normal-overlap-policy.js": "src/normal-overlap-policy.js"
+        },
+        "src/scheduler-state-machine.js": {
+          "./scheduler-foundations.js": "src/scheduler-foundations.js"
+        },
+        "src/settings-core.js": {},
+        "src/ten-stage-collector.js": {},
+        "src/youtube-chat.js": {
+          "./bridge-admission.js": "src/bridge-admission.js"
+        }
+      },
+      "modules": {
+        "src/acquisition-owner.js": "814eb7abe02f9a222f447e7f1334551bdad67484b18c73f03145c6c051423f35",
+        "src/bootstrap-contract.js": "7915585eac08fecdfb0070e89b8b32c0aefbe5dfb49dffdc3c58149a8be3a5f4",
+        "src/bootstrap-coordinator.js": "27c4c357ce2bc6ec1d4406a1a0f1f2daf78c811cb240e56bcf6c1071674b6f52",
+        "src/bootstrap-extractor.js": "5e650418abdd709e7b05799bf6b767416c06db40586ccb13607bacd9c47e7e6e",
+        "src/bridge-admission.js": "18fa5300814694517be44a7a229df2fe20a28c8562038c7122c0465081e2e745",
+        "src/chat-frame-role-core.js": "1658b95f0d659efea06d760f9e3b559a68bfaf4ced44676e9461f6231734a5ea",
+        "src/chat-read-core.js": "9c79b4112d9a4ae408778045c6dc2f5f3c982227c81f1038723369dbcf76ecba",
+        "src/d1-console.js": "adf1e1f5ee8e09b57a4c28eddfe14a417adebcf14e617aa9b7b568861b640c1d",
+        "src/dev-b-authority.js": "d7701d0ff48e4e52e008bb58e63638fe2a1e0e6510802dc2360ed87ed992d1bd",
+        "src/dev-b-transport.js": "1fc2bd545649a73a3468179d968de4dab3d8fc172edd3e25937800920d3a2e7b",
+        "src/dev-d-accounting.js": "9bb44ac413ab39f5259f7d97ac148e5a282b99832411cbb9ef9b3bf154447eee",
+        "src/dev-d-body-guard.js": "2fe4d82aad98a144141e3923e57fdc2a30bbc6a1f8b6c236b54c175d6c21f1fd",
+        "src/dev-d-client.js": "1eb50633c5529c789c46a0a15ac071169b848a2cbac5976f59a3c587e9ec82e7",
+        "src/dev-d-reconcile.js": "efd49fbf1fd6902409357e86f66a3fd7ee2e3320a79fafab8c3477a44a3d763f",
+        "src/dev-d-response-policy.js": "7120e1ba13c9590e9b312177d918c2b491a10645ced88c883879330960895065",
+        "src/dev-full-l1.js": "8cb50a17a0567339a09308f4cd1e87a4f0b81b7624b7bee19c01718c13d120d7",
+        "src/diagnostic-scope-core.js": "b39bee79f0cb93a699653fbc8376f16ba8b147ff39935cb8f1dc00f31ebd52aa",
+        "src/epoch-exit-controller.js": "b1c4f565ff79f3fd99a3494414b3346f4e862a8f954250ed30c463290cb95e74",
+        "src/geometry-adapter.js": "7db8a51e87f20bf69e576be089a5d128c19311b6f0301d34a136ea5791b57aec",
+        "src/native-facts.js": "eb0b8bae5e2eb46954381010314beb4fb24a9bfd87da327234e9c7174b11a98e",
+        "src/normal-overlap-policy.js": "9dee3f11cdd93b88062fc2a671a5b41781dabcccd74714c7adda4de0577134f3",
+        "src/occurrence-provenance.js": "a962a22d316ee47e573fd83df01c687b0d0c8df7a07cf354436c8245631a3dd3",
+        "src/opportunity-aware-density.js": "84cf60d82c40b236f2542fa79808bf73accc04feff7b3d05ac60f5ad21b34b2f",
+        "src/overlay-core.js": "d3edd101f5c451d2027274245316153c5513aff9ff7109a8ded024c764b3520c",
+        "src/owner-terminal-link.js": "3e6fbc4430efe29a4f38513d623674bd930d7beb5d8983740a76a4ed6a24de2b",
+        "src/pending-selection.js": "a7deaef1a5ceb07287d8672ff12086f399622fad5dfa888072a8cbcb33095a7b",
+        "src/persistent-store.js": "3cd9d1b928eee2c3750bfe5788d31ab1fb0560f0a65340b82c939529a8bf3a48",
+        "src/phase5-tuning.js": "4830743fe7454444a366449e478246e90f59ba1e040c7e2a2332c6f0b6c07bc7",
+        "src/private-lifetime.js": "e4ee4f1d8c824fe34f3ab6f3d02fc6fb9cf5403dbb59058711da26aac72beb27",
+        "src/private-pending-scope.js": "adbbb8e0e9311b7e29c12efc0fbd1129d928657064f5a53d74e868185ef76ef2",
+        "src/production-content.js": "d77e9fbea32c57e8365b54f4a041519cffcef7e1b9117f52a1cd561f35a8b25a",
+        "src/production-entry.js": "d36cae2576c1ed10087efb3acf8ba74dbd02276aea31ae032bd7edfa92ae6cdd",
+        "src/production-manifest.js": "0bb388f0945d1bec39ed58cb4c943299efb23ffbebc14f1a1f86c98094e06655",
+        "src/replay-control-plane-core.js": "bbe7ef3b6a99b7993d93225d2b05da723b048b904e55c711fa24ab4865300f35",
+        "src/response-body.js": "6690a17f853d644066d223805f0039f3830de736791e945f696797bf7251d7a1",
+        "src/runtime-source-registry.js": "eb730d41040efdfe79ed84c9f32d96fa6ea09a438420346f72b0507beee3c7d6",
+        "src/scheduler-foundations.js": "c5ffae487f0abf3ef10d7ad93b87a1eadb6a12bc11759d64aa36c9a30c62b784",
+        "src/scheduler-runtime.js": "4fc1521e05ccefdc2899998bc224d172bcc8baa4c9db0c39cdc512d554b40401",
+        "src/scheduler-state-machine.js": "bb5bb07563158185a5cf0638df4d6516719d5afbd6ffbf5db7b977869b3cafd8",
+        "src/settings-core.js": "f91ecf53575ece372053b249a9400968d43c58203774819b34f789d7a9117a48",
+        "src/ten-stage-collector.js": "6e34d1f62ebb7991e9b6f7da9ebfb1ff4617a8be437026c6a07fc4037057058b",
+        "src/youtube-chat.js": "4afcb1202e64aa24a5358d1cd0d93d96a319d9f41ee4569581ee2d3398590ef2"
+      }
+    },
+    "worker": {
+      "entry": "src/worker-entry.js",
+      "links": {
+        "src/bootstrap-contract.js": {},
+        "src/bootstrap-coordinator.js": {
+          "./bootstrap-extractor.js": "src/bootstrap-extractor.js",
+          "./bootstrap-contract.js": "src/bootstrap-contract.js"
+        },
+        "src/bootstrap-extractor.js": {},
+        "src/d1-console.js": {},
+        "src/dev-b-authority.js": {
+          "./native-facts.js": "src/native-facts.js",
+          "./bootstrap-contract.js": "src/bootstrap-contract.js",
+          "./bootstrap-coordinator.js": "src/bootstrap-coordinator.js",
+          "./persistent-store.js": "src/persistent-store.js"
+        },
+        "src/native-facts.js": {},
+        "src/persistent-store.js": {},
+        "src/worker-entry.js": {
+          "./dev-b-authority.js": "src/dev-b-authority.js",
+          "./d1-console.js": "src/d1-console.js"
+        }
+      },
+      "modules": {
+        "src/bootstrap-contract.js": "7915585eac08fecdfb0070e89b8b32c0aefbe5dfb49dffdc3c58149a8be3a5f4",
+        "src/bootstrap-coordinator.js": "fd53fa66c06872a0c184922dc5c865955afaa3ad3a466aab4b394a7e75e234ab",
+        "src/bootstrap-extractor.js": "7dc5f61774384af064d4a2295d4211ef63abba023dc1c30370dbfa13035fc2e4",
+        "src/d1-console.js": "adf1e1f5ee8e09b57a4c28eddfe14a417adebcf14e617aa9b7b568861b640c1d",
+        "src/dev-b-authority.js": "d7701d0ff48e4e52e008bb58e63638fe2a1e0e6510802dc2360ed87ed992d1bd",
+        "src/native-facts.js": "eb0b8bae5e2eb46954381010314beb4fb24a9bfd87da327234e9c7174b11a98e",
+        "src/persistent-store.js": "3cd9d1b928eee2c3750bfe5788d31ab1fb0560f0a65340b82c939529a8bf3a48",
+        "src/worker-entry.js": "9641617b1058d72cac2f7ed7fb3df9a03da44811b96fccac81522a7071c81cb6"
+      }
+    }
+  },
+  "priorFiles": {
+    "p2": 13,
+    "d2": 13,
+    "d3": 13,
+    "d4": 13,
+    "d5": 13,
+    "d6": 13,
+    "d7": 13,
+    "d8": 13
+  },
+  "buildRefusedExistingDestination": true,
+  "mainIndex": "666715ea33619c91d064d5e63f0edc8cd1988aa1c25d662b42a0a3127eb2ab32",
+  "inMemoryHashMatch": true,
+  "recovery": "EXCLUDED",
+  "browser": "NOT_RUN",
+  "product": "NOT_QUALIFIED"
+}
