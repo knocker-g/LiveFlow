@@ -1,0 +1,49 @@
+{
+  "phase": "D6-MODE-EVIDENCE-QUALIFICATION",
+  "baseline": "e44df6dcf2c2bb1e0ab53b4ba39d9db5cf3ae958",
+  "red": {
+    "exit": 1,
+    "result": "FAIL same Watch snapshot and explicit Boolean states: WATCH_DATA_PLAYER_RESPONSE_OBJECT\nFAIL missing paths and independent candidates: ROOT_PLAYER_RESPONSE_ABSENT\nFAIL accessors are classified without invocation: ROOT_PLAYER_RESPONSE_ACCESSOR\nFAIL bounded descriptor trap and root replacement: ROOT_PLAYER_RESPONSE_TARGET_TRAP\nFAIL own snapshot replacement on same root: WATCH_REFERENCE_SAME\nexplicit mode control PASS\nexplicit mode control PASS\nexplicit mode control PASS\n{\"cases\":8,\"failed\":5}"
+  },
+  "green": {
+    "exit": 0,
+    "result": "same Watch snapshot and explicit Boolean states PASS\nmissing paths and independent candidates PASS\naccessors are classified without invocation PASS\nbounded descriptor trap and root replacement PASS\nown snapshot replacement on same root PASS\nexplicit mode control PASS\nexplicit mode control PASS\nexplicit mode control PASS\n{\"cases\":8,\"failed\":0}"
+  },
+  "regression": {
+    "exit": 0,
+    "result": "{\"name\":\"WAIT and READY, both Port ends, UI, animation, ON/OFF parity\",\"pass\":true}\n{\"name\":\"Watch and Player not mounted: no D_DATA or UI\",\"pass\":true}\n{\"name\":\"IDB failure preserves pre-injection loss\",\"pass\":true}\n{\"name\":\"MAIN and D_RESULT failures preserve concrete reasons\",\"pass\":true}\n{\"name\":\"explicit Replay mode is denied, not treated as a wait\",\"pass\":true}\n{\"name\":\"Live SPA has distinct local DATA ordinals with old attempt dedup\",\"pass\":true}\n{\"name\":\"READ post-BEGIN UNKNOWN retains spent and does not resend\",\"pass\":true}\n{\"cases\":7,\"failed\":0}",
+    "fixture": "d4-test.cjs with D6 virtual reader"
+  },
+  "smoke": {
+    "pass": true,
+    "artifact": "ca356fd0a89bd070c9ed0614b0c309699afef5a971503c505150e56a04eb2dc9",
+    "exactBundles": true,
+    "normal": {
+      "sameEffects": true,
+      "read": 1,
+      "textAnimation": true,
+      "events": 43
+    },
+    "missingMode": {
+      "sameEffects": true,
+      "read": 0,
+      "textAnimation": false,
+      "events": 55
+    }
+  },
+  "build": {
+    "out": "build/d-secure-v1-live-d6-20261128",
+    "artifactSha256": "ca356fd0a89bd070c9ed0614b0c309699afef5a971503c505150e56a04eb2dc9",
+    "inputs": 134,
+    "content": 42,
+    "worker": 8,
+    "files": 13
+  },
+  "qualification": {
+    "host": "NOT_RUN",
+    "product": "NOT_QUALIFIED",
+    "scope": "Worker-only PAGE_OBSERVED diagnostic before an existing IS_MODE_MISSING rejection. Snapshot targets are compared in MAIN; original route and rejection remain intact.",
+    "snapshot": "WATCH_DATA indicates the exact object originally captured by the extractor. An own root.data descriptor can be compared by reference when present. WATCH_REFERENCE checks Document/root/connection within the attempt. None imply freshness across same-target navigation.",
+    "limits": "No Candidate mode classification, READ authority, cross-attempt reference retention or retry."
+  }
+}
