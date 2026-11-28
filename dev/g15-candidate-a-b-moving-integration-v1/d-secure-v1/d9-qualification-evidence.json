@@ -1,0 +1,85 @@
+{
+  "phase": "D9-SOURCE-LIFECYCLE-INTEGRATION",
+  "baseline": "b946c236c307a31ba534888c288b50f9bdd8d9b1",
+  "hostBoundary": "UNKNOWN",
+  "inputs": {
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-reader.cjs": "0b0dbcc0b31b7c774b3ccd0f2944fb2bc6326cc0d448f6ebb00ba689717fe6b8",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-test.cjs": "59f66188da2584fccd5afda7ccf0f3420bbb1b19478615b6f36b2ba99b248b8a",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-recovery-fixture.cjs": "02a44474339da26be33ce4d9ba7a1a88beccbf62ade1f5f03e023b120ba6d433",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-budget-test.cjs": "a563b2e8bdaecd0d50bdcfac46adb125c77a8efe20005a60ab0ce4fc7b223687",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-recovery-moving-test.cjs": "f1d35748e59871be4bcc8984c98273e4690f06509ff5e9748fd2b9c48b8d3cc7",
+    "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9-review.md": "95e4589a72ce087c757489829dc56e26e476c55ca2a9532b22c26dd903e19d69"
+  },
+  "red": {
+    "cases": 14,
+    "failed": 12,
+    "controls": 2
+  },
+  "green": {
+    "cases": 14,
+    "failed": 0
+  },
+  "fixtureRecovery": {
+    "DATA": 2,
+    "READ": 1,
+    "textAnimation": true,
+    "originalSpent": true,
+    "installationConcurrent": 1,
+    "comparisonCadenceMs": [
+      0,
+      100
+    ],
+    "productionPolicySelected": false
+  },
+  "regression": {
+    "d7Mode": 30,
+    "affectedD4": 7,
+    "persistent": 5,
+    "zeroScope": 4,
+    "notes": "D7 and D4 fixtures used the D9 reader. Expectations for typed outcomes were adjusted in-memory. Persistent and zero-scope tests used their existing adapters."
+  },
+  "artifacts": {
+    "p2": {
+      "hash": "7e9f107b223bce3289113512ff485a3424ea082137fa585b0a5aba1a14be68e4",
+      "files": 13
+    },
+    "d2": {
+      "hash": "a1b33b43e3876338584ba508abca8c659850e1b302235a6a8fbebd3595d5be91",
+      "files": 13
+    },
+    "d3": {
+      "hash": "2d5bf5aab15f3499e754e154d7017de37a8ed25773585d00c12c8998d33f4a37",
+      "files": 13
+    },
+    "d4": {
+      "hash": "3ff1b7c31b96d22ea17816846304526dc092133c13f75363c887edb7f5ede712",
+      "files": 13
+    },
+    "d5": {
+      "hash": "61a10aa11a7000eb40fbf2512e036c4e1742c68d6956887b942379e02df55581",
+      "files": 13
+    },
+    "d6": {
+      "hash": "ca356fd0a89bd070c9ed0614b0c309699afef5a971503c505150e56a04eb2dc9",
+      "files": 13
+    },
+    "d7": {
+      "hash": "2be17dc8b83f6782068c7aec583c4dd343bb8e35b7cc32ccedaad938edd596ed",
+      "files": 13
+    },
+    "d8": {
+      "hash": "7c7e267653ffba92fe971a3be1fe49286e6fbc9bfa9f174eacac62b8d102c5e3",
+      "files": 13
+    }
+  },
+  "index": "666715ea33619c91d064d5e63f0edc8cd1988aa1c25d662b42a0a3127eb2ab32",
+  "artifact": "NOT_GENERATED",
+  "browser": "NOT_RUN",
+  "runtimeRecovery": "DISABLED",
+  "product": "NOT_QUALIFIED",
+  "fixtureSourceRead": {
+    "path": "dev/g15-candidate-a-b-moving-integration-v1/test.cjs",
+    "sha256": "5765c6458f9b8716cbfb70b41cd221916f49bb51aeb7ac5ac0295c28107b28bd",
+    "use": "Existing host-shell assembly reads the helper as source, rather than importing Candidate A runtime."
+  }
+}
