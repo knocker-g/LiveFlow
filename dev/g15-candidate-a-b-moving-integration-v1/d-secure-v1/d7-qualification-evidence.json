@@ -1,0 +1,58 @@
+{
+  "phase": "D7-LIVE-MODE-CORRECTION",
+  "baseline": "8b58a5f87ca05d6e1083b74edf156e2877419352",
+  "approvals": [
+    "3c642a67-01c9-43d4-97c8-10bc938a23f6",
+    "6a5205e5-5bc6-4be5-9a64-9172d3658ac7",
+    "12b6054f-ceeb-415d-b2ea-9695b65765bf"
+  ],
+  "red": {
+    "exit": 1,
+    "cases": 30,
+    "failed": 1,
+    "first": "D6 Host-shaped positive fixture expected READ1, observed READ0"
+  },
+  "green": {
+    "exit": 0,
+    "cases": 30,
+    "failed": 0
+  },
+  "regression": {
+    "exit": 0,
+    "cases": 7,
+    "failed": 0
+  },
+  "smoke": {
+    "command": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d7-verify.cjs",
+    "pass": true,
+    "artifact": "2be17dc8b83f6782068c7aec583c4dd343bb8e35b7cc32ccedaad938edd596ed",
+    "exactBundles": true,
+    "explicit": {
+      "sameEffects": true,
+      "read": 1,
+      "textAnimation": true
+    },
+    "witness": {
+      "sameEffects": true,
+      "read": 1,
+      "textAnimation": true
+    },
+    "rejected": {
+      "sameEffects": true,
+      "read": 0,
+      "textAnimation": false
+    },
+    "note": "The direct smoke initially used different synthetic seeds for explicit and witness fixtures. The verification entry aligns the inputs before testing the unchanged artifact and input hashes."
+  },
+  "build": {
+    "out": "build/d-secure-v1-live-d7-20261128",
+    "artifactSha256": "2be17dc8b83f6782068c7aec583c4dd343bb8e35b7cc32ccedaad938edd596ed",
+    "inputs": 148,
+    "content": 42,
+    "worker": 8,
+    "files": 13
+  },
+  "sourceReadiness": "No existing pre-DATA event proves MAIN source availability. No timing change, retry, or spent release. Future recovery requires source readiness evidence or separately scoped distinct DATA reservation after proven transient failure.",
+  "host": "NOT_RUN",
+  "product": "NOT_QUALIFIED"
+}
