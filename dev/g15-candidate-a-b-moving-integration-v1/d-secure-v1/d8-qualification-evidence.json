@@ -1,0 +1,47 @@
+{
+  "phase": "D8-NAVIGATION-SOURCE-READINESS",
+  "baseline": "50d1c8a36e1342449af175b567242ba57be32422",
+  "approval": "7f5aabf6-1265-4614-b7a2-c8c2ebbb0552",
+  "red": {
+    "cases": 8,
+    "expectedFailures": 7,
+    "result": "data then finish FAIL: D7 reserved B before hints; DATA_TARGET_MISMATCH then ATTEMPT_SPENT_DENY\nfinish then data FAIL: early B consumed DATA with A still present\n\n2 !== 1\n\ntop then B FAIL: early B consumed DATA with A still present\n\n2 !== 1\n\nB superseded by C FAIL: early B consumed DATA with A still present\n\n2 !== 1\n\nold URL hints do not qualify B FAIL: early B consumed DATA with A still present\n\n2 !== 1\n\nboth hints can precede hydration FAIL: early B consumed DATA with A still present\n\n2 !== 1\n\nold flight must settle {\"data\":1,\"read\":1,\"animations\":0,\"waitedForA\":true}\ndelayed B DATA after switch to C FAIL: early B consumed DATA with A still present\n\n2 !== 1\n\n{\"cases\":8,\"failed\":7}"
+  },
+  "green": {
+    "cases": 8,
+    "failed": 0,
+    "result": "data then finish {\"data\":2,\"read\":2,\"animations\":2}\nfinish then data {\"data\":3,\"read\":3,\"animations\":3}\ntop then B {\"data\":2,\"read\":2,\"animations\":2}\nB superseded by C {\"data\":2,\"read\":2,\"animations\":2}\nold URL hints do not qualify B {\"data\":2,\"read\":2,\"animations\":2}\nboth hints can precede hydration {\"data\":2,\"read\":1,\"animations\":1}\nold flight must settle {\"data\":1,\"read\":1,\"animations\":0,\"waitedForA\":true}\ndelayed B DATA after switch to C {\"data\":3,\"read\":2,\"animations\":2,\"staleBRejected\":true}\n{\"cases\":8,\"failed\":0}"
+  },
+  "regression": {
+    "d7Mode": 30,
+    "d4Affected": 7,
+    "execution": "Existing fixtures wired to D8 reader. The D4 SPA sequence includes page-data-updated in addition to navigate-finish."
+  },
+  "build": {
+    "out": "build/d-secure-v1-live-d8-20261128",
+    "artifactSha256": "7c7e267653ffba92fe971a3be1fe49286e6fbc9bfa9f174eacac62b8d102c5e3",
+    "inputs": 163,
+    "content": 42,
+    "worker": 8,
+    "files": 13
+  },
+  "smoke": {
+    "pass": true,
+    "artifact": "7c7e267653ffba92fe971a3be1fe49286e6fbc9bfa9f174eacac62b8d102c5e3",
+    "exactBundles": true,
+    "normal": {
+      "data": 2,
+      "read": 2,
+      "animations": 2
+    },
+    "mismatch": {
+      "data": 2,
+      "read": 1,
+      "animations": 1
+    }
+  },
+  "scope": "Pre-DATA gate, same-route private hints, unchanged post-DATA checks and retirement.",
+  "counterexample": "Both readiness hints can occur on B while the fixed MAIN extractor still returns A. D8 denies READ and leaves that DATA operation spent. A typed outcome and a separately approved and bounded fresh operation after evidence of readiness would be needed for recovery.",
+  "host": "NOT_RUN",
+  "product": "NOT_QUALIFIED"
+}
