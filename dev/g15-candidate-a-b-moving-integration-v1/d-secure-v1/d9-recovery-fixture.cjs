@@ -69,4 +69,27 @@ function recoverySource(source) {
     replace('return Object.freeze({data,bound,nextWakeDelay});','return Object.freeze({data,bound,nextWakeDelay,noteFailure,reserveRecovery,finishRecovery,qualify});');
     return source;
 }
-module.exports={recoverySource};
+function combinedSource(source) {
+    let result=recoverySource(source);
+    function replace(before,after) {
+        if(result.split(before).length!==2)throw Error('combined fixture anchor');
+        result=result.replace(before,()=>after);
+    }
+    replace("!['WAIT_SOURCE','VALIDATED_TARGET_MISMATCH'].includes(outcome)","outcome!=='WAIT_SOURCE'");
+    // Both entry paths share the same slot and cadence transaction. Saturation
+    // is a no-debit outcome. These two counters never affect the shipped store.
+    replace("if(!routeOK(route)||!opOK(operationId)||!opOK(parent)||parent===operationId||\n     !fixtureProgress?.(witness,{route,parent,source}))return 'DENIED';\n  const failure=failedKey(route,parent), op=key(route,operationId,'DATA');",
+        `const isRecovery=parent!==undefined;
+  if(!routeOK(route)||!opOK(operationId)||isRecovery&&(!opOK(parent)||parent===operationId||
+     !fixtureProgress?.(witness,{route,parent,source})))return 'DENIED';
+  const op=key(route,operationId,'DATA'), failure=isRecovery?failedKey(route,parent):op;`);
+    replace("if(rows.get(op)!==undefined||!before||before.source!==source||before.followed)return 'DENIED';",
+        `if(rows.get(op)!==undefined)return 'ALREADY_SPENT';
+   if(isRecovery&&(!before||before.source!==source||before.followed))return 'DENIED';`);
+    replace("   put(failure,{...before,followed:true});","   if(isRecovery)put(failure,{...before,followed:true});");
+    replace("state:'SPENT',fixtureRecovery:true", "state:'SPENT',fixtureRecovery:isRecovery");
+    replace('return Object.freeze({data,bound,nextWakeDelay,noteFailure,reserveRecovery,finishRecovery,qualify});',
+        'return Object.freeze({data:reserveRecovery,bound,nextWakeDelay,noteFailure,reserveRecovery,finishRecovery,qualify});');
+    return result;
+}
+module.exports={recoverySource,combinedSource};

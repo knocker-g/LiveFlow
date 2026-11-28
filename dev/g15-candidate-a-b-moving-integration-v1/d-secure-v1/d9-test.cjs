@@ -18,7 +18,7 @@ function createShell(reader) {
     return fixture.exports.shell;
 }
 const shell=createShell(require(red?'./d8-reader.cjs':'./d9-reader.cjs'));
-module.exports={createShell};
+module.exports={createShell,ports};
 
 // The shared shell fixture uses one synthetic port pair. This supplies distinct
 // pairs for successive connections while retaining the real Worker listeners.
