@@ -1,0 +1,77 @@
+{
+  "phase": "D4-INVALID-SOURCE-RESOLUTION",
+  "baselineBefore": {
+    "paths": 1102,
+    "hash": "a9d78f4f543d98719b5fdf4bed9d66852a6fa2af928d4806d30a414cbb75af71",
+    "outputs": {
+      "p2": "7e9f107b223bce3289113512ff485a3424ea082137fa585b0a5aba1a14be68e4",
+      "d2": "a1b33b43e3876338584ba508abca8c659850e1b302235a6a8fbebd3595d5be91",
+      "d3": "2d5bf5aab15f3499e754e154d7017de37a8ed25773585d00c12c8998d33f4a37",
+      "d4": "3ff1b7c31b96d22ea17816846304526dc092133c13f75363c887edb7f5ede712"
+    },
+    "index": "666715ea33619c91d064d5e63f0edc8cd1988aa1c25d662b42a0a3127eb2ab32",
+    "head": "f1b3a0c8961a3fad8d999f1b2e3cae6b0526dba8"
+  },
+  "baselineAfter": {
+    "paths": 1102,
+    "hash": "a9d78f4f543d98719b5fdf4bed9d66852a6fa2af928d4806d30a414cbb75af71",
+    "outputs": {
+      "p2": "7e9f107b223bce3289113512ff485a3424ea082137fa585b0a5aba1a14be68e4",
+      "d2": "a1b33b43e3876338584ba508abca8c659850e1b302235a6a8fbebd3595d5be91",
+      "d3": "2d5bf5aab15f3499e754e154d7017de37a8ed25773585d00c12c8998d33f4a37",
+      "d4": "3ff1b7c31b96d22ea17816846304526dc092133c13f75363c887edb7f5ede712",
+      "d5": "61a10aa11a7000eb40fbf2512e036c4e1742c68d6956887b942379e02df55581"
+    },
+    "index": "666715ea33619c91d064d5e63f0edc8cd1988aa1c25d662b42a0a3127eb2ab32",
+    "head": "f1b3a0c8961a3fad8d999f1b2e3cae6b0526dba8",
+    "branch": "wip/g15-source-recovery-20261121"
+  },
+  "red": {
+    "command": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d5-test.cjs --red",
+    "exit": 1,
+    "output": "FAIL WORKER MAIN_EXTRACT IS_WATCH_ROOT_ABSENT\nFAIL WORKER MAIN_EXTRACT IS_WATCH_DATA_MISSING\nFAIL WORKER MAIN_EXTRACT IS_VIDEO_ID_MISSING\nFAIL WORKER MAIN_EXTRACT IS_CHAT_RENDERER_MISSING\nFAIL WORKER MAIN_EXTRACT IS_LOOKUP_NON_OBJECT\nFAIL WORKER MAIN_EXTRACT IS_MODE_MISSING\nFAIL WORKER MAIN_EXTRACT IS_RELOAD_SEED_MISSING\nFAIL WORKER MAIN_EXTRACT IS_YTCFG_DATA_NOT_OBJECT\nFAIL WORKER MAIN_EXTRACT IS_WATCH_ROOT_CHANGED\nFAIL WORKER MAIN_EXTRACT EXTRACT_RESULT_ABSENT\nFAIL WORKER MAIN_EXTRACT RESULT_SCHEMA_INVALID\nRESULT_ROUTE_MISMATCH PASS\nINJECTION_FAILED PASS\nINVALID_MODE PASS\nFAIL CONTENT SOURCE_ESTABLISH DATA_TARGET_MISMATCH\n{\"cases\":15,\"failed\":12,\"controls\":3}\n"
+  },
+  "green": {
+    "command": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d5-test.cjs",
+    "exit": 0,
+    "output": "IS_WATCH_ROOT_ABSENT PASS\nIS_WATCH_DATA_MISSING PASS\nIS_VIDEO_ID_MISSING PASS\nIS_CHAT_RENDERER_MISSING PASS\nIS_LOOKUP_NON_OBJECT PASS\nIS_MODE_MISSING PASS\nIS_RELOAD_SEED_MISSING PASS\nIS_YTCFG_DATA_NOT_OBJECT PASS\nIS_WATCH_ROOT_CHANGED PASS\nEXTRACT_RESULT_ABSENT PASS\nRESULT_SCHEMA_INVALID PASS\nRESULT_ROUTE_MISMATCH PASS\nINJECTION_FAILED PASS\nINVALID_MODE PASS\nDATA_TARGET_MISMATCH PASS\n{\"cases\":15,\"failed\":0,\"controls\":6}\n"
+  },
+  "regression": {
+    "fixture": "d4-test.cjs, with d5-reader.cjs substituted in the require cache",
+    "exit": 0,
+    "output": "{\"name\":\"WAIT and READY, both Port ends, UI, animation, ON/OFF parity\",\"pass\":true}\n{\"name\":\"Watch and Player not mounted: no D_DATA or UI\",\"pass\":true}\n{\"name\":\"IDB failure preserves pre-injection loss\",\"pass\":true}\n{\"name\":\"MAIN and D_RESULT failures preserve concrete reasons\",\"pass\":true}\n{\"name\":\"explicit Replay mode is denied, not treated as a wait\",\"pass\":true}\n{\"name\":\"Live SPA has distinct local DATA ordinals with old attempt dedup\",\"pass\":true}\n{\"name\":\"READ post-BEGIN UNKNOWN retains spent and does not resend\",\"pass\":true}\n{\"cases\":7,\"failed\":0}\n"
+  },
+  "build": {
+    "out": "build/d-secure-v1-live-d5-20261127",
+    "artifactSha256": "61a10aa11a7000eb40fbf2512e036c4e1742c68d6956887b942379e02df55581",
+    "inputs": 119,
+    "content": 42,
+    "worker": 8,
+    "files": 13
+  },
+  "smoke": {
+    "pass": true,
+    "artifact": "61a10aa11a7000eb40fbf2512e036c4e1742c68d6956887b942379e02df55581",
+    "exactBundles": true,
+    "normal": {
+      "sameEffects": true,
+      "read": 1,
+      "textAnimation": true,
+      "events": 43
+    },
+    "missingMode": {
+      "sameEffects": true,
+      "read": 0,
+      "textAnimation": false,
+      "events": 35
+    }
+  },
+  "buildEvidence": "dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d5-build-evidence.json",
+  "host": {
+    "state": "NOT_RUN",
+    "firstObservedD4Boundary": "Packaged MAIN extractor returned a schema-valid ERROR/INVALID_SOURCE to the Worker. Exact leaf unknown. Actor-local ordinals are not comparable.",
+    "profile": "Windows Edge LiveFlow-Test / Profile 1",
+    "procedure": "Under separate Host authorization, verify exact D5 artifact and sample one Live Watch in the isolated profile. Record Bar and actual Moving independently with DevTools closed. For diagnostic observation use the D5 service worker console, record the LF_D1 MAIN_EXTRACT reason and worker-local ordinal before INVALID_SOURCE. Mark DevTools observation OBSERVER_AFFECTED. Record the Content result separately. Stop after the first discriminating rejection, or report UNKNOWN if unavailable. Capture fixed enums and ordinals only.",
+    "reasonTrust": "Page-observed facts establish diagnostic context only. No issue or correlation between actor-local ordinals is inferred."
+  }
+}
