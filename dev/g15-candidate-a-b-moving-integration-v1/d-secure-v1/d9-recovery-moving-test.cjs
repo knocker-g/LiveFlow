@@ -6,7 +6,8 @@ const {createShell}=require('./d9-test.cjs');
 const {recoverySource,combinedSource}=require('./d9-recovery-fixture.cjs');
 const combined=process.argv.includes('--combined');
 const stillWaiting=process.argv.includes('--still-waiting');
-const {createReader}=require(combined?'./d9-final-reader.cjs':'./d9-reader.cjs');
+const d9r=process.argv.includes('--d9r');
+const {createReader}=require(d9r?'./d9r-reader.cjs':combined?'./d9-final-reader.cjs':'./d9-reader.cjs');
 
 function fixtureReader(options) {
     const reader=createReader(options);
@@ -38,7 +39,11 @@ function fixtureReader(options) {
     let delivered=false, progressConsumed=false, scheduledOpportunity=false, attemptResult;
     const sameRoute=(a,b)=>['tabId','frameId','documentId'].every(k=>a[k]===b[k]);
     const t=await createShell({createReader:fixtureReader})({b2:true,measure:true,diagnostics:true,configure({h,realm,worker}){
-        inject(h,args=>{if(hydrated)liveWitness(args);else delete args.root.data;});
+        inject(h,args=>{
+            if(hydrated)liveWitness(args);
+            else if(d9r)args.root.data=null;
+            else delete args.root.data;
+        });
         realm.fixtureRecoveryPermit=identity=>{
             if(!(combined?scheduledOpportunity:hydrated)||!delivered||progressConsumed||identity.targetId!=='target')return false;
             progressConsumed=true;return true;

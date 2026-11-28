@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import Module, {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+import {bundle, productionManifest} from '../../../tools/build-production.mjs';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const require = createRequire(import.meta.url);
+const {qualification: d9} = require('./d9-final-evidence.json');
+const runtime = require('./d9-runtime-evidence.json');
+const options = {b2: true, measure: true, diagnostics: true};
+const reader = require('./d9r-reader.cjs').createReader(options);
+const original = require('./d4-reader.cjs').createReader(options);
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const read = file => fs.readFileSync(path.join(root, file));
+const workerOnly = new Set(['src/bootstrap-coordinator.js', 'src/bootstrap-extractor.js']);
+const aliases = {
+    './response-body.cjs': './response-body.js',
+    './persistent-store.cjs': './persistent-store.js',
+    '../dev/g15-g2-e1e2-isolated-guards/guards.cjs': './dev-d-body-guard.js'
+};
+function source(id) {
+    let text;
+    if (id === 'src/dev-d-body-guard.js') {
+        text = read('dev/g15-g2-e1e2-isolated-guards/guards.cjs').toString()
+            .replaceAll("require('../../src/", "require('./");
+    } else if (['src/response-body.js', 'src/persistent-store.js'].includes(id)) {
+        text = reader.read(id.replace(/\.js$/, '.cjs'));
+    } else text = reader.read(id);
+    return text.replace(/\brequire\(('[^']+')\)/g, (call, arg) =>
+        aliases[arg.slice(1, -1)] ? 'require(' + JSON.stringify(aliases[arg.slice(1, -1)]) + ')' : call);
+}
+const changed = {
+    content: ['d1-console', 'dev-d-reconcile', 'dev-full-l1'],
+    worker: ['bootstrap-coordinator', 'bootstrap-extractor', 'd1-console']
+};
+const targets = {
+    content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id)),
+    worker: bundle('src/worker-entry.js', source)
+};
+const bundles = {};
+for (const [kind, compiled] of Object.entries(targets)) {
+    const links = JSON.parse(compiled.code.split('};const links=')[1].split(';const cache=')[0]);
+    assert.deepEqual(links, d9.graphs[kind].links);
+    assert.deepEqual(Object.keys(compiled.sources), Object.keys(d9.graphs[kind].modules));
+    assert.deepEqual(Object.keys(compiled.sources).filter(id => compiled.sources[id] !== d9.graphs[kind].modules[id]),
+        changed[kind].map(id => 'src/' + id + '.js'));
+    assert.doesNotMatch(compiled.code, /fixtureRecovery|fixtureProgress|fixtureCurrent|scheduledOpportunity|@d9-fixture-recovery/);
+    bundles[kind] = {modules: Object.keys(links).length, sha256: hash(compiled.code)};
+}
+const inputManifest = JSON.parse(read('manifest.json'));
+const checkpointOnly = process.argv.includes('--checkpoint-only');
+const manifest = checkpointOnly
+    ? {...productionManifest(inputManifest), name: d9.manifestDiff.name.after}
+    : JSON.parse(read(d9.out + '/manifest.json'));
+assert.deepEqual({...manifest, name: inputManifest.name}, productionManifest(inputManifest));
+assert.equal(hash(JSON.stringify(manifest, null, 2) + '\n'), d9.files['manifest.json']);
+const endpoints = [...new Set(Object.values(targets).flatMap(({code}) =>
+    [...code.matchAll(/\/youtubei\/v1\/[a-z_/]+\?prettyPrint=false/g)].map(match => match[0])))].sort();
+assert.deepEqual(endpoints, d9.endpoints);
+
+function verifyArtifact({out, files}, expected) {
+    const base = path.join(root, out);
+    const entries = fs.readdirSync(base, {recursive: true, withFileTypes: true});
+    assert.ok(entries.every(entry => !entry.isSymbolicLink()));
+    const sorted = entries.filter(entry => entry.isFile()).map(entry =>
+        path.relative(base, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/')).sort();
+    const actual = Object.fromEntries(sorted.map(name => [name, hash(read(out + '/' + name))]));
+    assert.deepEqual(actual, files);
+    assert.equal(hash(JSON.stringify(actual)), expected);
+    return sorted.length;
+}
+const preserved = Object.fromEntries(Object.entries(d9.preservedArtifactHashes).map(([name, expected]) =>
+    [name, verifyArtifact(require('./' + name + '-build-evidence.json'), expected)]));
+preserved.d9 = checkpointOnly ? 'NOT_CHECKED' :
+    verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256);
+
+// Use the same deterministic DOM/Worker adapter as the D9 runtime smoke.
+const adapterFile = fileURLToPath(new URL('./d8-smoke.cjs', import.meta.url));
+const adapterSource = fs.readFileSync(adapterFile, 'utf8').replaceAll('\r\n', '\n');
+const start = adapterSource.indexOf("const file = path.join(__dirname, 'host-shell-fixture.cjs');");
+const end = adapterSource.indexOf('\n(async()=>{', start);
+assert.ok(start >= 0 && end > start);
+const adapter = new Module(adapterFile);
+adapter.filename = adapterFile;
+adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
+adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
+    "vm=require('node:vm'),Module=require('node:module');\n" +
+    adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
+const shell = adapter.exports({contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
+const {inject} = require('./d5-test.cjs');
+const {liveWitness} = require('./d7-test.cjs');
+const smoke = {};
+for (const ready of [true, false]) {
+    const reasons = new Set();
+    const t = await shell({...options, configure({h}) {
+        inject(h, args => {
+            if (ready) liveWitness(args);
+            else args.root.data = null;
+        });
+    }, consoleFor: () => Object.fromEntries(['log', 'info', 'warn', 'error'].map(level =>
+        [level, (label, _actor, _stage, _result, reason) => { if (label === 'LF_D1') reasons.add(reason); }]))});
+    assert.equal(t.h.injections.length, 1);
+    assert.equal(t.h.requests.length, ready ? 1 : 0);
+    if (ready) {
+        await t.h.answer(0, t.h.livePayload('fixture-next'));
+        await t.flush();
+        assert.equal(t.launches.filter(name => name === 'liveflow-danmaku').length, 1);
+        assert.ok(t.client.measurementReceipt());
+    } else {
+        assert.ok(reasons.has('WATCH_DATA_NULL') && reasons.has('WAIT_SOURCE_UPDATE'));
+        t.emit('yt-page-data-updated');
+        await t.flush();
+        assert.equal(t.h.injections.length, 1);
+        assert.equal(t.h.requests.length, 0);
+    }
+    smoke[ready ? 'directLive' : 'sourceNotReady'] =
+        {data: t.h.injections.length, read: t.h.requests.length, textAnimation: ready};
+}
+console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: false}));
