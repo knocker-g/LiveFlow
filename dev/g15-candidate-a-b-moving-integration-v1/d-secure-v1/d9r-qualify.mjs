@@ -159,4 +159,11 @@ for (const name of cases) {
     assert.equal(animations, name === 'directAndSpa' ? 2 : ready ? 1 : 0);
     smoke[name] = {data: t.h.injections.length, read: t.h.requests.length, animations};
 }
+if (recovery) {
+    const {queueScenario, assertMoving} = require('./d9r-queue-fixture.cjs');
+    const {t, b} = await queueScenario(shell, {head: 'lost', recovery: true});
+    assert.equal(b.pair.sent.filter(row => row.kind === 'D_DATA').length, 1);
+    const animations = await assertMoving(t);
+    smoke.unresponsiveQueueHead = {data: t.h.injections.length, read: t.h.requests.length, animations};
+}
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: false}));

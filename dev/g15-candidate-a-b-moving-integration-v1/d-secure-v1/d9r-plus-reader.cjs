@@ -5,28 +5,36 @@ const DATA_CADENCE_MS = 100;
 
 function createDataWaitQueue(store, host) {
     const queue = new Map();
-    let timer = null, revision = 0;
-    const head = () => queue.values().next().value;
-    async function refresh() {
-        const current = ++revision;
-        if (timer !== null) { host.clear(timer); timer = null; }
-        const first = head();
-        if (!first?.waiting || first.notified) return;
-        const delay = await store.nextDataWakeDelay();
-        if (current !== revision || typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) return;
-        timer = host.set(() => {
-            timer = null;
-            if (current !== revision || head() !== first) return;
-            try {
-                first.port.postMessage({kind: 'D_BUDGET_WAKE', budget: 'DATA'});
-                first.notified = true;
-            } catch {
-                queue.delete(first.port);
-                wake();
-            }
-        }, Math.ceil(delay));
+    let timer = null, checking = false, changed = false;
+    const needsWake = row => row.waiting && !row.notified;
+    const hasWaiter = () => {
+        for (const row of queue.values()) if (needsWake(row)) return true;
+        return false;
+    };
+    function notify() {
+        timer = null;
+        // Each confirmed no-debit waiter gets one hint. The durable
+        // transaction alone decides which responding Port can extract.
+        for (const row of queue.values()) {
+            if (!needsWake(row)) continue;
+            row.notified = true;
+            try { row.port.postMessage({kind: 'D_BUDGET_WAKE', budget: 'DATA'}); }
+            catch { queue.delete(row.port); }
+        }
     }
-    function wake() { void refresh().catch(() => {}); }
+    async function refresh() {
+        const delay = await store.nextDataWakeDelay();
+        if (Number.isFinite(delay) && delay >= 0 && hasWaiter()) timer = host.set(notify, Math.ceil(delay));
+    }
+    function wake() {
+        if (timer !== null || !hasWaiter()) return;
+        if (checking) { changed = true; return; }
+        checking = true;
+        void refresh().catch(() => {}).finally(() => {
+            checking = false;
+            if (changed) { changed = false; wake(); }
+        });
+    }
     function begin(port, operationId, sourceId, targetId) {
         let row = queue.get(port);
         if (row && (row.operationId !== operationId || row.sourceId !== sourceId || row.targetId !== targetId)) return null;
@@ -41,20 +49,18 @@ function createDataWaitQueue(store, host) {
     function remove(port, operationId) {
         const row = queue.get(port);
         if (row && (operationId === undefined || row.operationId === operationId && row.waiting)) {
-            const first = head() === row;
             queue.delete(port);
-            if (first) wake();
         }
     }
     function end(row, waiting) {
         if (queue.get(row.port) === row) {
-            const first = head() === row;
             if (waiting) row.waiting = true;
             else queue.delete(row.port);
-            if (first) wake();
-        } else if (!waiting) wake(); // A disconnected local execution may have settled.
+        }
+        // An execution can settle even after its Port has disconnected.
+        wake();
     }
-    return {begin, end, remove, head};
+    return {begin, end, remove};
 }
 
 function createReader(options = {}) {
@@ -144,9 +150,7 @@ function createReader(options = {}) {
     return status;
    }`],
         ['try{const op=createDataOperation({api,channel:port,operationId,reserve,report,scope});',
-            `try{
-    if(dataQueue.head()!==queued){wait('DATA_SLOT_BUSY');return;}
-    const op=createDataOperation({api,channel:port,operationId,sourceId,targetId,reserve:claim,settle:accountingStore.finishData,now:wakeHost.now,report,scope});`],
+            'try{const op=createDataOperation({api,channel:port,operationId,sourceId,targetId,reserve:claim,settle:accountingStore.finishData,now:wakeHost.now,report,scope});'],
         ["const result=op?await op.run():null;\n    reply(result);",
             "const outcome=op?await op.run():null;\n    if(outcome?.waiting){wait(outcome.waiting);return;}\n    const result=outcome?.result??null;\n    reply(result);"],
         ["if(result?.status==='OK'&&!closed){spent.set", "if(outcome?.qualified===true&&!closed){spent.set"],
