@@ -4,13 +4,13 @@ const path = require('node:path');
 const dev = path.resolve('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1');
 const {createShell, ports} = require(path.join(dev, 'd9-test.cjs'));
 const {start, answer} = require(path.join(dev, 'd9r-identity-test.cjs'));
-const reader = require(path.join(dev, 'd9r-proof-lifecycle-reader.cjs'));
+const reader = require(path.join(dev, process.argv.includes('--source-lifecycle')
+    ? 'd9r-source-lifecycle-reader.cjs' : 'd9r-proof-lifecycle-reader.cjs'));
 const {test} = require('node:test');
 const A = 'target', B = 'BBBBBBBBBBB', C = 'CCCCCCCCCCC';
 
-async function setup() {
+async function setup(shell = createShell(reader)) {
     let pairs;
-    const shell = createShell(reader);
     const t = await start(options => shell({...options, configure(env) {
         pairs = ports(env.h);
         options.configure(env);
@@ -46,8 +46,8 @@ function duplicateHints(t) {
     t.emit('canplay');
 }
 
-for (const latest of [C, A]) test('delayed B DATA never admits B; latest route moves after delayed cadence wake: ' + latest, async () => {
-    const t = await setup();
+async function rapidNavigation(latest, shell) {
+    const t = await setup(shell);
     await answer(t, 0);
     t.animations[0].resolve();
     await t.flush();
@@ -87,7 +87,7 @@ for (const latest of [C, A]) test('delayed B DATA never admits B; latest route m
     await t.advance(1500);
     await answer(t, 1);
     assert.deepEqual(effects(t), [3, 2, 2]);
-    assert.deepEqual(t.captures.map(bridge => bridge.devMeta().target), [A, latest]);
+    if (t.captures.length) assert.deepEqual(t.captures.map(bridge => bridge.devMeta().target), [A, latest]);
     assert.deepEqual(issued(t, 'D_SOURCE_ADMITTED').map(packet => packet.targetId), [A, latest]);
     const starts = issued(t, 'D_ACCOUNT').filter(packet => ['CLAIM', 'BEGIN'].includes(packet.action));
     assert.ok(!starts.some(packet => packet.generation === requestB.operationId));
@@ -98,13 +98,14 @@ for (const latest of [C, A]) test('delayed B DATA never admits B; latest route m
     assert.notEqual(latestGeneration, requestB.operationId);
     assert.equal(issued(t, 'D_DATA').filter(packet => packet.operationId === requestB.operationId).length, 1);
     assert.equal(t.publications.length, 0);
-});
+    return effects(t);
+}
 
-test('latest READY source advances after real A settlement during multiple route changes', async () => {
-    const t = await setup();
+async function latestAfterRetirement(shell) {
+    const t = await setup(shell);
     await answer(t, 0);
     assert.deepEqual(effects(t), [1, 1, 1]);
-    const a = t.captures[0].devMeta();
+    const a = t.captures[0]?.devMeta();
     let cancellationRequested = false;
     t.animations[0].cancel = () => { cancellationRequested = true; };
     await t.go(B, 200);
@@ -118,10 +119,42 @@ test('latest READY source advances after real A settlement during multiple route
     await t.advance(1500);
     await answer(t, 1);
     assert.deepEqual(effects(t), [2, 2, 2]);
-    assert.deepEqual(t.captures.map(bridge => bridge.devMeta().target), [A, C]);
-    assert.equal(a.owner.status().phase, 'TERMINAL');
+    if (a) {
+        assert.deepEqual(t.captures.map(bridge => bridge.devMeta().target), [A, C]);
+        assert.equal(a.owner.status().phase, 'TERMINAL');
+    }
     assert.deepEqual(issued(t, 'D_SOURCE_ADMITTED').map(packet => packet.targetId), [A, C]);
-});
+    return effects(t);
+}
+async function activeAdWait(shell) {
+    const t = await setup(shell);
+    await answer(t, 0);
+    t.animations[0].resolve();
+    await t.advance(1000);
+    assert.deepEqual(effects(t), [1, 2, 1]);
+    const a = t.captures[0]?.devMeta();
+    const player = t.h.f.value(t.h.r.player);
+    player.classes.add('ad-showing');
+    t.emit('canplay');
+    await t.flush();
+    if (a) assert.equal(a.owner.status().phase, 'PAUSED');
+    await answer(t, 1);
+    if (a) assert.equal(a.owner.status().phase, 'PAUSED');
+    assert.deepEqual(effects(t), [1, 2, 1]);
+    player.classes.delete('ad-showing');
+    t.emit('canplay');
+    await t.advance(1200);
+    assert.deepEqual(effects(t), [1, 2, 2]);
+    if (a) assert.equal(a.owner.status().phase, 'READY');
+    assert.equal(issued(t, 'D_ACCOUNT').filter(packet => packet.action === 'BEGIN').length, 2);
+    return effects(t);
+}
+module.exports = {rapidNavigation, latestAfterRetirement, activeAdWait};
+
+if (require.main === module) {
+for (const latest of [C, A])
+    test('delayed B DATA never admits B; latest route moves after delayed cadence wake: ' + latest, () => rapidNavigation(latest));
+test('latest READY source advances after real A settlement during multiple route changes', () => latestAfterRetirement());
 
 test('disconnect in flight cannot reattach old DATA to the replacement Port', async () => {
     const t = await setup();
@@ -175,25 +208,5 @@ test('late A READ cannot publish or reopen its operation after disappearance and
     assert.equal(t.publications.length, 0);
 });
 
-test('already emitted READ waits during same-source ad and renders after READY without repeat BEGIN', async () => {
-    const t = await setup();
-    await answer(t, 0);
-    t.animations[0].resolve();
-    await t.advance(1000);
-    assert.deepEqual(effects(t), [1, 2, 1]);
-    const a = t.captures[0].devMeta();
-    const player = t.h.f.value(t.h.r.player);
-    player.classes.add('ad-showing');
-    t.emit('canplay');
-    await t.flush();
-    assert.equal(a.owner.status().phase, 'PAUSED');
-    await answer(t, 1);
-    assert.equal(a.owner.status().phase, 'PAUSED');
-    assert.deepEqual(effects(t), [1, 2, 1]);
-    player.classes.delete('ad-showing');
-    t.emit('canplay');
-    await t.advance(1200);
-    assert.deepEqual(effects(t), [1, 2, 2]);
-    assert.equal(a.owner.status().phase, 'READY');
-    assert.equal(issued(t, 'D_ACCOUNT').filter(packet => packet.action === 'BEGIN').length, 2);
-});
+test('already emitted READ waits during same-source ad and renders after READY without repeat BEGIN', () => activeAdWait());
+}

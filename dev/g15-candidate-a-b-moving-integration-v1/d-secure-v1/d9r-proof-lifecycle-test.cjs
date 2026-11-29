@@ -42,7 +42,8 @@ module.exports = {continuationWithoutActions};
 
 if (require.main === module) {
     const red = process.argv.includes('--red');
-    const selected = red ? require('./d9r-identity-reader.cjs') : require('./d9r-proof-lifecycle-reader.cjs');
+    const selected = red ? require('./d9r-identity-reader.cjs') : process.argv.includes('--source-lifecycle')
+        ? require('./d9r-source-lifecycle-reader.cjs') : require('./d9r-proof-lifecycle-reader.cjs');
     const shell = createShell(withPrivateInspection(selected));
     test('sustained READ, scheduler and animation settlement retire origins and keep B Moving', async () => {
         const t = await start(shell);

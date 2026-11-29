@@ -18,6 +18,8 @@ const emitRenderer = process.argv.includes('--emit-d9r-renderer');
 const identityMode = process.argv.includes('--identity');
 const emitIdentity = process.argv.includes('--emit-d9r-identity');
 const proofLifecycle = process.argv.includes('--proof-lifecycle');
+const sourceLifecycle = process.argv.includes('--source-lifecycle');
+assert.ok(!sourceLifecycle || proofLifecycle, 'Source lifecycle qualification requires the in-memory proof branch');
 assert.ok(!proofLifecycle || recovery && rendererMode && identityMode && !emitIdentity &&
     !process.argv.includes('--checkpoint-only'), 'Proof lifecycle qualification is in memory and requires all prior artifacts');
 assert.ok(!identityMode || rendererMode && !emitPlus && !emitRenderer, 'Identity requires its own output path');
@@ -29,12 +31,16 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
+const reader = sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader(options) :
+    proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
     identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
     rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
 const original = require('./d4-reader.cjs').createReader(options);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => fs.readFileSync(path.join(root, file));
+const artifactRoot = sourceLifecycle && process.env.LIVEFLOW_PRIOR_ARTIFACT_ROOT
+    ? path.resolve(process.env.LIVEFLOW_PRIOR_ARTIFACT_ROOT) : root;
+const readArtifact = file => fs.readFileSync(path.join(artifactRoot, file));
 const workerOnly = new Set(['src/bootstrap-coordinator.js', 'src/bootstrap-extractor.js']);
 const aliases = {
     './response-body.cjs': './response-body.js',
@@ -61,6 +67,7 @@ if (recovery) {
     if (rendererMode) changed.content.push('production-content', 'youtube-chat');
     if (identityMode) changed.content.push('runtime-source-registry', 'scheduler-runtime', 'ten-stage-collector');
     if (proofLifecycle) changed.content.push('acquisition-owner', 'chat-read-core');
+    if (sourceLifecycle) changed.content.push('dev-d-accounting', 'scheduler-state-machine');
     changed.worker.push('dev-b-authority', 'persistent-store');
     changed.content.sort();
     changed.worker.sort();
@@ -83,7 +90,7 @@ const inputManifest = JSON.parse(read('manifest.json'));
 const checkpointOnly = process.argv.includes('--checkpoint-only');
 const manifest = checkpointOnly
     ? {...productionManifest(inputManifest), name: d9.manifestDiff.name.after}
-    : JSON.parse(read(d9.out + '/manifest.json'));
+    : JSON.parse(readArtifact(d9.out + '/manifest.json'));
 assert.deepEqual({...manifest, name: inputManifest.name}, productionManifest(inputManifest));
 assert.equal(hash(JSON.stringify(manifest, null, 2) + '\n'), d9.files['manifest.json']);
 const endpoints = [...new Set(Object.values(targets).flatMap(({code}) =>
@@ -91,12 +98,12 @@ const endpoints = [...new Set(Object.values(targets).flatMap(({code}) =>
 assert.deepEqual(endpoints, d9.endpoints);
 
 function verifyArtifact({out, files}, expected) {
-    const base = path.join(root, out);
+    const base = path.join(artifactRoot, out);
     const entries = fs.readdirSync(base, {recursive: true, withFileTypes: true});
     assert.ok(entries.every(entry => !entry.isSymbolicLink()));
     const sorted = entries.filter(entry => entry.isFile()).map(entry =>
         path.relative(base, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/')).sort();
-    const actual = Object.fromEntries(sorted.map(name => [name, hash(read(out + '/' + name))]));
+    const actual = Object.fromEntries(sorted.map(name => [name, hash(readArtifact(out + '/' + name))]));
     assert.deepEqual(actual, files);
     assert.equal(hash(JSON.stringify(actual)), expected);
     return sorted.length;
@@ -118,7 +125,7 @@ if (rendererArtifact) {
 }
 if (identityArtifact) {
     preserved.d9rIdentity = verifyArtifact(identityArtifact, identityArtifact.artifactSha256);
-    assert.ok(Buffer.from(targets.worker.code).equals(read(identityArtifact.out + '/dist/worker.js')));
+    assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(identityArtifact.out + '/dist/worker.js')));
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), 156);
 }
 
@@ -255,6 +262,16 @@ if (proofLifecycle) {
     const {continuationWithoutActions} = require('./d9r-proof-lifecycle-test.cjs');
     smoke.continuationWithoutActions = await continuationWithoutActions(shell);
     assert.equal(verifyArtifact(identityArtifact, identityArtifact.artifactSha256), preserved.d9rIdentity);
+}
+if (sourceLifecycle) {
+    const {r1Positive,r2Positive} = require('./d9r-source-lifecycle-implementation-test.cjs');
+    const {rapidNavigation,latestAfterRetirement,activeAdWait} = require('./d9r-source-lifecycle-verify.cjs');
+    smoke.r1MediaWait = await r1Positive(shell);
+    smoke.r2UnusedCursor = await r2Positive(shell, false, false);
+    smoke.rapidLatest = await rapidNavigation('CCCCCCCCCCC', shell);
+    smoke.rapidABA = await rapidNavigation('target', shell);
+    smoke.latestAfterRetirement = await latestAfterRetirement(shell);
+    smoke.activeAdWait = await activeAdWait(shell);
 }
 if (emitIdentity || proofLifecycle) assert.equal(verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256), preserved.d9rRenderer);
 emitted?.readback();
