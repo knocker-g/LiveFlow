@@ -8,7 +8,8 @@ const {createEpochExitController} = require('../../../src/epoch-exit-controller.
 
 const red = process.argv.includes('--red');
 const recovery = process.argv.includes('--recovery');
-const shell = createShell(require(recovery ? './d9r-plus-reader.cjs' :
+const renderer = process.argv.includes('--renderer');
+const shell = createShell(require(renderer ? './d9r-renderer-reader.cjs' : recovery ? './d9r-plus-reader.cjs' :
     red ? './d9-final-reader.cjs' : './d9r-reader.cjs'));
 const A = 'target', B = 'BBBBBBBBBBB';
 

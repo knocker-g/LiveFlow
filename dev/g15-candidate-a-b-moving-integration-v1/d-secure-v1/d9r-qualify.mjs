@@ -13,9 +13,12 @@ const runtime = require('./d9-runtime-evidence.json');
 const options = {b2: true, measure: true, diagnostics: true};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
+const rendererMode = process.argv.includes('--renderer');
+assert.ok(!rendererMode || recovery && !emitPlus, 'Renderer correction qualification is in memory only');
 assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
     'Emission requires --recovery and all prior local artifacts');
-const reader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
+const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
+const reader = rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
 const original = require('./d4-reader.cjs').createReader(options);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => fs.readFileSync(path.join(root, file));
@@ -25,14 +28,14 @@ const aliases = {
     './persistent-store.cjs': './persistent-store.js',
     '../dev/g15-g2-e1e2-isolated-guards/guards.cjs': './dev-d-body-guard.js'
 };
-function source(id) {
+function source(id, selected = reader) {
     let text;
     if (id === 'src/dev-d-body-guard.js') {
         text = read('dev/g15-g2-e1e2-isolated-guards/guards.cjs').toString()
             .replaceAll("require('../../src/", "require('./");
     } else if (['src/response-body.js', 'src/persistent-store.js'].includes(id)) {
-        text = reader.read(id.replace(/\.js$/, '.cjs'));
-    } else text = reader.read(id);
+        text = selected.read(id.replace(/\.js$/, '.cjs'));
+    } else text = selected.read(id);
     return text.replace(/\brequire\(('[^']+')\)/g, (call, arg) =>
         aliases[arg.slice(1, -1)] ? 'require(' + JSON.stringify(aliases[arg.slice(1, -1)]) + ')' : call);
 }
@@ -42,13 +45,14 @@ const changed = {
 };
 if (recovery) {
     changed.content.push('dev-b-authority', 'dev-d-client', 'persistent-store');
+    if (rendererMode) changed.content.push('production-content', 'youtube-chat');
     changed.worker.push('dev-b-authority', 'persistent-store');
     changed.content.sort();
     changed.worker.sort();
 }
 const targets = {
     content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id)),
-    worker: bundle('src/worker-entry.js', source)
+    worker: bundle('src/worker-entry.js', id => source(id, baseReader))
 };
 const bundles = {};
 for (const [kind, compiled] of Object.entries(targets)) {
@@ -86,6 +90,11 @@ const preserved = Object.fromEntries(Object.entries(d9.preservedArtifactHashes).
     [name, verifyArtifact(require('./' + name + '-build-evidence.json'), expected)]));
 preserved.d9 = checkpointOnly ? 'NOT_CHECKED' :
     verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256);
+if (rendererMode) {
+    const integrated = require('./d9r-plus-build-evidence.json');
+    assert.deepEqual(bundles.worker, integrated.bundles.worker);
+    preserved.d9rPlus = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(integrated, integrated.artifactSha256);
+}
 
 // Use the same deterministic DOM/Worker adapter as the D9 runtime smoke.
 const adapterFile = fileURLToPath(new URL('./d8-smoke.cjs', import.meta.url));
@@ -192,5 +201,11 @@ if (emitted) {
         assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
     assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
     emitted.readback();
+}
+if (rendererMode) {
+    const {naturalSpa} = require('./d9r-renderer-test.cjs');
+    const t = await naturalSpa(shell, true);
+    smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
+        animations: t.launches.filter(name => name === 'liveflow-danmaku').length};
 }
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted, ...emitted?.evidence}));
