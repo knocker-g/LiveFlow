@@ -28,7 +28,10 @@ async function start(shell, mode = 'crossRealm') {
                         return {finished, resolve, reject};
                     })()`);
                     assert.notEqual(foreign.finished.then, Promise.prototype.then);
-                    const cancel = ['unobservable', 'delayed'].includes(mode) ? () => {} : () => {
+                    if (mode === 'species-error') Object.defineProperty(foreign.finished, 'constructor', {
+                        value: {get [Symbol.species]() { throw Error('fixture species failure'); }}
+                    });
+                    const cancel = mode !== 'crossRealm' ? () => {} : () => {
                         foreign.reject(Error('fixture cancellation'));
                     };
                     Object.defineProperty(animation, 'finished', {value: mode === 'unobservable' ?
@@ -87,7 +90,83 @@ async function naturalSpa(shell, throughTop = false) {
     return t;
 }
 
-module.exports = {naturalSpa};
+async function delayedReject(shell) {
+    const t = await start(shell, 'delayed');
+    await render(t, 0);
+    t.h.advanceClock(1000);
+    await t.flush();
+    await render(t, 1);
+    assert.equal(t.animations.length, 2);
+    const renderer = t.captures[0]?.devMeta().renderer;
+    const rect = t.realm.Element.prototype.getBoundingClientRect;
+    t.realm.Element.prototype.getBoundingClientRect = function () {
+        const result = rect.call(this);
+        return this === t.h.r.player ? {...result, width: result.width - 10} : result;
+    };
+    t.emit('resize');
+    await t.flush();
+    assert.ok(t.animations.every(animation => !animation.node.isConnected));
+    if (renderer) {
+        assert.equal(renderer.observationStatus().unresolved, 2);
+        assert.equal(renderer.observationStatus().state, 'OBSERVING');
+    }
+    t.h.f.value(t.h.r.player).classes.add('ad-showing');
+    await t.go('BBBBBBBBBBB', 3000);
+    assert.ok(t.logs.some(entry => entry.includes('NATIVE_SETTLEMENT_PENDING')));
+    assert.equal(t.h.injections.length, 1);
+    t.animations[1].reject(Error('fixture cancellation'));
+    await t.flush();
+    assert.equal(t.h.injections.length, 1);
+    t.animations[0].reject(Error('fixture cancellation'));
+    await t.flush();
+    assert.ok(t.logs.some(entry => entry.includes('RETIREMENT_COMPLETED')));
+    assert.equal(t.h.injections.length, 1);
+    t.h.f.value(t.h.r.player).classes.delete('ad-showing');
+    t.emit('canplay');
+    await t.flush();
+    assert.equal(t.h.injections.length, 2);
+    await render(t, 2);
+    assert.equal(t.animations.length, 3);
+    return t;
+}
+
+async function deniedSettlement(shell, mode) {
+    const t = await start(shell, mode);
+    await render(t, 0);
+    await t.go('BBBBBBBBBBB', 1000);
+    t.h.advanceClock(2000);
+    t.emit('canplay');
+    t.emit('yt-page-data-updated');
+    await t.flush();
+    assert.equal(t.h.injections.length, 1);
+    assert.equal(t.h.requests.length, 1);
+    const closure = t.captures[0]?.devMeta().devClosure;
+    if (closure) assert.equal(closure.receipt(), null);
+    assert.ok(t.logs.some(entry => entry[2] === 'RETIREMENT' && entry[3] === 'DENIED_POLICY'));
+    assert.ok(!t.logs.some(entry => entry.includes('RETIREMENT_COMPLETED')));
+    assert.deepEqual(t.logs.filter(entry => entry[2] === 'RENDERER_FIRST_FAULT').map(entry => entry[4]),
+        ['SETTLEMENT_UNOBSERVABLE']);
+    return {data: 1, read: 1, successorData: 0, retirement: 'DENIED_POLICY', firstFault: 'SETTLEMENT_UNOBSERVABLE'};
+}
+
+async function emittedRendererSmoke(shell) {
+    const result = {};
+    for (const [name, execute, expected] of [
+        ['crossRealmSpa', () => naturalSpa(shell), {data: 2, read: 2, animations: 2}],
+        ['crossRealmTop', () => naturalSpa(shell, true), {data: 2, read: 2, animations: 2}],
+        ['delayedNativeReject', () => delayedReject(shell), {data: 2, read: 3, animations: 3}]
+    ]) {
+        const t = await execute();
+        result[name] = {data: t.h.injections.length, read: t.h.requests.length,
+            animations: t.launches.filter(item => item === 'liveflow-danmaku').length};
+        assert.deepEqual(result[name], expected);
+    }
+    result.unobservableSettlement = await deniedSettlement(shell, 'unobservable');
+    result.speciesSubscriptionFailure = await deniedSettlement(shell, 'species-error');
+    return result;
+}
+
+module.exports = {naturalSpa, emittedRendererSmoke};
 
 if (require.main === module) {
     const shell = createShell(require(process.argv.includes('--red') ? './d9r-plus-reader.cjs' : './d9r-renderer-reader.cjs'));
@@ -119,42 +198,7 @@ if (require.main === module) {
     });
     if (!process.argv.includes('--red')) {
         test('Natural settlement remains correct through TOP', async () => { await naturalSpa(shell, true); });
-        test('Geometry cleanup and ad wait cannot bypass either native rejection', async () => {
-            const t = await start(shell, 'delayed');
-            await render(t, 0);
-            t.h.advanceClock(1000);
-            await t.flush();
-            await render(t, 1);
-            assert.equal(t.animations.length, 2);
-            const {renderer} = t.captures[0].devMeta();
-            const rect = t.realm.Element.prototype.getBoundingClientRect;
-            t.realm.Element.prototype.getBoundingClientRect = function () {
-                const result = rect.call(this);
-                return this === t.h.r.player ? {...result, width: result.width - 10} : result;
-            };
-            t.emit('resize');
-            await t.flush();
-            assert.ok(t.animations.every(animation => !animation.node.isConnected));
-            assert.equal(renderer.observationStatus().unresolved, 2);
-            assert.equal(renderer.observationStatus().state, 'OBSERVING');
-            t.h.f.value(t.h.r.player).classes.add('ad-showing');
-            await t.go('BBBBBBBBBBB', 3000);
-            assert.ok(t.logs.some(entry => entry.includes('NATIVE_SETTLEMENT_PENDING')));
-            assert.equal(t.h.injections.length, 1);
-            t.animations[1].reject(Error('fixture cancellation'));
-            await t.flush();
-            assert.equal(t.h.injections.length, 1);
-            t.animations[0].reject(Error('fixture cancellation'));
-            await t.flush();
-            assert.ok(t.logs.some(entry => entry.includes('RETIREMENT_COMPLETED')));
-            assert.equal(t.h.injections.length, 1);
-            t.h.f.value(t.h.r.player).classes.delete('ad-showing');
-            t.emit('canplay');
-            await t.flush();
-            assert.equal(t.h.injections.length, 2);
-            await render(t, 2);
-            assert.equal(t.animations.length, 3);
-        });
+        test('Geometry cleanup and ad wait cannot bypass either native rejection', async () => { await delayedReject(shell); });
         test('First sticky fault and pre-cleanup denial remain separately observable', async () => {
             const t = await start(shell), {renderer, devClosure} = t.captures[0].devMeta();
             await render(t, 0);

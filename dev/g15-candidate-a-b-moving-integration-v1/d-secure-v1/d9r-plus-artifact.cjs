@@ -4,21 +4,24 @@ const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const out = 'build/d-secure-v1-live-d9r-plus-20261129';
-const baseline = '777c8e42325608d56b0d937bd07ac29c7664e1e7';
 const approved = {
     content: {modules: 42, sha256: 'e5b2825a20c51eeb9417cfb4308666cda869cc23081b13c6918430ac54988949'},
     worker: {modules: 8, sha256: 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156'}
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function emit({root, targets, bundles, manifest, previousFiles, preserved}) {
-    assert.deepEqual(bundles, approved);
-    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), 117);
+function emit({root, targets, bundles, manifest, previousFiles, preserved, renderer = false}) {
+    const out = renderer ? 'build/d-secure-v1-live-d9r-renderer-20261129' : 'build/d-secure-v1-live-d9r-plus-20261129';
+    const baseline = renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7';
+    const expected = renderer ? {...approved, content: {modules: 42,
+        sha256: 'e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a'}} : approved;
+    assert.deepEqual(bundles, expected);
+    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), renderer ? 130 : 117);
     const destination = path.join(root, out);
     assert.equal(fs.realpathSync(path.dirname(destination)), path.join(fs.realpathSync(root), 'build'));
     assert.ok(!fs.existsSync(destination), 'D9R+ output already exists');
-    const renamed = {...manifest, name: 'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
+    const renamed = {...manifest, name: renderer ? 'LiveFlow D-SECURE-V1 D9R (Renderer Host verification)' :
+        'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
     assert.deepEqual({...renamed, name: manifest.name}, manifest);
     const files = {};
     for (const name of Object.keys(previousFiles).sort()) {
@@ -32,8 +35,12 @@ function emit({root, targets, bundles, manifest, previousFiles, preserved}) {
         }
     }
     assert.equal(Object.keys(files).length, 13);
-    assert.equal(hash(files['dist/content.js']), approved.content.sha256);
-    assert.equal(hash(files['dist/worker.js']), approved.worker.sha256);
+    assert.equal(hash(files['dist/content.js']), expected.content.sha256);
+    assert.equal(hash(files['dist/worker.js']), expected.worker.sha256);
+    if (renderer) {
+        const prior = require('./d9r-plus-build-evidence.json');
+        assert.ok(files['dist/worker.js'].equals(fs.readFileSync(path.join(root, prior.out, 'dist/worker.js'))));
+    }
     function readback() {
         const entries = fs.readdirSync(destination, {recursive: true, withFileTypes: true});
         assert.ok(entries.every(entry => !entry.isSymbolicLink()));

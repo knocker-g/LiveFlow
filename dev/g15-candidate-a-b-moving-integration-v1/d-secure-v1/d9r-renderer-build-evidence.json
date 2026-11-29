@@ -1,0 +1,154 @@
+{
+  "bundles": {
+    "content": {
+      "modules": 42,
+      "sha256": "e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a"
+    },
+    "worker": {
+      "modules": 8,
+      "sha256": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156"
+    }
+  },
+  "changed": {
+    "content": [
+      "d1-console",
+      "dev-b-authority",
+      "dev-d-client",
+      "dev-d-reconcile",
+      "dev-full-l1",
+      "persistent-store",
+      "production-content",
+      "youtube-chat"
+    ],
+    "worker": [
+      "bootstrap-coordinator",
+      "bootstrap-extractor",
+      "d1-console",
+      "dev-b-authority",
+      "persistent-store"
+    ]
+  },
+  "preserved": {
+    "p2": 13,
+    "d2": 13,
+    "d3": 13,
+    "d4": 13,
+    "d5": 13,
+    "d6": 13,
+    "d7": 13,
+    "d8": 13,
+    "d9": 13,
+    "d9rPlus": 13
+  },
+  "smoke": {
+    "directLive": {
+      "data": 1,
+      "read": 1,
+      "animations": 1
+    },
+    "directAndSpa": {
+      "data": 3,
+      "read": 2,
+      "animations": 2
+    },
+    "recovered": {
+      "data": 2,
+      "read": 1,
+      "animations": 1
+    },
+    "exhausted": {
+      "data": 2,
+      "read": 0,
+      "animations": 0
+    },
+    "unresponsiveQueueHead": {
+      "data": 3,
+      "read": 1,
+      "animations": 1
+    },
+    "wrongTarget": {
+      "data": 1,
+      "read": 0,
+      "animations": 0
+    },
+    "fullL1Pending": {
+      "data": 1,
+      "read": 1,
+      "animations": 0
+    },
+    "readUnknown": {
+      "data": 1,
+      "read": 1,
+      "animations": 0
+    },
+    "silentQueueHead": {
+      "data": 3,
+      "read": 1,
+      "animations": 1,
+      "duplicateSlotDenied": true,
+      "earlyCadenceDenied": true
+    },
+    "crossRealmSpa": {
+      "data": 2,
+      "read": 2,
+      "animations": 2
+    },
+    "crossRealmTop": {
+      "data": 2,
+      "read": 2,
+      "animations": 2
+    },
+    "delayedNativeReject": {
+      "data": 2,
+      "read": 3,
+      "animations": 3
+    },
+    "unobservableSettlement": {
+      "data": 1,
+      "read": 1,
+      "successorData": 0,
+      "retirement": "DENIED_POLICY",
+      "firstFault": "SETTLEMENT_UNOBSERVABLE"
+    },
+    "speciesSubscriptionFailure": {
+      "data": 1,
+      "read": 1,
+      "successorData": 0,
+      "retirement": "DENIED_POLICY",
+      "firstFault": "SETTLEMENT_UNOBSERVABLE"
+    }
+  },
+  "artifactWritten": true,
+  "baseline": "eb2851c701aad093b25b26b833fe3c06843fa6ab",
+  "out": "build/d-secure-v1-live-d9r-renderer-20261129",
+  "files": {
+    "_locales/en/messages.json": "adfe0aee70b18b9686dbc1fa2326c86616816204c7e7d172c54530f7b16ea5d3",
+    "_locales/ja/messages.json": "ff149027911375b618b75cf3c9756932455b5f8b7848ee828e4826ae743bab85",
+    "dist/content.js": "e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a",
+    "dist/worker.js": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156",
+    "icons/icon128.png": "db5396a52537cea39e9bf30a104b9f32823c0a8b27a43c909cb5713d81782269",
+    "icons/icon16.png": "f485b9ff27d48b5586c01e554c0ef87857c26199779b66113b2eb334e87e2da7",
+    "icons/icon32.png": "3e290a9a5545065533cdfb307f38a023f2a4de3388387fa2ba97ed1c69029b66",
+    "icons/icon48.png": "903c7b461029cb8e1147fc1c5d94a5f251c78c884c5b5e139928ace91160ceb3",
+    "manifest.json": "1ad529d100aff47750f78aa579d33db674e1f8d3b6a85caaa94287df6f0d75b7",
+    "popup/popup.css": "ca7ae82d504250be4be03f8cadea5b62414bef1f91a51564fd09cea513384955",
+    "popup/popup.html": "11661130529ae7db52a868f98ffdb6bbf9166087f3ffc9631b99c5c554e53786",
+    "popup/popup.js": "bc621a102baffd06ce6e710bca223b8eebd20d30cb1c9afdb1e734f0414f51e9",
+    "src/settings-core.js": "f91ecf53575ece372053b249a9400968d43c58203774819b34f789d7a9117a48"
+  },
+  "artifactSha256": "2a877e343e15f761ee2f84cc96cea909c64d57389355c22bd41790d93fda7f50",
+  "hashDefinition": "SHA256 of compact JSON mapping sorted artifact relative paths to SHA256",
+  "inMemoryHashMatch": true,
+  "manifestDiff": {
+    "name": {
+      "before": "LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)",
+      "after": "LiveFlow D-SECURE-V1 D9R (Renderer Host verification)"
+    }
+  },
+  "command": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs --recovery --renderer --emit-d9r-renderer",
+  "workerByteIdentical": true,
+  "runtimeSourceChanged": false,
+  "browser": "NOT_RUN",
+  "hostMoving": "NOT_QUALIFIED",
+  "priorHostCause": "UNKNOWN"
+}

@@ -14,9 +14,12 @@ const options = {b2: true, measure: true, diagnostics: true};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
 const rendererMode = process.argv.includes('--renderer');
-assert.ok(!rendererMode || recovery && !emitPlus, 'Renderer correction qualification is in memory only');
+const emitRenderer = process.argv.includes('--emit-d9r-renderer');
+assert.ok(!rendererMode || recovery && !emitPlus, 'Renderer qualification cannot use the D9R+ output path');
 assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
     'Emission requires --recovery and all prior local artifacts');
+assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
+    'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
 const reader = rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
 const original = require('./d4-reader.cjs').createReader(options);
@@ -90,8 +93,8 @@ const preserved = Object.fromEntries(Object.entries(d9.preservedArtifactHashes).
     [name, verifyArtifact(require('./' + name + '-build-evidence.json'), expected)]));
 preserved.d9 = checkpointOnly ? 'NOT_CHECKED' :
     verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256);
-if (rendererMode) {
-    const integrated = require('./d9r-plus-build-evidence.json');
+const integrated = rendererMode ? require('./d9r-plus-build-evidence.json') : null;
+if (integrated) {
     assert.deepEqual(bundles.worker, integrated.bundles.worker);
     preserved.d9rPlus = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(integrated, integrated.artifactSha256);
 }
@@ -108,8 +111,10 @@ adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
 adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
     "vm=require('node:vm'),Module=require('node:module');\n" +
     adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
-const emitted = emitPlus ? require('./d9r-plus-artifact.cjs').emit({
-    root, targets, bundles, manifest, previousFiles: d9.files, preserved
+const emitted = emitPlus || emitRenderer ? require('./d9r-plus-artifact.cjs').emit({
+    root, targets, bundles, preserved, renderer: emitRenderer,
+    manifest: emitRenderer ? JSON.parse(read(integrated.out + '/manifest.json')) : manifest,
+    previousFiles: emitRenderer ? integrated.files : d9.files
 }) : null;
 const shell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
@@ -200,12 +205,16 @@ if (emitted) {
     for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
         assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
     assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
-    emitted.readback();
+    if (emitRenderer) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
 }
 if (rendererMode) {
-    const {naturalSpa} = require('./d9r-renderer-test.cjs');
-    const t = await naturalSpa(shell, true);
-    smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
-        animations: t.launches.filter(name => name === 'liveflow-danmaku').length};
+    const {naturalSpa, emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
+    if (emitRenderer) Object.assign(smoke, await emittedRendererSmoke(shell));
+    else {
+        const t = await naturalSpa(shell, true);
+        smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
+            animations: t.launches.filter(name => name === 'liveflow-danmaku').length};
+    }
 }
+emitted?.readback();
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted, ...emitted?.evidence}));
