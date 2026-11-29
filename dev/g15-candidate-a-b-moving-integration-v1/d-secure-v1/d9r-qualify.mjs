@@ -15,13 +15,16 @@ const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
 const rendererMode = process.argv.includes('--renderer');
 const emitRenderer = process.argv.includes('--emit-d9r-renderer');
+const identityMode = process.argv.includes('--identity');
+assert.ok(!identityMode || rendererMode && !emitPlus && !emitRenderer, 'Identity correction qualification is in memory only');
 assert.ok(!rendererMode || recovery && !emitPlus, 'Renderer qualification cannot use the D9R+ output path');
 assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
     'Emission requires --recovery and all prior local artifacts');
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
+const reader = identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
+    rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
 const original = require('./d4-reader.cjs').createReader(options);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => fs.readFileSync(path.join(root, file));
@@ -49,6 +52,7 @@ const changed = {
 if (recovery) {
     changed.content.push('dev-b-authority', 'dev-d-client', 'persistent-store');
     if (rendererMode) changed.content.push('production-content', 'youtube-chat');
+    if (identityMode) changed.content.push('runtime-source-registry', 'scheduler-runtime', 'ten-stage-collector');
     changed.worker.push('dev-b-authority', 'persistent-store');
     changed.content.sort();
     changed.worker.sort();
@@ -97,6 +101,11 @@ const integrated = rendererMode ? require('./d9r-plus-build-evidence.json') : nu
 if (integrated) {
     assert.deepEqual(bundles.worker, integrated.bundles.worker);
     preserved.d9rPlus = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(integrated, integrated.artifactSha256);
+}
+if (identityMode) {
+    const rendererArtifact = require('./d9r-renderer-build-evidence.json');
+    assert.deepEqual(bundles.worker, rendererArtifact.bundles.worker);
+    preserved.d9rRenderer = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256);
 }
 
 // Use the same deterministic DOM/Worker adapter as the D9 runtime smoke.
@@ -214,6 +223,16 @@ if (rendererMode) {
         const t = await naturalSpa(shell, true);
         smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
             animations: t.launches.filter(name => name === 'liveflow-danmaku').length};
+    }
+}
+if (identityMode) {
+    const {retryAfterGeometryDrop} = require('./d9r-identity-test.cjs');
+    for (const recovered of [false, true]) {
+        const t = await retryAfterGeometryDrop(shell, recovered);
+        smoke[recovered ? 'identityRecoveryTop' : 'identityDirectSpa'] = {
+            data: t.h.injections.length, read: t.h.requests.length,
+            animations: t.launches.filter(item => item === 'liveflow-danmaku').length
+        };
     }
 }
 emitted?.readback();
