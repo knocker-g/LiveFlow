@@ -12,6 +12,9 @@ const {qualification: d9} = require('./d9-final-evidence.json');
 const runtime = require('./d9-runtime-evidence.json');
 const options = {b2: true, measure: true, diagnostics: true};
 const recovery = process.argv.includes('--recovery');
+const emitPlus = process.argv.includes('--emit-d9r-plus');
+assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
+    'Emission requires --recovery and all prior local artifacts');
 const reader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
 const original = require('./d4-reader.cjs').createReader(options);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -96,7 +99,11 @@ adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
 adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
     "vm=require('node:vm'),Module=require('node:module');\n" +
     adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
-const shell = adapter.exports({contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
+const emitted = emitPlus ? require('./d9r-plus-artifact.cjs').emit({
+    root, targets, bundles, manifest, previousFiles: d9.files, preserved
+}) : null;
+const shell = adapter.exports(emitted?.built ??
+    {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
 const {inject} = require('./d5-test.cjs');
 const {liveWitness} = require('./d7-test.cjs');
 const smoke = {};
@@ -105,6 +112,7 @@ for (const name of cases) {
     let ready = name.startsWith('direct'), target = 'target';
     const reasons = new Set();
     const t = await shell({...options, configure({h}) {
+        if (emitted) assert.deepEqual(h.f.value(h.f.watch).queries['ytd-live-chat-frame iframe'], []);
         inject(h, args => {
             const player = liveWitness(args);
             player.videoDetails.videoId = target;
@@ -120,6 +128,10 @@ for (const name of cases) {
         await t.flush();
         assert.equal(t.launches.filter(name => name === 'liveflow-danmaku').length, 1);
         assert.ok(t.client.measurementReceipt());
+        if (emitted) {
+            assert.equal(t.h.requests[0].init.credentials, 'omit');
+            smoke.directLive = {data: t.h.injections.length, read: t.h.requests.length, animations: 1};
+        }
         if (recovery) {
             t.emit('yt-navigate-start');
             target = 'BBBBBBBBBBB';
@@ -153,6 +165,14 @@ for (const name of cases) {
         } else {
             assert.ok(reasons.has('RECOVERY_EXHAUSTED'));
             assert.equal(t.h.requests.length, 0);
+            if (emitted) {
+                t.h.advanceClock(1000);
+                t.emit('yt-page-data-updated');
+                t.emit('canplay');
+                await t.flush();
+                assert.equal(t.h.injections.length, 2);
+                assert.equal(t.h.requests.length, 0);
+            }
         }
     }
     const animations = t.launches.filter(name => name === 'liveflow-danmaku').length;
@@ -166,4 +186,11 @@ if (recovery) {
     const animations = await assertMoving(t);
     smoke.unresponsiveQueueHead = {data: t.h.injections.length, read: t.h.requests.length, animations};
 }
-console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: false}));
+if (emitted) {
+    Object.assign(smoke, await require('./d9r-plus-emitted-smoke.cjs').verify(shell));
+    for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
+        assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
+    assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
+    emitted.readback();
+}
+console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted, ...emitted?.evidence}));

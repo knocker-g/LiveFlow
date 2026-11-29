@@ -1,0 +1,71 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const out = 'build/d-secure-v1-live-d9r-plus-20261129';
+const baseline = '777c8e42325608d56b0d937bd07ac29c7664e1e7';
+const approved = {
+    content: {modules: 42, sha256: 'e5b2825a20c51eeb9417cfb4308666cda869cc23081b13c6918430ac54988949'},
+    worker: {modules: 8, sha256: 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156'}
+};
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function emit({root, targets, bundles, manifest, previousFiles, preserved}) {
+    assert.deepEqual(bundles, approved);
+    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), 117);
+    const destination = path.join(root, out);
+    assert.equal(fs.realpathSync(path.dirname(destination)), path.join(fs.realpathSync(root), 'build'));
+    assert.ok(!fs.existsSync(destination), 'D9R+ output already exists');
+    const renamed = {...manifest, name: 'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
+    assert.deepEqual({...renamed, name: manifest.name}, manifest);
+    const files = {};
+    for (const name of Object.keys(previousFiles).sort()) {
+        assert.doesNotMatch(name, /(?:^\/|\\|(?:^|\/)\.\.(?:\/|$))/);
+        if (name === 'manifest.json') files[name] = Buffer.from(JSON.stringify(renamed, null, 2) + '\n');
+        else if (name === 'dist/content.js') files[name] = Buffer.from(targets.content.code);
+        else if (name === 'dist/worker.js') files[name] = Buffer.from(targets.worker.code);
+        else {
+            files[name] = fs.readFileSync(path.join(root, name));
+            assert.equal(hash(files[name]), previousFiles[name], name);
+        }
+    }
+    assert.equal(Object.keys(files).length, 13);
+    assert.equal(hash(files['dist/content.js']), approved.content.sha256);
+    assert.equal(hash(files['dist/worker.js']), approved.worker.sha256);
+    function readback() {
+        const entries = fs.readdirSync(destination, {recursive: true, withFileTypes: true});
+        assert.ok(entries.every(entry => !entry.isSymbolicLink()));
+        const paths = entries.filter(entry => entry.isFile()).map(entry =>
+            path.relative(destination, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/')).sort();
+        assert.deepEqual(paths, Object.keys(files));
+        return Object.fromEntries(paths.map(name => {
+            const actual = fs.readFileSync(path.join(destination, name));
+            assert.ok(actual.equals(files[name]), 'Emitted byte mismatch: ' + name);
+            return [name, actual];
+        }));
+    }
+    fs.mkdirSync(destination);
+    for (const [name, value] of Object.entries(files)) {
+        const file = path.join(destination, name);
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, value, {flag: 'wx'});
+    }
+    const emitted = readback();
+    const emittedHashes = Object.fromEntries(Object.entries(emitted).map(([name, value]) => [name, hash(value)]));
+    const contentCode = emitted['dist/content.js'].toString('utf8');
+    const workerCode = emitted['dist/worker.js'].toString('utf8');
+    for (const code of [contentCode, workerCode]) {
+        assert.doesNotMatch(code, /fixtureRecovery|fixtureProgress|fixtureCurrent|fixtureCadence|fixtureReceipt|fixtureReserve|scheduledOpportunity|@d9-fixture-recovery/);
+    }
+    return {
+        built: {contentCode, workerCode, manifest: JSON.parse(emitted['manifest.json'])},
+        readback,
+        evidence: {baseline, out, files: emittedHashes, artifactSha256: hash(JSON.stringify(emittedHashes)),
+            hashDefinition: 'SHA256 of compact JSON mapping sorted artifact relative paths to SHA256',
+            inMemoryHashMatch: true, manifestDiff: {name: {before: manifest.name, after: renamed.name}}}
+    };
+}
+
+module.exports = {emit};
