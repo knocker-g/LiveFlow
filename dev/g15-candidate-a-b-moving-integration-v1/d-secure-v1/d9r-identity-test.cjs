@@ -5,10 +5,11 @@ const {createShell} = require('./d9-test.cjs');
 const {inject} = require('./d5-test.cjs');
 const {liveWitness} = require('./d7-test.cjs');
 
-async function start(shell, {vetoMeasurements = [], recover = false} = {}) {
+async function start(shell, {vetoMeasurements = [], recover = false, configureTimers} = {}) {
     let target = 'target', ready = !recover, rectangles = 0, vetoes = 0;
     const logs = [], animations = [];
     const t = await shell({b2: true, diagnostics: true, configure({h, realm}) {
+        configureTimers?.(realm);
         assert.deepEqual(h.f.value(h.f.watch).queries['ytd-live-chat-frame iframe'], []);
         inject(h, args => {
             liveWitness(args).videoDetails.videoId = target;
@@ -135,7 +136,7 @@ async function retryAfterGeometryDrop(shell, recover = false, inspect = false, v
     return t;
 }
 
-module.exports = {retryAfterGeometryDrop};
+module.exports = {retryAfterGeometryDrop, start, answer, withPrivateInspection};
 
 if (require.main === module) {
     const red = process.argv.includes('--red');

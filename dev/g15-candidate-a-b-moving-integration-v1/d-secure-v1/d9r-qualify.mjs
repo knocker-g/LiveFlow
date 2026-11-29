@@ -17,6 +17,9 @@ const rendererMode = process.argv.includes('--renderer');
 const emitRenderer = process.argv.includes('--emit-d9r-renderer');
 const identityMode = process.argv.includes('--identity');
 const emitIdentity = process.argv.includes('--emit-d9r-identity');
+const proofLifecycle = process.argv.includes('--proof-lifecycle');
+assert.ok(!proofLifecycle || recovery && rendererMode && identityMode && !emitIdentity &&
+    !process.argv.includes('--checkpoint-only'), 'Proof lifecycle qualification is in memory and requires all prior artifacts');
 assert.ok(!identityMode || rendererMode && !emitPlus && !emitRenderer, 'Identity requires its own output path');
 assert.ok(!emitIdentity || recovery && rendererMode && identityMode && !process.argv.includes('--checkpoint-only'),
     'Identity emission requires --recovery, --renderer, --identity and all prior local artifacts');
@@ -26,7 +29,8 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
+const reader = proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
+    identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
     rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
 const original = require('./d4-reader.cjs').createReader(options);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -56,6 +60,7 @@ if (recovery) {
     changed.content.push('dev-b-authority', 'dev-d-client', 'persistent-store');
     if (rendererMode) changed.content.push('production-content', 'youtube-chat');
     if (identityMode) changed.content.push('runtime-source-registry', 'scheduler-runtime', 'ten-stage-collector');
+    if (proofLifecycle) changed.content.push('acquisition-owner', 'chat-read-core');
     changed.worker.push('dev-b-authority', 'persistent-store');
     changed.content.sort();
     changed.worker.sort();
@@ -96,6 +101,7 @@ function verifyArtifact({out, files}, expected) {
     assert.equal(hash(JSON.stringify(actual)), expected);
     return sorted.length;
 }
+const identityArtifact = proofLifecycle ? require('./d9r-identity-build-evidence.json') : null;
 const preserved = Object.fromEntries(Object.entries(d9.preservedArtifactHashes).map(([name, expected]) =>
     [name, verifyArtifact(require('./' + name + '-build-evidence.json'), expected)]));
 preserved.d9 = checkpointOnly ? 'NOT_CHECKED' :
@@ -109,6 +115,11 @@ const rendererArtifact = identityMode ? require('./d9r-renderer-build-evidence.j
 if (rendererArtifact) {
     assert.deepEqual(bundles.worker, rendererArtifact.bundles.worker);
     preserved.d9rRenderer = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256);
+}
+if (identityArtifact) {
+    preserved.d9rIdentity = verifyArtifact(identityArtifact, identityArtifact.artifactSha256);
+    assert.ok(Buffer.from(targets.worker.code).equals(read(identityArtifact.out + '/dist/worker.js')));
+    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), 156);
 }
 
 // Use the same deterministic DOM/Worker adapter as the D9 runtime smoke.
@@ -213,16 +224,16 @@ if (recovery) {
     const animations = await assertMoving(t);
     smoke.unresponsiveQueueHead = {data: t.h.injections.length, read: t.h.requests.length, animations};
 }
-if (emitted) {
+if (emitted || proofLifecycle) {
     Object.assign(smoke, await require('./d9r-plus-emitted-smoke.cjs').verify(shell));
     for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
         assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
     assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
-    if (emitRenderer || emitIdentity) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
+    if (emitRenderer || emitIdentity || proofLifecycle) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
 }
 if (rendererMode) {
     const {naturalSpa, emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
-    if (emitRenderer || emitIdentity) Object.assign(smoke, await emittedRendererSmoke(shell));
+    if (emitRenderer || emitIdentity || proofLifecycle) Object.assign(smoke, await emittedRendererSmoke(shell));
     else {
         const t = await naturalSpa(shell, true);
         smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
@@ -240,6 +251,11 @@ if (identityMode) {
         };
     }
 }
-if (emitIdentity) assert.equal(verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256), preserved.d9rRenderer);
+if (proofLifecycle) {
+    const {continuationWithoutActions} = require('./d9r-proof-lifecycle-test.cjs');
+    smoke.continuationWithoutActions = await continuationWithoutActions(shell);
+    assert.equal(verifyArtifact(identityArtifact, identityArtifact.artifactSha256), preserved.d9rIdentity);
+}
+if (emitIdentity || proofLifecycle) assert.equal(verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256), preserved.d9rRenderer);
 emitted?.readback();
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted, ...emitted?.evidence}));
