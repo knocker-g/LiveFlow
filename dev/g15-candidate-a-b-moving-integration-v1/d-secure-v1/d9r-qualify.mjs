@@ -16,7 +16,10 @@ const emitPlus = process.argv.includes('--emit-d9r-plus');
 const rendererMode = process.argv.includes('--renderer');
 const emitRenderer = process.argv.includes('--emit-d9r-renderer');
 const identityMode = process.argv.includes('--identity');
-assert.ok(!identityMode || rendererMode && !emitPlus && !emitRenderer, 'Identity correction qualification is in memory only');
+const emitIdentity = process.argv.includes('--emit-d9r-identity');
+assert.ok(!identityMode || rendererMode && !emitPlus && !emitRenderer, 'Identity requires its own output path');
+assert.ok(!emitIdentity || recovery && rendererMode && identityMode && !process.argv.includes('--checkpoint-only'),
+    'Identity emission requires --recovery, --renderer, --identity and all prior local artifacts');
 assert.ok(!rendererMode || recovery && !emitPlus, 'Renderer qualification cannot use the D9R+ output path');
 assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
     'Emission requires --recovery and all prior local artifacts');
@@ -102,8 +105,8 @@ if (integrated) {
     assert.deepEqual(bundles.worker, integrated.bundles.worker);
     preserved.d9rPlus = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(integrated, integrated.artifactSha256);
 }
-if (identityMode) {
-    const rendererArtifact = require('./d9r-renderer-build-evidence.json');
+const rendererArtifact = identityMode ? require('./d9r-renderer-build-evidence.json') : null;
+if (rendererArtifact) {
     assert.deepEqual(bundles.worker, rendererArtifact.bundles.worker);
     preserved.d9rRenderer = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256);
 }
@@ -120,10 +123,11 @@ adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
 adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
     "vm=require('node:vm'),Module=require('node:module');\n" +
     adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
-const emitted = emitPlus || emitRenderer ? require('./d9r-plus-artifact.cjs').emit({
-    root, targets, bundles, preserved, renderer: emitRenderer,
-    manifest: emitRenderer ? JSON.parse(read(integrated.out + '/manifest.json')) : manifest,
-    previousFiles: emitRenderer ? integrated.files : d9.files
+const previous = emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9;
+const emitted = emitPlus || emitRenderer || emitIdentity ? require('./d9r-plus-artifact.cjs').emit({
+    root, targets, bundles, preserved, renderer: emitRenderer, identity: emitIdentity,
+    manifest: emitIdentity || emitRenderer ? JSON.parse(read(previous.out + '/manifest.json')) : manifest,
+    previousFiles: previous.files
 }) : null;
 const shell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
@@ -214,11 +218,11 @@ if (emitted) {
     for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
         assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
     assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
-    if (emitRenderer) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
+    if (emitRenderer || emitIdentity) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
 }
 if (rendererMode) {
     const {naturalSpa, emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
-    if (emitRenderer) Object.assign(smoke, await emittedRendererSmoke(shell));
+    if (emitRenderer || emitIdentity) Object.assign(smoke, await emittedRendererSmoke(shell));
     else {
         const t = await naturalSpa(shell, true);
         smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
@@ -228,12 +232,14 @@ if (rendererMode) {
 if (identityMode) {
     const {retryAfterGeometryDrop} = require('./d9r-identity-test.cjs');
     for (const recovered of [false, true]) {
-        const t = await retryAfterGeometryDrop(shell, recovered);
+        const t = await retryAfterGeometryDrop(shell, recovered, false, recovered ? [2] : [2, 4]);
         smoke[recovered ? 'identityRecoveryTop' : 'identityDirectSpa'] = {
             data: t.h.injections.length, read: t.h.requests.length,
-            animations: t.launches.filter(item => item === 'liveflow-danmaku').length
+            animations: t.launches.filter(item => item === 'liveflow-danmaku').length,
+            geometryVetoes: t.vetoes()
         };
     }
 }
+if (emitIdentity) assert.equal(verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256), preserved.d9rRenderer);
 emitted?.readback();
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted, ...emitted?.evidence}));

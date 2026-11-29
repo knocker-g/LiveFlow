@@ -10,17 +10,22 @@ const approved = {
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function emit({root, targets, bundles, manifest, previousFiles, preserved, renderer = false}) {
-    const out = renderer ? 'build/d-secure-v1-live-d9r-renderer-20261129' : 'build/d-secure-v1-live-d9r-plus-20261129';
-    const baseline = renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7';
-    const expected = renderer ? {...approved, content: {modules: 42,
-        sha256: 'e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a'}} : approved;
+function emit({root, targets, bundles, manifest, previousFiles, preserved, renderer = false, identity = false}) {
+    assert.ok(!(renderer && identity));
+    const variant = identity ? 'identity' : renderer ? 'renderer' : 'plus';
+    const out = 'build/d-secure-v1-live-d9r-' + variant + '-20261129';
+    const baseline = identity ? '452e804184ab2f80fb639f603d4efcb345779834' :
+        renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7';
+    const contentHash = identity ? '70cb5d1af3f7dad1d31b98bc2f079c59b816507c95205a84233c51760c351d4b' :
+        renderer ? 'e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a' : approved.content.sha256;
+    const expected = {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), renderer ? 130 : 117);
+    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), identity ? 143 : renderer ? 130 : 117);
     const destination = path.join(root, out);
     assert.equal(fs.realpathSync(path.dirname(destination)), path.join(fs.realpathSync(root), 'build'));
     assert.ok(!fs.existsSync(destination), 'D9R+ output already exists');
-    const renamed = {...manifest, name: renderer ? 'LiveFlow D-SECURE-V1 D9R (Renderer Host verification)' :
+    const renamed = {...manifest, name: identity ? 'LiveFlow D-SECURE-V1 D9R (Identity Host verification)' :
+        renderer ? 'LiveFlow D-SECURE-V1 D9R (Renderer Host verification)' :
         'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
     assert.deepEqual({...renamed, name: manifest.name}, manifest);
     const files = {};
@@ -37,8 +42,8 @@ function emit({root, targets, bundles, manifest, previousFiles, preserved, rende
     assert.equal(Object.keys(files).length, 13);
     assert.equal(hash(files['dist/content.js']), expected.content.sha256);
     assert.equal(hash(files['dist/worker.js']), expected.worker.sha256);
-    if (renderer) {
-        const prior = require('./d9r-plus-build-evidence.json');
+    if (renderer || identity) {
+        const prior = identity ? require('./d9r-renderer-build-evidence.json') : require('./d9r-plus-build-evidence.json');
         assert.ok(files['dist/worker.js'].equals(fs.readFileSync(path.join(root, prior.out, 'dist/worker.js'))));
     }
     function readback() {

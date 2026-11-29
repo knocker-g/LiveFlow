@@ -5,7 +5,7 @@ const {createShell} = require('./d9-test.cjs');
 const {inject} = require('./d5-test.cjs');
 const {liveWitness} = require('./d7-test.cjs');
 
-async function start(shell, {layoutDrop = false, recover = false} = {}) {
+async function start(shell, {vetoMeasurements = [], recover = false} = {}) {
     let target = 'target', ready = !recover, rectangles = 0, vetoes = 0;
     const logs = [], animations = [];
     const t = await shell({b2: true, diagnostics: true, configure({h, realm}) {
@@ -25,11 +25,11 @@ async function start(shell, {layoutDrop = false, recover = false} = {}) {
                 return animation;
             };
             const rect = node.getBoundingClientRect;
-            if (layoutDrop && rect) node.getBoundingClientRect = function () {
+            if (vetoMeasurements.length && rect) node.getBoundingClientRect = function () {
                 const value = rect.call(this);
                 // A normal change in measured width between the first probe
                 // and render. The real Renderer must veto that candidate.
-                if (this.className === 'liveflow-danmaku' && ++rectangles === 2) {
+                if (this.className === 'liveflow-danmaku' && vetoMeasurements.includes(++rectangles)) {
                     vetoes++;
                     return {...value, width: value.width + 45};
                 }
@@ -88,13 +88,14 @@ function withPrivateInspection(base) {
     }};
 }
 
-async function retryAfterGeometryDrop(shell, recover = false, inspect = false) {
-    const t = await start(shell, {layoutDrop: true, recover});
+async function retryAfterGeometryDrop(shell, recover = false, inspect = false, vetoMeasurements = [2]) {
+    const t = await start(shell, {vetoMeasurements, recover});
     await answer(t, 0);
     assert.equal(t.vetoes(), 1);
     assert.equal(t.animations.length, 0);
     const base = recover ? 100 : 0;
     for (const offset of [200, 400, 600, 800, 1000]) await t.advance(base + offset);
+    assert.equal(t.vetoes(), vetoMeasurements.length);
     assert.equal(t.animations.length, 1);
     let upstream;
     if (inspect) {
@@ -124,6 +125,8 @@ async function retryAfterGeometryDrop(shell, recover = false, inspect = false) {
     assert.equal(t.h.injections.length, recover ? 3 : 2);
     await answer(t, 2);
     assert.equal(t.animations.length, 5);
+    assert.ok(!t.logs.some(entry => ['CONTENT_FIRST_FAULT', 'SCHEDULER_FIRST_FAULT',
+        'REGISTRY_FIRST_FAULT', 'COLLECTOR_FIRST_FAULT', 'RENDERER_FIRST_FAULT'].includes(entry[2])));
     if (inspect) {
         const {registry, collector, renderer} = t.captures[1].devMeta();
         assert.deepEqual({registry: [...registry.status().faults], collector: [...collector.snapshot().faults],
