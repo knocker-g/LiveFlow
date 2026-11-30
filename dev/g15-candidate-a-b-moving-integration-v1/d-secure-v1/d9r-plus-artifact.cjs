@@ -10,21 +10,29 @@ const approved = {
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function emit({root, targets, bundles, manifest, previousFiles, preserved, renderer = false, identity = false}) {
-    assert.ok(!(renderer && identity));
-    const variant = identity ? 'identity' : renderer ? 'renderer' : 'plus';
-    const out = 'build/d-secure-v1-live-d9r-' + variant + '-20261129';
-    const baseline = identity ? '452e804184ab2f80fb639f603d4efcb345779834' :
+function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
+    renderer = false, identity = false, sourceLifecycle = false}) {
+    assert.ok([renderer, identity, sourceLifecycle].filter(Boolean).length <= 1);
+    const variant = sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
+    const out = 'build/d-secure-v1-live-d9r-' + variant + (sourceLifecycle ? '-20261130' : '-20261129');
+    const baseline = sourceLifecycle ? '506d3a3f73ef40a376148c4aebdaca2b9c1d7dae' :
+        identity ? '452e804184ab2f80fb639f603d4efcb345779834' :
         renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7';
-    const contentHash = identity ? '70cb5d1af3f7dad1d31b98bc2f079c59b816507c95205a84233c51760c351d4b' :
+    const contentHash = sourceLifecycle ? '458cfe06dac9c8386e530031ceb7278ee42cab8c0860226778f4f0f346b12504' :
+        identity ? '70cb5d1af3f7dad1d31b98bc2f079c59b816507c95205a84233c51760c351d4b' :
         renderer ? 'e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a' : approved.content.sha256;
     const expected = {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), identity ? 143 : renderer ? 130 : 117);
-    const destination = path.join(root, out);
-    assert.equal(fs.realpathSync(path.dirname(destination)), path.join(fs.realpathSync(root), 'build'));
-    assert.ok(!fs.existsSync(destination), 'D9R+ output already exists');
-    const renamed = {...manifest, name: identity ? 'LiveFlow D-SECURE-V1 D9R (Identity Host verification)' :
+    const priorCount = sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
+    assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), priorCount);
+    const outputRoot = fs.realpathSync(artifactRoot);
+    const destination = path.join(outputRoot, out);
+    const parent = path.dirname(destination);
+    assert.ok(!fs.lstatSync(parent).isSymbolicLink());
+    assert.equal(fs.realpathSync(parent), path.join(outputRoot, 'build'));
+    assert.ok(!fs.existsSync(destination), 'Artifact output already exists');
+    const renamed = {...manifest, name: sourceLifecycle ? 'LiveFlow D-SECURE-V1 D9R (Source Lifecycle Host verification)' :
+        identity ? 'LiveFlow D-SECURE-V1 D9R (Identity Host verification)' :
         renderer ? 'LiveFlow D-SECURE-V1 D9R (Renderer Host verification)' :
         'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
     assert.deepEqual({...renamed, name: manifest.name}, manifest);
@@ -42,11 +50,15 @@ function emit({root, targets, bundles, manifest, previousFiles, preserved, rende
     assert.equal(Object.keys(files).length, 13);
     assert.equal(hash(files['dist/content.js']), expected.content.sha256);
     assert.equal(hash(files['dist/worker.js']), expected.worker.sha256);
-    if (renderer || identity) {
-        const prior = identity ? require('./d9r-renderer-build-evidence.json') : require('./d9r-plus-build-evidence.json');
-        assert.ok(files['dist/worker.js'].equals(fs.readFileSync(path.join(root, prior.out, 'dist/worker.js'))));
+    const prior = sourceLifecycle ? require('./d9r-identity-build-evidence.json') :
+        identity ? require('./d9r-renderer-build-evidence.json') :
+        renderer ? require('./d9r-plus-build-evidence.json') : null;
+    if (prior) {
+        assert.ok(files['dist/worker.js'].equals(fs.readFileSync(path.join(outputRoot, prior.out, 'dist/worker.js'))));
     }
     function readback() {
+        assert.ok(!fs.lstatSync(destination).isSymbolicLink());
+        assert.equal(fs.realpathSync(destination), destination);
         const entries = fs.readdirSync(destination, {recursive: true, withFileTypes: true});
         assert.ok(entries.every(entry => !entry.isSymbolicLink()));
         const paths = entries.filter(entry => entry.isFile()).map(entry =>
@@ -58,19 +70,25 @@ function emit({root, targets, bundles, manifest, previousFiles, preserved, rende
             return [name, actual];
         }));
     }
+    for (const name of ['dist/content.js','dist/worker.js']) {
+        assert.doesNotMatch(files[name].toString('utf8'),
+            /fixtureRecovery|fixtureProgress|fixtureCurrent|fixtureCadence|fixtureReceipt|fixtureReserve|fixtureAudit|fixtureDisposition|scheduledOpportunity|@d9-fixture-recovery/);
+    }
     fs.mkdirSync(destination);
     for (const [name, value] of Object.entries(files)) {
         const file = path.join(destination, name);
         fs.mkdirSync(path.dirname(file), {recursive: true});
+        assert.equal(fs.realpathSync(path.dirname(file)), path.dirname(file));
         fs.writeFileSync(file, value, {flag: 'wx'});
     }
     const emitted = readback();
     const emittedHashes = Object.fromEntries(Object.entries(emitted).map(([name, value]) => [name, hash(value)]));
+    assert.equal(emittedHashes['dist/content.js'], expected.content.sha256);
+    assert.equal(emittedHashes['dist/worker.js'], expected.worker.sha256);
+    assert.deepEqual({...JSON.parse(emitted['manifest.json']), name: manifest.name}, manifest);
+    if (prior) assert.ok(emitted['dist/worker.js'].equals(fs.readFileSync(path.join(outputRoot, prior.out, 'dist/worker.js'))));
     const contentCode = emitted['dist/content.js'].toString('utf8');
     const workerCode = emitted['dist/worker.js'].toString('utf8');
-    for (const code of [contentCode, workerCode]) {
-        assert.doesNotMatch(code, /fixtureRecovery|fixtureProgress|fixtureCurrent|fixtureCadence|fixtureReceipt|fixtureReserve|scheduledOpportunity|@d9-fixture-recovery/);
-    }
     return {
         built: {contentCode, workerCode, manifest: JSON.parse(emitted['manifest.json'])},
         readback,

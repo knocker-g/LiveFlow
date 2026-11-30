@@ -19,6 +19,9 @@ const identityMode = process.argv.includes('--identity');
 const emitIdentity = process.argv.includes('--emit-d9r-identity');
 const proofLifecycle = process.argv.includes('--proof-lifecycle');
 const sourceLifecycle = process.argv.includes('--source-lifecycle');
+const emitSourceLifecycle = process.argv.includes('--emit-d9r-source-lifecycle');
+assert.ok(!emitSourceLifecycle || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity,
+    'Source Lifecycle emission requires the approved source mode and its own output path');
 assert.ok(!sourceLifecycle || proofLifecycle, 'Source lifecycle qualification requires the in-memory proof branch');
 assert.ok(!proofLifecycle || recovery && rendererMode && identityMode && !emitIdentity &&
     !process.argv.includes('--checkpoint-only'), 'Proof lifecycle qualification is in memory and requires all prior artifacts');
@@ -141,14 +144,34 @@ adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
 adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
     "vm=require('node:vm'),Module=require('node:module');\n" +
     adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
-const previous = emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9;
-const emitted = emitPlus || emitRenderer || emitIdentity ? require('./d9r-plus-artifact.cjs').emit({
+const previous = emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9;
+const emitted = emitPlus || emitRenderer || emitIdentity || emitSourceLifecycle ? require('./d9r-plus-artifact.cjs').emit({
     root, targets, bundles, preserved, renderer: emitRenderer, identity: emitIdentity,
-    manifest: emitIdentity || emitRenderer ? JSON.parse(read(previous.out + '/manifest.json')) : manifest,
+    artifactRoot, sourceLifecycle: emitSourceLifecycle,
+    manifest: emitIdentity || emitRenderer || emitSourceLifecycle
+        ? JSON.parse(readArtifact(previous.out + '/manifest.json')) : manifest,
     previousFiles: previous.files
 }) : null;
-const shell = adapter.exports(emitted?.built ??
+const runShell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
+const observedShells = [];
+function checkedShell(allowExpectedFault) {
+    return async options => {
+        const faults = [];
+        const result = await runShell({...options, consoleFor(actor) {
+            const sink = options.consoleFor?.(actor);
+            return Object.fromEntries(['log', 'info', 'warn', 'error'].map(level => [level, (...entry) => {
+                if (entry[0] === 'LF_D1' && typeof entry[2] === 'string' && entry[2].endsWith('_FIRST_FAULT'))
+                    faults.push(entry[2]);
+                sink?.[level]?.(...entry);
+            }]));
+        }});
+        observedShells.push({result, faults, allowExpectedFault});
+        return result;
+    };
+}
+const shell = emitSourceLifecycle ? checkedShell(false) : runShell;
+const negativeShell = emitSourceLifecycle ? checkedShell(true) : runShell;
 const {inject} = require('./d5-test.cjs');
 const {liveWitness} = require('./d7-test.cjs');
 const smoke = {};
@@ -175,7 +198,8 @@ for (const name of cases) {
         assert.ok(t.client.measurementReceipt());
         if (emitted) {
             assert.equal(t.h.requests[0].init.credentials, 'omit');
-            smoke.directLive = {data: t.h.injections.length, read: t.h.requests.length, animations: 1};
+            if (!emitSourceLifecycle)
+                smoke.directLive = {data: t.h.injections.length, read: t.h.requests.length, animations: 1};
         }
         if (recovery) {
             t.emit('yt-navigate-start');
@@ -232,15 +256,11 @@ if (recovery) {
     smoke.unresponsiveQueueHead = {data: t.h.injections.length, read: t.h.requests.length, animations};
 }
 if (emitted || proofLifecycle) {
-    Object.assign(smoke, await require('./d9r-plus-emitted-smoke.cjs').verify(shell));
-    for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
-        assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
-    assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
-    if (emitRenderer || emitIdentity || proofLifecycle) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
+    Object.assign(smoke, await require('./d9r-plus-emitted-smoke.cjs').verify(shell, negativeShell));
 }
 if (rendererMode) {
     const {naturalSpa, emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
-    if (emitRenderer || emitIdentity || proofLifecycle) Object.assign(smoke, await emittedRendererSmoke(shell));
+    if (emitRenderer || emitIdentity || proofLifecycle) Object.assign(smoke, await emittedRendererSmoke(shell, negativeShell));
     else {
         const t = await naturalSpa(shell, true);
         smoke.crossRealmSpa = {data: t.h.injections.length, read: t.h.requests.length,
@@ -261,7 +281,6 @@ if (identityMode) {
 if (proofLifecycle) {
     const {continuationWithoutActions} = require('./d9r-proof-lifecycle-test.cjs');
     smoke.continuationWithoutActions = await continuationWithoutActions(shell);
-    assert.equal(verifyArtifact(identityArtifact, identityArtifact.artifactSha256), preserved.d9rIdentity);
 }
 if (sourceLifecycle) {
     const {r1Positive,r2Positive} = require('./d9r-source-lifecycle-implementation-test.cjs');
@@ -273,6 +292,29 @@ if (sourceLifecycle) {
     smoke.latestAfterRetirement = await latestAfterRetirement(shell);
     smoke.activeAdWait = await activeAdWait(shell);
 }
+if (emitted || proofLifecycle) {
+    for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
+        assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
+    assert.equal(verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256), preserved.d9);
+    if (integrated) assert.equal(verifyArtifact(integrated, integrated.artifactSha256), preserved.d9rPlus);
+}
+if (proofLifecycle) assert.equal(verifyArtifact(identityArtifact, identityArtifact.artifactSha256), preserved.d9rIdentity);
 if (emitIdentity || proofLifecycle) assert.equal(verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256), preserved.d9rRenderer);
+if (emitSourceLifecycle) {
+    assert.equal(Object.keys(smoke).length, 22);
+    for (const {result, faults, allowExpectedFault} of observedShells) {
+        if (!allowExpectedFault) assert.deepEqual(faults, [], 'Unexpected first fault on a normal path');
+        assert.equal(result.publications.length, 0, 'Unexpected public MAIN publication');
+        for (const {url, init} of result.h.requests) {
+            assert.ok(endpoints.includes(url));
+            assert.equal(init.method, 'POST');
+            assert.equal(init.credentials, 'omit');
+        }
+    }
+    const {contentCode} = emitted.built;
+    assert.equal(contentCode.match(/D_REMOTE_IMAGES_DISABLED/g)?.length, 3);
+    assert.match(contentCode, /devDenyImages:\s*privateBridge\?\.devIsSuccessor === true/);
+}
 emitted?.readback();
-console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted, ...emitted?.evidence}));
+console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted,
+    ...(emitSourceLifecycle ? {endpoints, normalPathFaults: 0, workerByteIdentical: true} : {}), ...emitted?.evidence}));

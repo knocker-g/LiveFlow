@@ -149,7 +149,7 @@ async function deniedSettlement(shell, mode) {
     return {data: 1, read: 1, successorData: 0, retirement: 'DENIED_POLICY', firstFault: 'SETTLEMENT_UNOBSERVABLE'};
 }
 
-async function emittedRendererSmoke(shell) {
+async function emittedRendererSmoke(shell, negativeShell = shell) {
     const result = {};
     for (const [name, execute, expected] of [
         ['crossRealmSpa', () => naturalSpa(shell), {data: 2, read: 2, animations: 2}],
@@ -161,8 +161,8 @@ async function emittedRendererSmoke(shell) {
             animations: t.launches.filter(item => item === 'liveflow-danmaku').length};
         assert.deepEqual(result[name], expected);
     }
-    result.unobservableSettlement = await deniedSettlement(shell, 'unobservable');
-    result.speciesSubscriptionFailure = await deniedSettlement(shell, 'species-error');
+    result.unobservableSettlement = await deniedSettlement(negativeShell, 'unobservable');
+    result.speciesSubscriptionFailure = await deniedSettlement(negativeShell, 'species-error');
     return result;
 }
 

@@ -10,12 +10,12 @@ const count = t => ({
     animations: t.launches.filter(name => name === 'liveflow-danmaku').length
 });
 
-async function verify(shell) {
+async function verify(shell, negativeShell = shell) {
     const results = {}, other = 'BBBBBBBBBBB';
     async function start({wrongTarget = false} = {}) {
         const reasons = new Set();
         let pairs;
-        const t = await shell({b2: true, diagnostics: true, configure({h}) {
+        const t = await negativeShell({b2: true, diagnostics: true, configure({h}) {
             pairs = ports(h);
             assert.deepEqual(h.f.value(h.f.watch).queries['ytd-live-chat-frame iframe'], []);
             inject(h, args => {
