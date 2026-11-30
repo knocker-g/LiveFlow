@@ -1,0 +1,467 @@
+{
+  "bundles": {
+    "content": {
+      "modules": 42,
+      "sha256": "4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec"
+    },
+    "worker": {
+      "modules": 8,
+      "sha256": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156"
+    }
+  },
+  "changed": {
+    "content": [
+      "acquisition-owner",
+      "chat-read-core",
+      "d1-console",
+      "dev-b-authority",
+      "dev-d-accounting",
+      "dev-d-client",
+      "dev-d-reconcile",
+      "dev-full-l1",
+      "persistent-store",
+      "production-content",
+      "runtime-source-registry",
+      "scheduler-runtime",
+      "scheduler-state-machine",
+      "ten-stage-collector",
+      "youtube-chat"
+    ],
+    "worker": [
+      "bootstrap-coordinator",
+      "bootstrap-extractor",
+      "d1-console",
+      "dev-b-authority",
+      "persistent-store"
+    ]
+  },
+  "preserved": {
+    "p2": 13,
+    "d2": 13,
+    "d3": 13,
+    "d4": 13,
+    "d5": 13,
+    "d6": 13,
+    "d7": 13,
+    "d8": 13,
+    "d9": 13,
+    "d9rPlus": 13,
+    "d9rRenderer": 13,
+    "d9rIdentity": 13,
+    "sourceLifecycle": 13
+  },
+  "smoke": {
+    "directAndSpa": {
+      "data": 3,
+      "read": 2,
+      "animations": 2
+    },
+    "recovered": {
+      "data": 2,
+      "read": 1,
+      "animations": 1
+    },
+    "exhausted": {
+      "data": 2,
+      "read": 0,
+      "animations": 0
+    },
+    "unresponsiveQueueHead": {
+      "data": 3,
+      "read": 1,
+      "animations": 1
+    },
+    "wrongTarget": {
+      "data": 1,
+      "read": 0,
+      "animations": 0
+    },
+    "fullL1Pending": {
+      "data": 1,
+      "read": 1,
+      "animations": 0
+    },
+    "readUnknown": {
+      "data": 1,
+      "read": 1,
+      "animations": 0
+    },
+    "silentQueueHead": {
+      "data": 3,
+      "read": 1,
+      "animations": 1,
+      "duplicateSlotDenied": true,
+      "earlyCadenceDenied": true
+    },
+    "crossRealmSpa": {
+      "data": 2,
+      "read": 2,
+      "animations": 2
+    },
+    "crossRealmTop": {
+      "data": 2,
+      "read": 2,
+      "animations": 2
+    },
+    "delayedNativeReject": {
+      "data": 2,
+      "read": 3,
+      "animations": 3
+    },
+    "unobservableSettlement": {
+      "data": 1,
+      "read": 1,
+      "successorData": 0,
+      "retirement": "DENIED_POLICY",
+      "firstFault": "SETTLEMENT_UNOBSERVABLE"
+    },
+    "speciesSubscriptionFailure": {
+      "data": 1,
+      "read": 1,
+      "successorData": 0,
+      "retirement": "DENIED_POLICY",
+      "firstFault": "SETTLEMENT_UNOBSERVABLE"
+    },
+    "identityDirectSpa": {
+      "data": 2,
+      "read": 3,
+      "animations": 5,
+      "geometryVetoes": 2
+    },
+    "identityRecoveryTop": {
+      "data": 3,
+      "read": 3,
+      "animations": 5,
+      "geometryVetoes": 1
+    },
+    "continuationWithoutActions": {
+      "data": 2,
+      "read": 4,
+      "animations": 3
+    },
+    "r1MediaWait": [
+      2,
+      2,
+      2
+    ],
+    "r2UnusedCursor": [
+      1,
+      2,
+      2
+    ],
+    "rapidLatest": [
+      3,
+      2,
+      2
+    ],
+    "rapidABA": [
+      3,
+      2,
+      2
+    ],
+    "latestAfterRetirement": [
+      2,
+      2,
+      2
+    ],
+    "activeAdWait": [
+      1,
+      2,
+      2
+    ]
+  },
+  "artifactWritten": true,
+  "endpoints": [
+    "/youtubei/v1/live_chat/get_live_chat?prettyPrint=false",
+    "/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false"
+  ],
+  "normalPathFaults": 0,
+  "workerByteIdentical": true,
+  "baseline": "5e80b050b7ee718eca7025fff9c2a2d1509d5d61",
+  "out": "build/d-secure-v1-live-d9r-capacity-wait-20261130",
+  "files": {
+    "_locales/en/messages.json": "adfe0aee70b18b9686dbc1fa2326c86616816204c7e7d172c54530f7b16ea5d3",
+    "_locales/ja/messages.json": "ff149027911375b618b75cf3c9756932455b5f8b7848ee828e4826ae743bab85",
+    "dist/content.js": "4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec",
+    "dist/worker.js": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156",
+    "icons/icon128.png": "db5396a52537cea39e9bf30a104b9f32823c0a8b27a43c909cb5713d81782269",
+    "icons/icon16.png": "f485b9ff27d48b5586c01e554c0ef87857c26199779b66113b2eb334e87e2da7",
+    "icons/icon32.png": "3e290a9a5545065533cdfb307f38a023f2a4de3388387fa2ba97ed1c69029b66",
+    "icons/icon48.png": "903c7b461029cb8e1147fc1c5d94a5f251c78c884c5b5e139928ace91160ceb3",
+    "manifest.json": "6fb6074ea093bd6a011ad06b79eb0c5ae2939e880a7b3d2f3d13bf6c827e9736",
+    "popup/popup.css": "ca7ae82d504250be4be03f8cadea5b62414bef1f91a51564fd09cea513384955",
+    "popup/popup.html": "11661130529ae7db52a868f98ffdb6bbf9166087f3ffc9631b99c5c554e53786",
+    "popup/popup.js": "bc621a102baffd06ce6e710bca223b8eebd20d30cb1c9afdb1e734f0414f51e9",
+    "src/settings-core.js": "f91ecf53575ece372053b249a9400968d43c58203774819b34f789d7a9117a48"
+  },
+  "artifactSha256": "a626ee797884b04d4ea032fb089632c61f6f1374c414701e4efd655d6ffe0625",
+  "hashDefinition": "SHA256 of compact JSON mapping sorted artifact relative paths to SHA256",
+  "inMemoryHashMatch": true,
+  "manifestDiff": {
+    "name": {
+      "before": "LiveFlow D-SECURE-V1 D9R (Source Lifecycle Host verification)",
+      "after": "LiveFlow D-SECURE-V1 D9R (Capacity Wait Host verification)"
+    }
+  },
+  "emitExitCode": 0,
+  "emitCommand": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs --recovery --renderer --identity --proof-lifecycle --source-lifecycle --emit-d9r-capacity-wait",
+  "node": "24.12.0",
+  "nodeSmokeExactMatchPrior": true,
+  "chromiumVersion": "158.0.8127.38",
+  "chromiumExitCode": 0,
+  "chromiumCommand": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-capacity-integration-verify.cjs <Chromium executable> <Capacity Wait artifact directory> <mode>",
+  "chromium": {
+    "green": {
+      "extracts": 2,
+      "reads": 10,
+      "responseCount": 142,
+      "selected": 82,
+      "maximum": 40,
+      "wait": {
+        "record": false,
+        "status": "defer",
+        "owned": 40,
+        "lanes": 4,
+        "nativeEffects": 40,
+        "receipt": "FINAL_DELIVERED",
+        "kind": "RENDER_RESULT",
+        "created": false,
+        "exactAttempt": true,
+        "exactItem": true,
+        "productLease": true,
+        "beforeCredit": 40,
+        "prepared": {
+          "prepared": true,
+          "started": false,
+          "nativeReturned": false,
+          "queueConfirmed": false,
+          "native": "NOT_ATTEMPTED",
+          "cleanup": "CLEANED",
+          "aborted": true,
+          "settledAndCleaned": false
+        },
+        "beforeItemPresent": true,
+        "rejected": true,
+        "afterCredit": 40,
+        "afterItemPresent": true,
+        "afterNativeEffects": 40,
+        "collectorConsumed": true,
+        "reselected": 1,
+        "reselectedNative": true,
+        "reselectedCreditDelta": 1,
+        "reselectedItemPresent": false
+      },
+      "naturalSettlements": 2,
+      "successorAnimations": 2,
+      "successorMoving": true,
+      "successorData": 1,
+      "successorReads": 2,
+      "oldEffects": 0,
+      "successorAfterRetirement": true,
+      "oldActive": 0,
+      "oldPending": 0,
+      "oldPendingBeforeNavigation": 99,
+      "diagnostic": {
+        "firstFaultCount": 0,
+        "firstFault": null,
+        "totalDiagnosticEvents": 83,
+        "logTruncated": false,
+        "firstFaultAfterLogLimit": false,
+        "reasons": [
+          "RETIREMENT_COMPLETED"
+        ],
+        "retirementDenied": false
+      },
+      "lateFaultControl": {
+        "firstFaultCount": 1,
+        "firstFault": [
+          "CONTENT",
+          "FIXTURE_FIRST_FAULT",
+          "DENIED_POLICY",
+          "AFTER_LOG_LIMIT"
+        ],
+        "totalDiagnosticEvents": 241,
+        "logTruncated": true,
+        "firstFaultAfterLogLimit": true,
+        "reasons": [],
+        "retirementDenied": false,
+        "retained": 240,
+        "hiddenFromRetainedLog": true
+      },
+      "artifactInput": {
+        "content": "4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec",
+        "worker": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156"
+      },
+      "instrumentedContent": "95000dc87f1e8c886be659d860ca839ce091434b7a34b7b8d78d92a4e600d950"
+    },
+    "reserve-fail": {
+      "extracts": 1,
+      "reads": 1,
+      "responseCount": 28,
+      "selected": 1,
+      "maximum": 1,
+      "wait": null,
+      "naturalSettlements": 0,
+      "successorAnimations": 0,
+      "successorMoving": false,
+      "successorData": 0,
+      "successorReads": 0,
+      "oldEffects": 0,
+      "oldActive": 0,
+      "diagnostic": {
+        "firstFaultCount": 2,
+        "firstFault": [
+          "CONTENT",
+          "COLLECTOR_FIRST_FAULT",
+          "DENIED_POLICY",
+          "PROOF_UNFINALIZED_OR_FOREIGN"
+        ],
+        "totalDiagnosticEvents": 51,
+        "logTruncated": false,
+        "firstFaultAfterLogLimit": false,
+        "reasons": [
+          "RENDERER_RECEIPT_UNKNOWN"
+        ],
+        "retirementDenied": true
+      },
+      "lateFaultControl": {
+        "firstFaultCount": 1,
+        "firstFault": [
+          "CONTENT",
+          "FIXTURE_FIRST_FAULT",
+          "DENIED_POLICY",
+          "AFTER_LOG_LIMIT"
+        ],
+        "totalDiagnosticEvents": 241,
+        "logTruncated": true,
+        "firstFaultAfterLogLimit": true,
+        "reasons": [],
+        "retirementDenied": false,
+        "retained": 240,
+        "hiddenFromRetainedLog": true
+      },
+      "resultFault": {
+        "state": "UNKNOWN",
+        "status": "drop",
+        "native": "NOT_ATTEMPTED"
+      },
+      "artifactInput": {
+        "content": "4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec",
+        "worker": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156"
+      },
+      "instrumentedContent": "1d6fb952fb4ee176fe1482c769d0fef80a2fa7f15ae27dc0007d757b624242a5"
+    },
+    "observer-async": {
+      "extracts": 1,
+      "reads": 1,
+      "responseCount": 28,
+      "selected": 1,
+      "maximum": 1,
+      "wait": null,
+      "naturalSettlements": 0,
+      "successorAnimations": 0,
+      "successorMoving": false,
+      "successorData": 0,
+      "successorReads": 0,
+      "oldEffects": 0,
+      "oldActive": 0,
+      "diagnostic": {
+        "firstFaultCount": 2,
+        "firstFault": [
+          "CONTENT",
+          "RENDERER_FIRST_FAULT",
+          "DENIED_POLICY",
+          "PROOF_RECEIVER_ASYNC"
+        ],
+        "totalDiagnosticEvents": 51,
+        "logTruncated": false,
+        "firstFaultAfterLogLimit": false,
+        "reasons": [
+          "PROOF_RECEIVER_ASYNC"
+        ],
+        "retirementDenied": true
+      },
+      "lateFaultControl": {
+        "firstFaultCount": 1,
+        "firstFault": [
+          "CONTENT",
+          "FIXTURE_FIRST_FAULT",
+          "DENIED_POLICY",
+          "AFTER_LOG_LIMIT"
+        ],
+        "totalDiagnosticEvents": 241,
+        "logTruncated": true,
+        "firstFaultAfterLogLimit": true,
+        "reasons": [],
+        "retirementDenied": false,
+        "retained": 240,
+        "hiddenFromRetainedLog": true
+      },
+      "artifactInput": {
+        "content": "4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec",
+        "worker": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156"
+      },
+      "instrumentedContent": "e649d9c95dd14c9f40f45a931b2e9e779ffdb6bb755c06ad24cfb822fc0ccb50"
+    },
+    "effect-throw": {
+      "extracts": 1,
+      "reads": 1,
+      "responseCount": 28,
+      "selected": 0,
+      "maximum": 0,
+      "wait": null,
+      "naturalSettlements": 0,
+      "successorAnimations": 0,
+      "successorMoving": false,
+      "successorData": 0,
+      "successorReads": 0,
+      "oldEffects": 0,
+      "oldActive": 1,
+      "diagnostic": {
+        "firstFaultCount": 3,
+        "firstFault": [
+          "CONTENT",
+          "RENDERER_FIRST_FAULT",
+          "DENIED_POLICY",
+          "RENDER_FAILED"
+        ],
+        "totalDiagnosticEvents": 50,
+        "logTruncated": false,
+        "firstFaultAfterLogLimit": false,
+        "reasons": [
+          "NATIVE_OR_CLEANUP_UNKNOWN"
+        ],
+        "retirementDenied": true
+      },
+      "lateFaultControl": {
+        "firstFaultCount": 1,
+        "firstFault": [
+          "CONTENT",
+          "FIXTURE_FIRST_FAULT",
+          "DENIED_POLICY",
+          "AFTER_LOG_LIMIT"
+        ],
+        "totalDiagnosticEvents": 241,
+        "logTruncated": true,
+        "firstFaultAfterLogLimit": true,
+        "reasons": [],
+        "retirementDenied": false,
+        "retained": 240,
+        "hiddenFromRetainedLog": true
+      },
+      "effectBeforeThrow": true,
+      "artifactInput": {
+        "content": "4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec",
+        "worker": "e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156"
+      },
+      "instrumentedContent": "95000dc87f1e8c886be659d860ca839ce091434b7a34b7b8d78d92a4e600d950"
+    }
+  },
+  "workerSourceChanged": false,
+  "runtimeSourceChanged": false,
+  "productSourceChanged": false,
+  "lockChanged": false,
+  "hostQualified": false,
+  "hostCauseAttribution": "UNKNOWN",
+  "youtubeNetwork": false
+}

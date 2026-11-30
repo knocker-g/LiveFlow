@@ -20,10 +20,13 @@ const emitIdentity = process.argv.includes('--emit-d9r-identity');
 const proofLifecycle = process.argv.includes('--proof-lifecycle');
 const sourceLifecycle = process.argv.includes('--source-lifecycle');
 const emitSourceLifecycle = process.argv.includes('--emit-d9r-source-lifecycle');
+const emitCapacityWait = process.argv.includes('--emit-d9r-capacity-wait');
+const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait;
+assert.ok(!emitCapacityWait || sourceLifecycle && !emitSourceLifecycle, 'Capacity emission requires its own Source Lifecycle output');
 const capacityRegression = process.argv.includes('--capacity-regression');
-assert.ok(!capacityRegression || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle,
+assert.ok(!capacityRegression || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity && !emitQualifiedLifecycle,
     'Capacity regression is only an in-memory Source Lifecycle check');
-assert.ok(!emitSourceLifecycle || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity,
+assert.ok(!emitQualifiedLifecycle || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity,
     'Source Lifecycle emission requires the approved source mode and its own output path');
 assert.ok(!sourceLifecycle || proofLifecycle, 'Source lifecycle qualification requires the in-memory proof branch');
 assert.ok(!proofLifecycle || recovery && rendererMode && identityMode && !emitIdentity &&
@@ -147,11 +150,16 @@ adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
 adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
     "vm=require('node:vm'),Module=require('node:module');\n" +
     adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
-const previous = emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9;
-const emitted = emitPlus || emitRenderer || emitIdentity || emitSourceLifecycle ? require('./d9r-plus-artifact.cjs').emit({
+const sourceLifecycleArtifact = emitCapacityWait ? require('./d9r-source-lifecycle-build-evidence.json') : null;
+if (sourceLifecycleArtifact) {
+    preserved.sourceLifecycle = verifyArtifact(sourceLifecycleArtifact, sourceLifecycleArtifact.artifactSha256);
+    assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(sourceLifecycleArtifact.out + '/dist/worker.js')));
+}
+const previous = emitCapacityWait ? sourceLifecycleArtifact : emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9;
+const emitted = emitPlus || emitRenderer || emitIdentity || emitQualifiedLifecycle ? require('./d9r-plus-artifact.cjs').emit({
     root, targets, bundles, preserved, renderer: emitRenderer, identity: emitIdentity,
-    artifactRoot, sourceLifecycle: emitSourceLifecycle,
-    manifest: emitIdentity || emitRenderer || emitSourceLifecycle
+    artifactRoot, sourceLifecycle: emitSourceLifecycle, capacityWait: emitCapacityWait,
+    manifest: emitIdentity || emitRenderer || emitQualifiedLifecycle
         ? JSON.parse(readArtifact(previous.out + '/manifest.json')) : manifest,
     previousFiles: previous.files
 }) : null;
@@ -173,8 +181,8 @@ function checkedShell(allowExpectedFault) {
         return result;
     };
 }
-const shell = emitSourceLifecycle ? checkedShell(false) : runShell;
-const negativeShell = emitSourceLifecycle ? checkedShell(true) : runShell;
+const shell = emitQualifiedLifecycle ? checkedShell(false) : runShell;
+const negativeShell = emitQualifiedLifecycle ? checkedShell(true) : runShell;
 if (capacityRegression) {
     const {emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
     const {retryAfterGeometryDrop} = require('./d9r-identity-test.cjs');
@@ -220,7 +228,7 @@ for (const name of cases) {
         assert.ok(t.client.measurementReceipt());
         if (emitted) {
             assert.equal(t.h.requests[0].init.credentials, 'omit');
-            if (!emitSourceLifecycle)
+            if (!emitQualifiedLifecycle)
                 smoke.directLive = {data: t.h.injections.length, read: t.h.requests.length, animations: 1};
         }
         if (recovery) {
@@ -322,7 +330,9 @@ if (emitted || proofLifecycle) {
 }
 if (proofLifecycle) assert.equal(verifyArtifact(identityArtifact, identityArtifact.artifactSha256), preserved.d9rIdentity);
 if (emitIdentity || proofLifecycle) assert.equal(verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256), preserved.d9rRenderer);
-if (emitSourceLifecycle) {
+if (sourceLifecycleArtifact)
+    assert.equal(verifyArtifact(sourceLifecycleArtifact, sourceLifecycleArtifact.artifactSha256), preserved.sourceLifecycle);
+if (emitQualifiedLifecycle) {
     assert.equal(Object.keys(smoke).length, 22);
     for (const {result, faults, allowExpectedFault} of observedShells) {
         if (!allowExpectedFault) assert.deepEqual(faults, [], 'Unexpected first fault on a normal path');
@@ -339,4 +349,4 @@ if (emitSourceLifecycle) {
 }
 emitted?.readback();
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted,
-    ...(emitSourceLifecycle ? {endpoints, normalPathFaults: 0, workerByteIdentical: true} : {}), ...emitted?.evidence}));
+    ...(emitQualifiedLifecycle ? {endpoints, normalPathFaults: 0, workerByteIdentical: true} : {}), ...emitted?.evidence}));

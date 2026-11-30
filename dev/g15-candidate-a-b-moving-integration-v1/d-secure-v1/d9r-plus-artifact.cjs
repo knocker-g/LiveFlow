@@ -11,19 +11,19 @@ const approved = {
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
-    renderer = false, identity = false, sourceLifecycle = false}) {
-    assert.ok([renderer, identity, sourceLifecycle].filter(Boolean).length <= 1);
-    const variant = sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
-    const out = 'build/d-secure-v1-live-d9r-' + variant + (sourceLifecycle ? '-20261130' : '-20261129');
-    const baseline = sourceLifecycle ? '506d3a3f73ef40a376148c4aebdaca2b9c1d7dae' :
+    renderer = false, identity = false, sourceLifecycle = false, capacityWait = false}) {
+    assert.ok([renderer, identity, sourceLifecycle, capacityWait].filter(Boolean).length <= 1);
+    const variant = capacityWait ? 'capacity-wait' : sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
+    const out = 'build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129');
+    const baseline = capacityWait ? '5e80b050b7ee718eca7025fff9c2a2d1509d5d61' : sourceLifecycle ? '506d3a3f73ef40a376148c4aebdaca2b9c1d7dae' :
         identity ? '452e804184ab2f80fb639f603d4efcb345779834' :
         renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7';
-    const contentHash = sourceLifecycle ? '458cfe06dac9c8386e530031ceb7278ee42cab8c0860226778f4f0f346b12504' :
+    const contentHash = capacityWait ? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec' : sourceLifecycle ? '458cfe06dac9c8386e530031ceb7278ee42cab8c0860226778f4f0f346b12504' :
         identity ? '70cb5d1af3f7dad1d31b98bc2f079c59b816507c95205a84233c51760c351d4b' :
         renderer ? 'e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a' : approved.content.sha256;
     const expected = {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    const priorCount = sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
+    const priorCount = capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), priorCount);
     const outputRoot = fs.realpathSync(artifactRoot);
     const destination = path.join(outputRoot, out);
@@ -31,7 +31,8 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     assert.ok(!fs.lstatSync(parent).isSymbolicLink());
     assert.equal(fs.realpathSync(parent), path.join(outputRoot, 'build'));
     assert.ok(!fs.existsSync(destination), 'Artifact output already exists');
-    const renamed = {...manifest, name: sourceLifecycle ? 'LiveFlow D-SECURE-V1 D9R (Source Lifecycle Host verification)' :
+    const renamed = {...manifest, name: capacityWait ? 'LiveFlow D-SECURE-V1 D9R (Capacity Wait Host verification)' :
+        sourceLifecycle ? 'LiveFlow D-SECURE-V1 D9R (Source Lifecycle Host verification)' :
         identity ? 'LiveFlow D-SECURE-V1 D9R (Identity Host verification)' :
         renderer ? 'LiveFlow D-SECURE-V1 D9R (Renderer Host verification)' :
         'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
@@ -50,7 +51,8 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     assert.equal(Object.keys(files).length, 13);
     assert.equal(hash(files['dist/content.js']), expected.content.sha256);
     assert.equal(hash(files['dist/worker.js']), expected.worker.sha256);
-    const prior = sourceLifecycle ? require('./d9r-identity-build-evidence.json') :
+    const prior = capacityWait ? require('./d9r-source-lifecycle-build-evidence.json') :
+        sourceLifecycle ? require('./d9r-identity-build-evidence.json') :
         identity ? require('./d9r-renderer-build-evidence.json') :
         renderer ? require('./d9r-plus-build-evidence.json') : null;
     if (prior) {
@@ -72,7 +74,7 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     }
     for (const name of ['dist/content.js','dist/worker.js']) {
         assert.doesNotMatch(files[name].toString('utf8'),
-            /fixtureRecovery|fixtureProgress|fixtureCurrent|fixtureCadence|fixtureReceipt|fixtureReserve|fixtureAudit|fixtureDisposition|scheduledOpportunity|@d9-fixture-recovery/);
+            /capacityFixture|recordReceipt\(hooks\.renderer|fixtureRecovery|fixtureProgress|fixtureCurrent|fixtureCadence|fixtureReceipt|fixtureReserve|fixtureAudit|fixtureDisposition|scheduledOpportunity|@d9-fixture-recovery/);
     }
     fs.mkdirSync(destination);
     for (const [name, value] of Object.entries(files)) {

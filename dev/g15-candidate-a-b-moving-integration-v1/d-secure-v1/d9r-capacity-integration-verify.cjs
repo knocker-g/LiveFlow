@@ -6,28 +6,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 
-const [chromium, artifact, mode = 'red'] = process.argv.slice(2);
-assert.ok(chromium && artifact && ['red', 'green', 'reserve-fail', 'observer-async', 'effect-throw'].includes(mode));
+const [chromium, artifact, mode = 'green'] = process.argv.slice(2);
+assert.ok(chromium && artifact && ['green', 'reserve-fail', 'observer-async', 'effect-throw'].includes(mode));
 function pinned(name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
     return bytes.toString('utf8');
 }
 const worker = pinned('worker', 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
-let content = pinned('content', '458cfe06dac9c8386e530031ceb7278ee42cab8c0860226778f4f0f346b12504');
-if (mode !== 'red') {
-    // Check that the exact cumulative DEV module differs by just one line.
-    const start = '"src/youtube-chat.js":function(module,exports,require){\n';
-    assert.equal(content.split(start).length, 2);
-    const baseline = content.split(start)[1].split('\n}\n};const links=')[0];
-    const patched = require('./d9r-source-lifecycle-reader.cjs').createReader({b2: true, measure: true, diagnostics: true})
-        .read('src/youtube-chat.js');
-    const oldLine = "return { status: resumeAtMs === null ? 'drop' : 'wait', resumeAtMs };";
-    const newLine = "return { status: resumeAtMs === null ? 'drop' : productAttempt ? 'defer' : 'wait', resumeAtMs };";
-    assert.equal(patched.split(newLine).length, 2);
-    assert.equal(patched.replace(newLine, oldLine), baseline);
-    content = content.replace(baseline, () => patched);
-}
+let content = pinned('content', '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
+const digest = code => createHash('sha256').update(code).digest('hex');
+const artifactInput = {content: digest(content), worker: digest(worker)};
 function watch(from, to) {
     assert.equal(content.split(from).length, 2, 'Pinned source anchor changed');
     content = content.replace(from, () => to);
@@ -38,7 +27,7 @@ watch('.test(window.location.href);', '.test(document.URL);');
 watch("const { state: inputState, document, window, performance, overlayCore, schedulerFoundations,",
     "globalThis.capacityFixture.renderer = dependencies.state; const { state: inputState, document, window, performance, overlayCore, schedulerFoundations,");
 watch("const result = renderDanmakuImpl(...args);",
-    "const result = renderDanmakuImpl(...args); globalThis.capacityFixture.recordResult(result, attempt);");
+    "const result = renderDanmakuImpl(...args); globalThis.capacityFixture.recordResult(result, attempt, inputState);");
 watch("if (proof) registry.observeRenderer(proof); } } });",
     "if (proof) { globalThis.capacityFixture.recordReceipt(hooks.renderer.recognizeProof(proof), event, entry, registry, prepared, collector, proof); registry.observeRenderer(proof); } } } });");
 watch("const event = registry.itemSource.recognize(value)?.event;",
@@ -52,9 +41,40 @@ if (mode === 'observer-async') {
         'const returned = (observer.onCommit(record.identity, proof), Promise.resolve());');
 }
 
-function setup(manifest, mode) {
+function createDiagnostics() {
+    const limit = 240;
+    const logs = [], reasons = new Set();
+    let totalDiagnosticEvents = 0, firstFaultCount = 0, firstFault = null, firstFaultAfterLogLimit = false;
+    let retirementDenied = false;
+    function record(label, actor, stage, result, reason) {
+        if (label !== 'LF_D1') return;
+        totalDiagnosticEvents++;
+        const row = [actor, stage, result, reason];
+        if (logs.length < limit) logs.push(row);
+        if (typeof stage === 'string' && stage.endsWith('_FIRST_FAULT')) {
+            firstFaultCount++;
+            firstFault ??= row;
+            if (totalDiagnosticEvents > limit) firstFaultAfterLogLimit = true;
+        }
+        if (['RENDERER_RECEIPT_UNKNOWN', 'PROOF_RECEIVER_ASYNC', 'NATIVE_OR_CLEANUP_UNKNOWN',
+            'RETIREMENT_COMPLETED'].includes(reason)) reasons.add(reason);
+        if (stage === 'RETIREMENT' && result === 'DENIED_POLICY') retirementDenied = true;
+    }
+    return {record, logs, snapshot: () => ({firstFaultCount, firstFault, totalDiagnosticEvents,
+        logTruncated: totalDiagnosticEvents > limit, firstFaultAfterLogLimit,
+        reasons: [...reasons], retirementDenied})};
+}
+
+function setup(manifest, mode, createDiagnostics) {
+    const diagnostics = createDiagnostics();
+    const control = createDiagnostics();
+    for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
+    control.record('LF_D1', 'CONTENT', 'FIXTURE_FIRST_FAULT', 'DENIED_POLICY', 'AFTER_LOG_LIMIT');
+    const lateFaultControl = {...control.snapshot(), retained: control.logs.length,
+        hiddenFromRetainedLog: !control.logs.some(row => row[1] === 'FIXTURE_FIRST_FAULT')};
     const fixture = globalThis.capacityFixture = {
-        logs: [], reads: 0, extracts: 0, responseCount: 0, maximum: 0,
+        diagnostics, lateFaultControl, reads: 0, extracts: 0, responseCount: 0, maximum: 0,
+        oldEffects: 0, successorReads: 0, successorData: 0,
         selected: 0, naturalSettlements: 0, successorAnimations: 0, wait: null, mode
     };
     let target = 'AAAAAAAAAAA';
@@ -122,6 +142,10 @@ function setup(manifest, mode) {
         scripting: {
             async executeScript(request) {
                 fixture.extracts++;
+                if (target === 'BBBBBBBBBBB') {
+                    fixture.successorData++;
+                    fixture.successorAfterRetirement = diagnostics.snapshot().reasons.includes('RETIREMENT_COMPLETED');
+                }
                 const result = request.func(...(request.args || []));
                 return [{frameId: 0, documentId: sender.documentId, result}];
             }
@@ -141,6 +165,8 @@ function setup(manifest, mode) {
     }
     setSource(target);
     fixture.navigate = () => {
+        fixture.oldRenderer = fixture.renderer;
+        fixture.oldPendingBeforeNavigation = fixture.oldQueue?.snapshot().length;
         window.dispatchEvent(new Event('yt-navigate-start'));
         setSource('BBBBBBBBBBB');
         window.dispatchEvent(new Event('yt-page-data-updated'));
@@ -149,6 +175,7 @@ function setup(manifest, mode) {
         if (url !== '/youtubei/v1/live_chat/get_live_chat?prettyPrint=false' ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
+        if (target === 'BBBBBBBBBBB') fixture.successorReads++;
         const count = target === 'BBBBBBBBBBB' ? 1 : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
@@ -160,24 +187,31 @@ function setup(manifest, mode) {
             continuations: [{timedContinuationData: {continuation: 'next-' + fixture.reads, timeoutMs: 1000}}]
         }}}));
     };
-    for (const key of ['log', 'info', 'warn', 'error']) console[key] = (label, actor, stage, result, reason) => {
-        if (label === 'LF_D1' && fixture.logs.length < 240) fixture.logs.push([actor, stage, result, reason]);
-    };
-    fixture.recordResult = (result, attempt) => {
-        fixture.maximum = Math.max(fixture.maximum, fixture.renderer.activeDanmaku.size);
+    for (const key of ['log', 'info', 'warn', 'error']) console[key] = diagnostics.record;
+    fixture.recordResult = (result, attempt, renderer) => {
+        fixture.maximum = Math.max(fixture.maximum, renderer.activeDanmaku.size);
         fixture.selected++;
-        const animation = attempt.record && fixture.renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
+        const animation = attempt.record && renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
         if (result.status === 'rendered' && animation instanceof Animation) {
-            if (target === 'BBBBBBBBBBB') fixture.successorAnimations++;
+            if (renderer === fixture.oldRenderer) fixture.oldEffects++;
+            else if (target === 'BBBBBBBBBBB') {
+                fixture.successorAnimations++;
+                const node = animation.effect.target;
+                const initialTransform = getComputedStyle(node).transform;
+                setTimeout(() => {
+                    if (node.isConnected && getComputedStyle(node).transform !== initialTransform)
+                        fixture.successorMoving = true;
+                }, 90);
+            }
             animation.finished.then(
                 () => { fixture.naturalSettlements++; },
                 () => {} // The runtime owns cancellation and settlement accounting.
             );
         }
         if (!fixture.wait && Number.isFinite(result.resumeAtMs)) fixture.wait = {record: Boolean(attempt.record), status: result.status,
-            owned: [...fixture.renderer.activeDanmaku.values()].filter(row =>
+            owned: [...renderer.activeDanmaku.values()].filter(row =>
                 row.productAttempt?.nativeReturned && row.node.isConnected && row.animation instanceof Animation).length,
-            lanes: fixture.renderer.laneStates.filter(Boolean).length,
+            lanes: renderer.laneStates.filter(Boolean).length,
             nativeEffects: player.getAnimations({subtree: true}).length};
     };
     let waitedItem, waitedAttempt;
@@ -205,6 +239,7 @@ function setup(manifest, mode) {
         if (receipt.status !== fixture.wait.status) return;
         waitedItem = event.item;
         waitedAttempt = event.attempt;
+        fixture.oldQueue = registry.pendingRuntime.queue;
         const credit = registry.pendingRuntime.queue.successfulLaunchSequence();
         Object.assign(fixture.wait, {
             receipt: receipt.state, kind: receipt.kind, created: receipt.created, exactAttempt: receipt.identity.attempt === event.attempt,
@@ -224,7 +259,7 @@ function setup(manifest, mode) {
 async function scenario() {
     const f = globalThis.capacityFixture;
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    if (['red', 'green'].includes(f.mode)) {
+    if (f.mode === 'green') {
         const limit = performance.now() + 11000;
         while (!f.wait && performance.now() < limit) await sleep(50);
         if (f.wait?.status === 'defer') {
@@ -237,26 +272,44 @@ async function scenario() {
         }
     } else {
         const faultLimit = performance.now() + 4000;
-        while (!f.logs.some(row => row[1].endsWith('_FIRST_FAULT')) && performance.now() < faultLimit) await sleep(50);
+        while (!f.diagnostics.snapshot().firstFaultCount && performance.now() < faultLimit) await sleep(50);
         f.navigate();
         await sleep(1300);
     }
     document.body.dataset.summary = JSON.stringify({
         extracts: f.extracts, reads: f.reads, responseCount: f.responseCount, selected: f.selected,
         maximum: f.maximum, wait: f.wait, naturalSettlements: f.naturalSettlements,
-        successorAnimations: f.successorAnimations, logs: f.logs,
+        successorAnimations: f.successorAnimations, successorMoving: f.successorMoving === true,
+        successorData: f.successorData, successorReads: f.successorReads, oldEffects: f.oldEffects,
+        successorAfterRetirement: f.successorAfterRetirement,
+        oldActive: f.oldRenderer?.activeDanmaku.size, oldPending: f.oldQueue?.snapshot().length,
+        oldPendingBeforeNavigation: f.oldPendingBeforeNavigation,
+        logs: f.diagnostics.logs, diagnostic: f.diagnostics.snapshot(), lateFaultControl: f.lateFaultControl,
         resultFault: f.resultFault, effectBeforeThrow: f.effectBeforeThrow
     });
     document.body.dataset.result = 'PASS';
 }
 
+function assertFirstFaultFree(diagnostic) {
+    assert.equal(diagnostic.firstFaultCount, 0, 'FIRST_FAULT on normal path');
+    assert.equal(diagnostic.firstFault, null);
+}
+
 function verify(result) {
-    const {wait, logs} = result;
-    const saw = reason => logs.some(row => row[3] === reason);
-    if (!['red', 'green'].includes(mode)) {
+    const {wait, diagnostic, lateFaultControl: control} = result;
+    const saw = reason => diagnostic.reasons.includes(reason);
+    assert.equal(control.firstFaultCount, 1);
+    assert.equal(control.firstFault[3], 'AFTER_LOG_LIMIT');
+    assert.equal(control.totalDiagnosticEvents, 241);
+    assert.equal(control.retained, 240);
+    assert.ok(control.logTruncated && control.firstFaultAfterLogLimit && control.hiddenFromRetainedLog);
+    assert.throws(() => assertFirstFaultFree(control), /FIRST_FAULT on normal path/);
+    if (mode !== 'green') {
         assert.equal(result.extracts, 1);
         assert.equal(result.successorAnimations, 0);
-        assert.ok(logs.some(row => row[1] === 'RETIREMENT' && row[2] === 'DENIED_POLICY'));
+        assert.ok(diagnostic.retirementDenied && diagnostic.firstFaultCount > 0);
+        assert.equal(result.successorData, 0);
+        assert.equal(result.successorReads, 0);
         if (mode === 'reserve-fail') {
             assert.deepEqual(result.resultFault, {state: 'UNKNOWN', status: 'drop', native: 'NOT_ATTEMPTED'});
             assert.ok(saw('RENDERER_RECEIPT_UNKNOWN'));
@@ -280,35 +333,32 @@ function verify(result) {
     assert.equal(wait.afterNativeEffects, wait.nativeEffects);
     assert.ok(wait.beforeItemPresent && wait.afterItemPresent);
     assert.equal(wait.afterCredit, wait.beforeCredit);
-    if (mode === 'red') {
-        assert.equal(wait.status, 'wait');
-        assert.equal(wait.receipt, 'UNKNOWN');
-        assert.equal(wait.collectorConsumed, false);
-        assert.ok(saw('RENDERER_RECEIPT_UNKNOWN') && saw('TIMER_AFTER') && saw('COLLECTOR_SOURCE_FAULT'));
-        assert.equal(result.extracts, 1);
-        assert.equal(result.successorAnimations, 0);
-    } else {
-        assert.equal(wait.status, 'defer');
-        assert.equal(wait.receipt, 'FINAL_DELIVERED');
-        assert.equal(wait.collectorConsumed, true);
-        assert.equal(wait.reselected, 1);
-        assert.equal(wait.reselectedNative, true);
-        assert.equal(wait.reselectedCreditDelta, 1);
-        assert.equal(wait.reselectedItemPresent, false);
-        assert.ok(result.naturalSettlements >= 2);
-        assert.ok(saw('RETIREMENT_COMPLETED'));
-        assert.equal(result.extracts, 2);
-        assert.ok(result.successorAnimations > 0);
-        assert.ok(!logs.some(row => row[1].endsWith('_FIRST_FAULT')));
-    }
+    assert.equal(wait.status, 'defer');
+    assert.equal(wait.receipt, 'FINAL_DELIVERED');
+    assert.equal(wait.collectorConsumed, true);
+    assert.equal(wait.reselected, 1);
+    assert.equal(wait.reselectedNative, true);
+    assert.equal(wait.reselectedCreditDelta, 1);
+    assert.equal(wait.reselectedItemPresent, false);
+    assert.ok(result.naturalSettlements >= 2);
+    assert.ok(saw('RETIREMENT_COMPLETED'));
+    assert.equal(result.extracts, 2);
+    assert.equal(result.successorData, 1);
+    assert.equal(result.successorAfterRetirement, true);
+    assert.ok(result.successorReads > 0 && result.successorAnimations > 0 && result.successorMoving);
+    assert.equal(result.oldEffects, 0);
+    assert.equal(result.oldActive, 0);
+    assert.ok(result.oldPendingBeforeNavigation > 0);
+    assert.equal(result.oldPending, 0);
+    assertFirstFaultFree(diagnostic);
     return result;
 }
 
 runChromium({chromium, source: worker + '\n' + content, scenario,
     before: '(' + setup + ')(' + JSON.stringify(JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json')))) +
-        ',' + JSON.stringify(mode) + ')',
+        ',' + JSON.stringify(mode) + ',' + createDiagnostics + ')',
     realTime: true}).then(result => {
-    console.log(JSON.stringify({...result, logs: result.logs.filter(row =>
+    console.log(JSON.stringify({...result, artifactInput, instrumentedContent: digest(content), logs: result.logs.filter(row =>
         /^(COLLECTOR_|REGISTRY_|RETIREMENT|GENERATION|ANIMATION)/.test(row[1]))}));
     verify(result);
 }).catch(error => {
