@@ -7,7 +7,8 @@ const path = require('node:path');
 const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 
 const [chromium, artifact, mode = 'green'] = process.argv.slice(2);
-assert.ok(chromium && artifact && ['green', 'reserve-fail', 'observer-async', 'effect-throw'].includes(mode));
+const targetModes = ['target-late', 'target-first', 'target-third'];
+assert.ok(chromium && artifact && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes].includes(mode));
 function pinned(name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -66,6 +67,7 @@ function createDiagnostics() {
 }
 
 function setup(manifest, mode, createDiagnostics) {
+    const targetCase = mode.startsWith('target-');
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -79,10 +81,13 @@ function setup(manifest, mode, createDiagnostics) {
     };
     let target = 'AAAAAAAAAAA';
     const url = () => 'https://www.youtube.com/watch?v=' + target;
+    let mediaReady = 4;
     // This is a synthetic value in the local document. The browser never navigates to it.
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
-        Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() { return value; }});
+        Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
+            return name === 'readyState' ? mediaReady : value;
+        }});
     }
     const source = document.createElement('ytd-watch-flexy');
     const player = source.appendChild(document.createElement('div'));
@@ -130,10 +135,37 @@ function setup(manifest, mode, createDiagnostics) {
             const disconnect = () => { if (open) { open = false; toContent.fire(); toWorker.fire(); } };
             const deliver = (receiver, packet) => queueMicrotask(() => { if (open) receiver.fire(structuredClone(packet)); });
             const workerSide = {name, sender, onMessage: fromContent, onDisconnect: toWorker, disconnect,
-                postMessage: packet => deliver(fromWorker, packet)};
+                postMessage(packet) {
+                    if (targetCase && fixture.successorOperation && packet.kind === 'D_RESULT' &&
+                        packet.operationId === fixture.successorOperation && packet.result?.status === 'OK') {
+                        fixture.successorComparison = {
+                            requestedEqualsExtracted: fixture.requestedTarget === packet.result.targetId,
+                            requestedEqualsCurrent: fixture.requestedTarget === target,
+                            extractedEqualsCurrent: packet.result.targetId === target,
+                            extractedEqualsPredecessor: packet.result.targetId === fixture.oldTarget,
+                            routeMatched: ['tabId', 'frameId', 'documentId'].every(key => packet.route[key] ===
+                                (key === 'tabId' ? sender.tab.id : sender[key])),
+                            referencesUnchanged: fixture.oldWatch === source &&
+                                fixture.oldPlayer === player && fixture.oldVideo === video,
+                            mediaReady: mediaReady >= 2,
+                            sourceUpdatedAtExtraction: fixture.sourceUpdatedAtExtraction
+                        };
+                    }
+                    deliver(fromWorker, packet);
+                }};
             queueMicrotask(() => connected.fire(workerSide));
             return {onMessage: fromWorker, onDisconnect: toContent, disconnect,
-                postMessage: packet => deliver(fromContent, packet)};
+                postMessage(packet) {
+                    if (targetCase && target === 'BBBBBBBBBBB') {
+                        if (packet.kind === 'D_DATA') {
+                            fixture.successorRequests = (fixture.successorRequests ?? 0) + 1;
+                            fixture.successorOperation ??= packet.operationId;
+                            fixture.requestedTarget ??= packet.targetId;
+                        }
+                        if (packet.kind === 'D_SOURCE_ADMITTED') fixture.successorAdmissions = (fixture.successorAdmissions ?? 0) + 1;
+                    }
+                    deliver(fromContent, packet);
+                }};
         }
     };
     globalThis.chrome = {
@@ -145,6 +177,7 @@ function setup(manifest, mode, createDiagnostics) {
                 if (target === 'BBBBBBBBBBB') {
                     fixture.successorData++;
                     fixture.successorAfterRetirement = diagnostics.snapshot().reasons.includes('RETIREMENT_COMPLETED');
+                    fixture.sourceUpdatedAtExtraction = fixture.mainTarget === target;
                 }
                 const result = request.func(...(request.args || []));
                 return [{frameId: 0, documentId: sender.documentId, result}];
@@ -152,31 +185,66 @@ function setup(manifest, mode, createDiagnostics) {
         }
     };
     window.INNERTUBE_CONTEXT = {client: {hl: 'en', clientName: 'WEB', clientVersion: '2.0'}};
-    function setSource(id) {
-        target = id;
+    function hydrateSource(id) {
+        fixture.mainTarget = id;
         source.playerResponse = {videoDetails: {videoId: id, isLive: true, isLiveContent: true}};
+        if (targetCase) source.__data = {playerData: {...source.playerResponse, microformat: {
+            playerMicroformatRenderer: {liveBroadcastDetails: {isLiveNow: true}}
+        }}};
         source.data = {
             currentVideoEndpoint: {watchEndpoint: {videoId: id}},
             contents: {twoColumnWatchNextResults: {conversationBar: {liveChatRenderer: {
-                isReplay: false,
+                ...(targetCase ? {} : {isReplay: false}),
                 continuations: [{reloadContinuationData: {continuation: 'fixture-initial'}}]
             }}}}
         };
     }
-    setSource(target);
+    hydrateSource(target);
     fixture.navigate = () => {
         fixture.oldRenderer = fixture.renderer;
         fixture.oldPendingBeforeNavigation = fixture.oldQueue?.snapshot().length;
+        fixture.oldTarget = target;
+        fixture.oldWatch = source; fixture.oldPlayer = player; fixture.oldVideo = video;
         window.dispatchEvent(new Event('yt-navigate-start'));
-        setSource('BBBBBBBBBBB');
+        target = 'BBBBBBBBBBB';
+        if (mode !== 'target-late') hydrateSource(mode === 'target-third' ? 'CCCCCCCCCCC' : target);
+        if (mode === 'target-first') mediaReady = 1;
         window.dispatchEvent(new Event('yt-page-data-updated'));
+    };
+    fixture.hydrateAndWake = () => {
+        hydrateSource(target);
+        fixture.wake();
+    };
+    fixture.wake = () => {
+        mediaReady = 4;
+        for (const type of ['yt-page-data-updated', 'yt-navigate-finish', 'canplay'])
+            window.dispatchEvent(new Event(type));
+    };
+    fixture.readDurable = async () => {
+        const db = await new Promise((resolve, reject) => {
+            const open = indexedDB.open('liveflow-d-secure-v1-accounting');
+            open.onupgradeneeded = () => open.transaction.abort();
+            open.onerror = () => reject(Error('Expected existing accounting DB'));
+            open.onsuccess = () => resolve(open.result);
+        });
+        try {
+            const rows = await new Promise((resolve, reject) => {
+                const request = db.transaction('operations', 'readonly').objectStore('operations').getAll();
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(Error('Accounting read failed'));
+            });
+            const data = rows.find(row => row.kind === 'DATA' && row.generation === fixture.successorOperation);
+            return {state: data?.state, result: data?.result, followed: data?.followed,
+                retainedTarget: data ? Object.hasOwn(data, 'targetId') : null,
+                readRows: rows.filter(row => row.kind === 'READ' && row.generation === fixture.successorOperation).length};
+        } finally { db.close(); }
     };
     window.fetch = async (url, init) => {
         if (url !== '/youtubei/v1/live_chat/get_live_chat?prettyPrint=false' ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
-        const count = target === 'BBBBBBBBBBB' ? 1 : fixture.wait ? 0 : 28;
+        const count = target === 'BBBBBBBBBBB' ? 1 : targetCase ? (fixture.reads === 1 ? 1 : 0) : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
                 id: 'msg-' + fixture.reads + '-' + i, message: {runs: [{text: 'Hi ' + (i % 10)}]}
@@ -207,6 +275,7 @@ function setup(manifest, mode, createDiagnostics) {
                 () => { fixture.naturalSettlements++; },
                 () => {} // The runtime owns cancellation and settlement accounting.
             );
+            if (targetCase && target !== 'BBBBBBBBBBB') fixture.predecessorAnimation = animation;
         }
         if (!fixture.wait && Number.isFinite(result.resumeAtMs)) fixture.wait = {record: Boolean(attempt.record), status: result.status,
             owned: [...renderer.activeDanmaku.values()].filter(row =>
@@ -259,6 +328,48 @@ function setup(manifest, mode, createDiagnostics) {
 async function scenario() {
     const f = globalThis.capacityFixture;
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    if (f.mode.startsWith('target-')) {
+        const until = async (predicate, timeout, message) => {
+            const limit = performance.now() + timeout;
+            while (!predicate()) {
+                if (performance.now() >= limit) throw Error(message);
+                await sleep(40);
+            }
+        };
+        const saw = reason => f.diagnostics.logs.some(row => row[3] === reason);
+        await until(() => f.predecessorAnimation, 4000, 'Predecessor animation absent');
+        const animation = f.predecessorAnimation;
+        const before = animation.currentTime;
+        await until(() => Number.isFinite(animation.currentTime) && animation.currentTime > before,
+            1000, 'Predecessor animation did not progress');
+        await until(() => f.naturalSettlements > 0, 10500, 'Predecessor natural settlement absent');
+        f.navigate();
+        if (f.mode === 'target-first') {
+            await until(() => saw('WAIT_MEDIA') && saw('RETIREMENT_COMPLETED'), 4000, 'Expected media gate after Full-L1');
+            if (f.successorData !== 0) throw Error('DATA started while media was unready');
+            f.wake();
+            await until(() => f.successorMoving, 4000, 'Matching successor did not move');
+        } else {
+            await until(() => saw('DATA_TARGET_MISMATCH'), 4000, 'Mismatch absent');
+            const before = await f.readDurable();
+            f.hydrateAndWake();
+            await until(() => saw('ATTEMPT_ALREADY_USED'), 2000, 'Spent-attempt denial absent after hydration');
+            // Allow any eligible Worker opportunity to occur after existing cadence/settlement.
+            await sleep(450);
+            f.beforeHydrationDurable = before;
+        }
+        const result = {predecessorMoving: true, predecessorNaturalSettlements: f.naturalSettlements,
+            successorData: f.successorData, successorReads: f.successorReads, successorAnimations: f.successorAnimations,
+            successorAdmissions: f.successorAdmissions ?? 0, successorRequests: f.successorRequests ?? 0,
+            successorMoving: f.successorMoving === true, successorAfterRetirement: f.successorAfterRetirement,
+            targetComparison: f.successorComparison, afterHydrationMatches: f.mainTarget === 'BBBBBBBBBBB',
+            durableBeforeHydration: f.beforeHydrationDurable, durable: await f.readDurable(),
+            mismatch: saw('DATA_TARGET_MISMATCH'), attemptUsed: saw('ATTEMPT_ALREADY_USED'),
+            resultValid: saw('RESULT_VALID'), firstFaultCount: f.diagnostics.snapshot().firstFaultCount};
+        document.body.dataset.summary = JSON.stringify(result);
+        document.body.dataset.result = 'PASS';
+        return;
+    }
     if (f.mode === 'green') {
         const limit = performance.now() + 11000;
         while (!f.wait && performance.now() < limit) await sleep(50);
@@ -296,6 +407,34 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result) {
+    if (targetModes.includes(mode)) {
+        assert.ok(result.predecessorMoving && result.predecessorNaturalSettlements >= 1);
+        assert.equal(result.successorAfterRetirement, true);
+        assert.equal(result.successorData, 1);
+        assert.equal(result.successorRequests, 1);
+        assert.equal(result.firstFaultCount, 0);
+        assert.ok(result.targetComparison.requestedEqualsCurrent && result.targetComparison.routeMatched &&
+            result.targetComparison.referencesUnchanged && result.targetComparison.mediaReady);
+        assert.equal(result.durable.state, 'SPENT');
+        if (mode === 'target-first') {
+            assert.equal(result.mismatch, false);
+            assert.ok(result.targetComparison.requestedEqualsExtracted && result.targetComparison.extractedEqualsCurrent);
+            assert.equal(result.durable.result, 'READY');
+            assert.equal(result.successorAdmissions, 1);
+            assert.ok(result.successorReads > 0 && result.successorAnimations > 0 && result.successorMoving);
+        } else {
+            assert.ok(result.mismatch && result.attemptUsed && result.resultValid && result.afterHydrationMatches);
+            assert.equal(result.targetComparison.requestedEqualsExtracted, false);
+            assert.equal(result.targetComparison.extractedEqualsCurrent, false);
+            assert.equal(result.targetComparison.extractedEqualsPredecessor, mode === 'target-late');
+            assert.equal(result.successorAdmissions, 0);
+            assert.equal(result.successorReads, 0);
+            assert.equal(result.successorAnimations, 0);
+            assert.deepEqual(result.durable, {state: 'SPENT', result: 'DENIED', followed: false, retainedTarget: false, readRows: 0});
+            assert.deepEqual(result.durableBeforeHydration, result.durable);
+        }
+        return result;
+    }
     const {wait, diagnostic, lateFaultControl: control} = result;
     const saw = reason => diagnostic.reasons.includes(reason);
     assert.equal(control.firstFaultCount, 1);
@@ -358,7 +497,7 @@ runChromium({chromium, source: worker + '\n' + content, scenario,
     before: '(' + setup + ')(' + JSON.stringify(JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json')))) +
         ',' + JSON.stringify(mode) + ',' + createDiagnostics + ')',
     realTime: true}).then(result => {
-    console.log(JSON.stringify({...result, artifactInput, instrumentedContent: digest(content), logs: result.logs.filter(row =>
+    console.log(JSON.stringify({...result, artifactInput, instrumentedContent: digest(content), logs: result.logs?.filter(row =>
         /^(COLLECTOR_|REGISTRY_|RETIREMENT|GENERATION|ANIMATION)/.test(row[1]))}));
     verify(result);
 }).catch(error => {
