@@ -1,0 +1,27 @@
+# Capacity wait contract qualification
+
+Baseline `fa4fee350b91030c878850e1c360b45878981159`. Existing Source Lifecycle Content `458cfe06dac9c8386e530031ceb7278ee42cab8c0860226778f4f0f346b12504`. The Worker was read from that pinned artifact. The integrated runner checked both input hashes and used the exact cumulative isolated Renderer delta in memory for GREEN.
+
+## Reproduction
+
+From a checkout with Node 24.12.0, run `node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-capacity-integration-verify.cjs <Chromium executable> <Source Lifecycle artifact directory> <mode>`. Modes are `red`, `green`, `reserve-fail`, `observer-async`, and `effect-throw`. Tested with Chromium 158.0.8127.38. The existing browser fixture launches a fresh headless profile, loads local HTML under a restrictive CSP, and reads fixed test results over loopback CDP. The test uses real DOM, timers, microtasks, IDB, WAAPI, and native finished Promises. Browser extension Port/sender, route/media inputs and READ responses are synthetic. The local file keeps its real location; the test feeds the same synthetic Watch URL to both route checks. It adds test-only observation hooks and makes no real YouTube request. No lane or active animation is seeded in the integration case.
+
+## Result
+
+| Boundary | RED | GREEN |
+| --- | --- | --- |
+| Successful launches at first wait | 40 owned WAAPI effects, 4 reserved anchor slots | 40 owned WAAPI effects, 4 reserved anchor slots |
+| Identity and effect | Same queued Item, same selected Attempt, Product Lease present. No observation record, new Native start or queue confirmation. | Same. |
+| Receipt | RENDER_RESULT `wait / UNKNOWN`. Collector rejected at actual scheduler TIMER_AFTER, then Registry latched COLLECTOR_SOURCE_FAULT. | RENDER_RESULT `defer / FINAL_DELIVERED`. Collector consumed it with the exact Scheduler rejection. |
+| Queue and credit | Item retained, credit 40 → 40. A retirement failed with SCOPE_BINDING_UNKNOWN. B DATA and animation were zero. | Item retained, credit 40 → 40. Later, the same Item succeeded exactly once with a distinct Attempt, then left the queue and advanced credit by one. |
+| Settlement and SPA | Unmodified path reproduced the same first Collector rejection sequence as the reported Host. | At least two real natural native completions. A closed through Full-L1, then B DATA and B text animation followed. No FIRST_FAULT in the positive run. |
+
+The first producer is the Renderer result predicate in pinned Content 11191–11198. An ordinary `wait` from the pre-effect capacity guard at 11602–11607 is outside the existing no-record `drop/defer` family. Selection, exact attempt ownership and the no-effect status were verified through the actual Scheduler, Renderer, Registry, Collector and Occurrence Lifetime composition. The Host log still does not name the originating receipt kind, so the fixture does not attribute that failure.
+
+## Correction and safety
+
+Only the isolated cumulative reader changes the capacity return for a private Product attempt with a known future lane time from `wait` to existing `defer`. It leaves the deadline value and Scheduler cadence intact. The branch is before node creation, observation and token allocation, WAAPI start and commit. Scheduler delivers its regular exact rejection. Existing Collector and Registry require the finalized and consumed proof, same Attempt, and no commit/confirmation before releasing it. Occurrence Lifetime already recognizes that no-effect disposition. No blanket UNKNOWN acceptance, new authorization, or change to Full-L1 or Worker.
+
+The integrated Chromium negatives confirmed that post-observation lane reservation failure remains drop/UNKNOWN without a Native start, an asynchronous-shaped commit receiver stays faulted, and a real WAAPI effect followed by a thrown exception stays NATIVE_OR_CLEANUP_UNKNOWN. Each prevented B DATA and B animation. The reused browser controls confirmed foreign receipt rejection, clean drop finalization, and sticky observer fault denial. The in-memory targeted smoke checked fourteen existing scenarios, including wrong-target DATA, unknown settlement and Promise species, Full-L1 pending and READ UNKNOWN with no replay, geometry re-evaluation, Native delayed settlement, queue contention, R1/R2-A, ABA and ad recovery. Thirteen additional targeted Node checks passed. These covered duplicate/unrecognized and foreign proof rejection, stale callbacks, cleanup throw, cursor-only proof, legacy guard, and sticky upstream failures. Pending removal and scope ownership checks were preserved in code. The test did not separately inject every possible Pending removal or ownership fault.
+
+Reproduce the in-memory slice with `node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs --recovery --renderer --identity --proof-lifecycle --source-lifecycle --capacity-regression`. Set `LIVEFLOW_PRIOR_ARTIFACT_ROOT` when the verified prior artifacts are kept in another worktree. Content 42 modules, SHA256 `4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec`. Worker 8 modules, SHA256 `e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156`, byte-identical to the pinned Worker. Prior thirteen artifacts and 169 output files matched their per-file and aggregate SHA256 records. No artifact was emitted. Option A qualifies in the isolated fixture. Option C remains unneeded for the demonstrated defect. Host SPA requires a separately qualified artifact and approval.

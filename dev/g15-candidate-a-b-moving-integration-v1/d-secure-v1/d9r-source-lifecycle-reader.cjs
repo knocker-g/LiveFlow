@@ -245,6 +245,12 @@ function connectDataChannel(api,document,report=()=>{}){`);
   }
   // Keep the global local-flight accounting through actual body parsing.`);
     });
+    // Capacity is decided before allocating the attempt's node or Native effect.
+    // Use the existing exact no-effect rejection contract for this Product path.
+    edit('youtube-chat', once => {
+        once("return { status: resumeAtMs === null ? 'drop' : 'wait', resumeAtMs };",
+            "return { status: resumeAtMs === null ? 'drop' : productAttempt ? 'defer' : 'wait', resumeAtMs };");
+    });
     edit('scheduler-runtime', once => {
         once('                mayArm: selection => {\n',
             '                mayArm: selection => {\n                    if(options.allowDScheduler?.()===false)return false;\n');

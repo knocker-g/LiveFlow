@@ -20,6 +20,9 @@ const emitIdentity = process.argv.includes('--emit-d9r-identity');
 const proofLifecycle = process.argv.includes('--proof-lifecycle');
 const sourceLifecycle = process.argv.includes('--source-lifecycle');
 const emitSourceLifecycle = process.argv.includes('--emit-d9r-source-lifecycle');
+const capacityRegression = process.argv.includes('--capacity-regression');
+assert.ok(!capacityRegression || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle,
+    'Capacity regression is only an in-memory Source Lifecycle check');
 assert.ok(!emitSourceLifecycle || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity,
     'Source Lifecycle emission requires the approved source mode and its own output path');
 assert.ok(!sourceLifecycle || proofLifecycle, 'Source lifecycle qualification requires the in-memory proof branch');
@@ -172,6 +175,25 @@ function checkedShell(allowExpectedFault) {
 }
 const shell = emitSourceLifecycle ? checkedShell(false) : runShell;
 const negativeShell = emitSourceLifecycle ? checkedShell(true) : runShell;
+if (capacityRegression) {
+    const {emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
+    const {retryAfterGeometryDrop} = require('./d9r-identity-test.cjs');
+    const {r1Positive, r2Positive} = require('./d9r-source-lifecycle-implementation-test.cjs');
+    const {rapidNavigation, activeAdWait} = require('./d9r-source-lifecycle-verify.cjs');
+    const smoke = {
+        ...await emittedRendererSmoke(runShell),
+        ...await require('./d9r-plus-emitted-smoke.cjs').verify(runShell),
+        r1: await r1Positive(runShell),
+        r2: await r2Positive(runShell, false, false),
+        rapidABA: await rapidNavigation('target', runShell),
+        activeAdWait: await activeAdWait(runShell)
+    };
+    const geometry = await retryAfterGeometryDrop(runShell, false, false, [2, 4]);
+    smoke.geometry = [geometry.h.injections.length, geometry.h.requests.length,
+        geometry.launches.filter(name => name === 'liveflow-danmaku').length];
+    console.log(JSON.stringify({bundles, smoke, artifactWritten: false}));
+    process.exit(0);
+}
 const {inject} = require('./d5-test.cjs');
 const {liveWitness} = require('./d7-test.cjs');
 const smoke = {};
