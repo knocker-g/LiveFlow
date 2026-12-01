@@ -18,8 +18,9 @@ const b1Profile = Object.freeze({
 });
 
 function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
-    renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false}) {
+    renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false, verifyExisting = false}) {
     assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1].filter(Boolean).length <= 1);
+    assert.ok(!verifyExisting || b1, 'Only B1 can qualify an existing output');
     const variant = capacityWait ? 'capacity-wait' : sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
     const out = b1 ? b1Profile.out : 'build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129');
     const baseline = b1 ? b1Profile.baseline : capacityWait ? '5e80b050b7ee718eca7025fff9c2a2d1509d5d61' : sourceLifecycle ? '506d3a3f73ef40a376148c4aebdaca2b9c1d7dae' :
@@ -38,7 +39,8 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     const parent = path.dirname(destination);
     assert.ok(!fs.lstatSync(parent).isSymbolicLink());
     assert.equal(fs.realpathSync(parent), path.join(outputRoot, 'build'));
-    assert.ok(!fs.existsSync(destination), 'Artifact output already exists');
+    assert.equal(fs.existsSync(destination), verifyExisting,
+        verifyExisting ? 'Existing B1 output is required' : 'Artifact output already exists');
     const renamed = {...manifest, name: b1 ? b1Profile.name : capacityWait ? 'LiveFlow D-SECURE-V1 D9R (Capacity Wait Host verification)' :
         sourceLifecycle ? 'LiveFlow D-SECURE-V1 D9R (Source Lifecycle Host verification)' :
         identity ? 'LiveFlow D-SECURE-V1 D9R (Identity Host verification)' :
@@ -84,12 +86,14 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
         assert.doesNotMatch(files[name].toString('utf8'),
             /capacityFixture|recordReceipt\(hooks\.renderer|fixtureRecovery|fixtureProgress|fixtureCurrent|fixtureCadence|fixtureReceipt|fixtureReserve|fixtureAudit|fixtureDisposition|scheduledOpportunity|@d9-fixture-recovery/);
     }
-    fs.mkdirSync(destination);
-    for (const [name, value] of Object.entries(files)) {
-        const file = path.join(destination, name);
-        fs.mkdirSync(path.dirname(file), {recursive: true});
-        assert.equal(fs.realpathSync(path.dirname(file)), path.dirname(file));
-        fs.writeFileSync(file, value, {flag: 'wx'});
+    if (!verifyExisting) {
+        fs.mkdirSync(destination);
+        for (const [name, value] of Object.entries(files)) {
+            const file = path.join(destination, name);
+            fs.mkdirSync(path.dirname(file), {recursive: true});
+            assert.equal(fs.realpathSync(path.dirname(file)), path.dirname(file));
+            fs.writeFileSync(file, value, {flag: 'wx'});
+        }
     }
     const emitted = readback();
     const emittedHashes = Object.fromEntries(Object.entries(emitted).map(([name, value]) => [name, hash(value)]));
