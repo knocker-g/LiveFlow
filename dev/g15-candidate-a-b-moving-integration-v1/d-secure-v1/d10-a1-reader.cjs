@@ -192,6 +192,172 @@ function createReader(options = {}, worker = false) {
                 }
                 if (!core.isSuccessfulHttpStatus(response.status))`]
     ]);
+    if (options.d10a1r === true) {
+        edit('dev-b-authority', [
+            ["return Object.freeze({domain:'D_PRIVATE_REPLAY',",
+                "return Object.freeze({domain:'D_PRIVATE_REPLAY',operationId:x.v.operationId,"]
+        ]);
+        edit('dev-d-client', [
+            ["current?.coordinator?.begin();}", "current?.coordinator?.begin();if(current?.mode==='replay')void current.accounting.wake();}"],
+            ["await current.accounting.wake();current.bridge?.synchronize();",
+                "if(current.mode==='replay'){current.bridge?.synchronize();await current.accounting.wake();}\n    else {await current.accounting.wake();current.bridge?.synchronize();}"],
+            ["record={candidate,accounting,key,bridge:", "record={candidate,accounting,key,mode:info.mode,bridge:"],
+            ["mode:info.mode,current:currentForRead", "mode:info.mode,portCurrent:()=>channel===ownerChannel&&!ownerChannel.closed,current:currentForRead"]
+        ]);
+        edit('dev-d-accounting', [
+            [' async function wake(){for(const[key,w]of waiting){', ` async function cancelReplayReservation(row){
+  let outcome=row.status;
+  if(outcome==='COMMITTED'){
+   try{outcome=await store.noEmission({key:row.key})==='COMMITTED'?'NO_EMISSION_COMMITTED':null;}
+   catch{outcome=null;}
+  }
+  if(waiting.get(row.key)===row)waiting.delete(row.key);
+  if(['NO_DEBIT','NO_EMISSION_COMMITTED'].includes(outcome)&&row.portCurrent()&&row.retirement.retired()){
+   row.retirement.confirm(row.key,row.epoch,outcome,row.portCurrent);
+  }
+ }
+ async function progressReplay(row){
+  if(row.busy||waiting.get(row.key)!==row)return;
+  row.busy=true;
+  try{
+   if(row.current()&&row.eligible()&&row.status!=='COMMITTED'){
+    row.status=await store.claim({key:row.key,now:now()});
+   }
+   if(!row.current()){
+    await cancelReplayReservation(row);
+    row.resolve(false);
+   }else if(row.status==='COMMITTED'&&row.eligible()){
+    waiting.delete(row.key);row.resolve(true);
+   }else if(row.status==='NO_DEBIT'){
+    report('ACCOUNTING','WAIT_EXPECTED','WAIT_ACCOUNTING');
+   }else if(row.status!=='COMMITTED'){
+    waiting.delete(row.key);row.resolve(false);
+   }
+  }catch{
+   waiting.delete(row.key);row.resolve(false);
+  }finally{row.busy=false;}
+ }
+ function reserveReplay(key,epoch,current,eligible,retirement,portCurrent){
+  if(attempted.has(key)||retirement.register(key,epoch)!==true)return false;
+  attempted.add(key);
+  return new Promise(resolve=>{
+   const row={key,epoch,current,eligible,retirement,portCurrent,resolve,busy:false,status:null};
+   waiting.set(key,row);void progressReplay(row);
+  });
+ }
+ async function wake(){for(const[key,w]of waiting){
+  if(w.retirement){void progressReplay(w);continue;}`],
+            ['mode:admittedMode,current,', 'mode:admittedMode,portCurrent,current,'],
+            ['const {startReplayTimeout,...dispatchRequest}=init;', 'const {startReplayTimeout,retirement,...dispatchRequest}=init;'],
+            ["admittedMode==='replay'&&typeof startReplayTimeout!=='function'",
+                "admittedMode==='replay'&&(typeof startReplayTimeout!=='function'||!retirement||typeof portCurrent!=='function'||typeof store.beforeDispatch!=='function')"],
+            ["if(!encoded.ok||!current()||!await reserve(key,current,eligible))",
+                "if(!encoded.ok||!current()||!await (admittedMode==='replay'?reserveReplay(key,epoch,current,eligible,retirement,portCurrent):reserve(key,current,eligible)))"],
+            ["  if(!await hold(key,current,eligible,false))", `  if(admittedMode==='replay'){
+    // No await on the successful path between this fence and invoking BEGIN.
+    // Once BEGIN is invoked, neither its error nor its result can certify non-invocation.
+    if(!current()||!eligible()){
+     await cancelReplayReservation({key,epoch,retirement,portCurrent,status:'COMMITTED'});
+     denied++;throw Error('READ_DENIED_NO_REFUND');
+    }
+   }else{
+   if(!await hold(key,current,eligible,false))`],
+            ["  if(store.beforeDispatch&&await store.beforeDispatch", "  }\n  if(store.beforeDispatch&&await store.beforeDispatch"]
+        ]);
+        edit('acquisition-owner', [
+            ['    let auditProofCount = 0;', `    let auditProofCount = 0, retirementAudit=null, replayRetirementPort=null;
+    function finishRetirementAudit(proof, accepted){
+        if(auditProofs.get(proof)?.kind!=='PRE_BEGIN_NO_EMISSION_PROVEN')return false;
+        const pending=retirementAudit;
+        if(!accepted)readExit.fault();
+        if(pending?.proof!==proof)return false;
+        if(accepted&&(recognizeAuditProof(proof)?.state!=='FINAL_DELIVERED'||
+            replayRetirementPort?.consumedPreBegin(proof)!==true))return false;
+        retirementAudit=null;
+        return readExit.producers.AUDIT_FINALIZER.complete(pending.activity);
+    }`],
+            ["return record ? Object.freeze({ ...record }) : null;", `return record && (record.kind!=='PRE_BEGIN_NO_EMISSION_PROVEN' ||
+             record.event.preBegin.portCurrent()) ? Object.freeze({ ...record }) : null;`],
+            ['    function requestSignal(ticket, signal) {', `    function createRetirementBinding(ticket) {
+        const audit=parserAudits.get(ticket);
+        let key=null;
+        const retired=()=>revoked&&phase==='TERMINAL'&&flight===ticket&&parserAudits.get(ticket)===audit;
+        return Object.freeze({
+            register(operation,epoch){
+                if (!audit||key!==null||flight!==ticket||revoked||epoch!==privateReplay.operationId||
+                    typeof operation!=='string'||!operation.startsWith(epoch+':READ:')) return false;
+                key=operation; audit.preBeginRegistered=true; return true;
+            },
+            retired,
+            confirm(operation,epoch,outcome,portCurrent){
+                if(!retired()||operation!==key||key===null||epoch!==privateReplay.operationId||
+                   !['NO_DEBIT','NO_EMISSION_COMMITTED'].includes(outcome)||audit.preBegin||
+                   audit.observed||audit.trace||audit.parser||ticket.accepted||origins.acceptedOrigin(ticket)!==null) return;
+                audit.preBegin=Object.freeze({ticket,owner:originOwner,binding,operation,epoch,outcome,portCurrent});
+            }
+        });
+    }
+    function requestSignal(ticket, signal) {`],
+            ["        const origin = origins.acceptedOrigin(ticket);\n        const complete", `        const origin = origins.acceptedOrigin(ticket);
+        const preBegin=privateReplay&&revoked&&audit.preBegin?.portCurrent()&&
+            !ticket.accepted&&!audit.observed&&!audit.trace&&!audit.parser&&origin===null ? audit.preBegin : null;
+        const complete`],
+            ["if (!complete) origins.fault('PARSER_AUDIT_INCOMPLETE');", `if (!complete&&!preBegin) {
+            origins.fault('PARSER_AUDIT_INCOMPLETE');
+            if (privateReplay&&audit.preBeginRegistered) readExit.fault();
+        }`],
+            ["const outcome = ticket.accepted ? 'ACCEPTED'", "const outcome = preBegin?'PRE_BEGIN_NO_EMISSION_PROVEN':ticket.accepted ? 'ACCEPTED'"],
+            ["coverage: complete ? 'COMPLETE' : 'INCOMPLETE' });", "coverage: preBegin?'RETIREMENT_ONLY':complete ? 'COMPLETE' : 'INCOMPLETE',\n            ...(preBegin?{preBegin}:{}) });"],
+            ["receipt = { kind: 'AUDIT', state:", "receipt = { kind: preBegin?'PRE_BEGIN_NO_EMISSION_PROVEN':'AUDIT', state:"],
+            ['        if (!activity) readExit.fault();\n        try {\n        parserAudits.delete(ticket);',
+                '        if (!activity) readExit.fault();\n        let deferred=false;\n        try {\n        parserAudits.delete(ticket);'],
+            ['        auditProofs.set(proof, receipt);', `        auditProofs.set(proof, receipt);
+        if(preBegin&&activity&&!retirementAudit){
+            retirementAudit={proof,activity};deferred=true;
+        }else if(preBegin)readExit.fault();`],
+            ['if (activity) readExit.producers.AUDIT_FINALIZER.complete(activity);',
+                'if (activity&&!deferred) readExit.producers.AUDIT_FINALIZER.complete(activity);'],
+            ["receipt.state = complete && outcome === 'ACCEPTED' &&", "receipt.state = (preBegin||complete && outcome === 'ACCEPTED') &&"],
+            ["if (flight) finishParserAudit(flight);", "if (flight && !privateReplay) finishParserAudit(flight);"],
+            ['inFlight: flight !== null, delivering:', 'inFlight: flight !== null || retirementAudit!==null, delivering:'],
+            ['            enableRetirement: origins.enableRetirement,', `            enableRetirement(){
+                const port=origins.enableRetirement();
+                if(privateReplay)replayRetirementPort=port;
+                return port;
+            },
+            ...(privateReplay?{finishRetirementAudit}:{}),`],
+            ["...(privateReplay?{startReplayTimeout(){", "...(privateReplay?{retirement:createRetirementBinding(ticket),startReplayTimeout(){"]
+        ]);
+        edit('occurrence-provenance', [
+            ["const terminalContent = new Set(['EXACT_ID_DUPLICATE'", "const preBeginTickets=new WeakSet(),preBeginProofs=new WeakSet();\n        const terminalContent = new Set(['EXACT_ID_DUPLICATE'"],
+            ["                if (kind === 'audit' && receipt.kind === 'AUDIT') {", `                if(kind==='audit'&&receipt.kind==='PRE_BEGIN_NO_EMISSION_PROVEN'){
+                    const e=receipt.event,p=e.preBegin;
+                    if(e.owner!==owner||e.document!==document||e.binding!==binding||binding.mode!=='replay'||
+                       p?.owner!==owner||p.binding!==binding||p.ticket!==e.ticket||preBeginTickets.has(e.ticket)||
+                       acceptedTickets.has(e.ticket)||e.acceptedOrigin!==null||e.parserObserved!==false||
+                       e.parser!==null||e.occurrences!==null||e.coverage!=='RETIREMENT_ONLY'||
+                       e.outcome!==receipt.kind||!['NO_DEBIT','NO_EMISSION_COMMITTED'].includes(p.outcome)||
+                       !/^[a-f0-9]{32}$/.test(p.epoch)||!p.operation.startsWith(p.epoch+':READ:'))
+                        return fail(null,'RETIREMENT_AUDIT_UNKNOWN');
+                    preBeginTickets.add(e.ticket);preBeginProofs.add(proof);consumed.add(proof);return true;
+                }
+                if (kind === 'audit' && receipt.kind === 'AUDIT') {`],
+            ['            consume,', '            consume, consumedPreBegin:proof=>preBeginProofs.has(proof),']
+        ]);
+        edit('ten-stage-collector', [
+            ["if (queuedProofs.has(proof) || consumed.has(proof)) { fault('DUPLICATE_PROOF'); return; }",
+                "if (queuedProofs.has(proof) || consumed.has(proof)) {\n            if(kind==='audit')ownerPort.finishRetirementAudit?.(proof,false);\n            fault('DUPLICATE_PROOF'); return;\n        }"],
+            ["        if (receipt.kind !== 'AUDIT' ||", `        if (receipt.kind==='PRE_BEGIN_NO_EMISSION_PROVEN'){
+            if(audited.has(e.ticket)||!retirement.consume('audit',proof)||
+                ownerPort.finishRetirementAudit?.(proof,true)!==true)throw Error('RETIREMENT_AUDIT');
+            audited.add(e.ticket);
+            return;
+        }
+        if (receipt.kind !== 'AUDIT' ||`],
+            ["                } catch (error) { fault(error?.message || 'COLLECTOR_FAILED'); }",
+                "                } catch (error) {\n                    if(kind==='audit')ownerPort.finishRetirementAudit?.(proof,false);\n                    fault(error?.message || 'COLLECTOR_FAILED');\n                }"]
+        ]);
+    }
     return reader;
 }
 

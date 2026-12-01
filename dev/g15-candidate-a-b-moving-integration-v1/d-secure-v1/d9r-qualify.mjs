@@ -13,6 +13,7 @@ const runtime = require('./d9-runtime-evidence.json');
 const b1 = process.argv.includes('--b1');
 const b1r = process.argv.includes('--b1r');
 const d10a1 = process.argv.includes('--d10-a1');
+const d10a1r = process.argv.includes('--d10-a1-r');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -32,6 +33,7 @@ const verifyExisting = verifyExistingB1 || verifyExistingB1R;
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
+assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
 assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R].filter(Boolean).length <= 1,
     'Select one emission profile');
@@ -62,7 +64,7 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
-const d10Options = {...options, b1r, d10a1};
+const d10Options = {...options, b1r, d10a1, d10a1r};
 const baseReader = d10Reader ? d10Reader.createReader(d10Options, true) :
     require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
 const reader = d10Reader ? d10Reader.createReader(d10Options) :
@@ -104,6 +106,7 @@ if (recovery) {
     if (proofLifecycle) changed.content.push('acquisition-owner', 'chat-read-core');
     if (sourceLifecycle) changed.content.push('dev-d-accounting', 'scheduler-state-machine');
     if (d10a1) changed.content.push('native-facts');
+    if (d10a1r) changed.content.push('occurrence-provenance');
     changed.worker.push('dev-b-authority', 'persistent-store');
     changed.content.sort();
     changed.worker.sort();
@@ -166,9 +169,23 @@ if (d10a1) {
         return [kind,Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==stable[kind].sources[id])];
     }));
     assert.deepEqual(d10ModuleDiff,{
-        content:['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client','dev-d-reconcile','native-facts'].map(name=>'src/'+name+'.js'),
+        content:['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client','dev-d-reconcile','native-facts',
+            ...(d10a1r?['occurrence-provenance','ten-stage-collector']:[])].map(name=>'src/'+name+'.js'),
         worker:['src/dev-b-authority.js']
     });
+}
+let retirementModuleDiff;
+if(d10a1r){
+    const a1Content=d10Reader.createReader({...d10Options,d10a1r:false});
+    const a1Worker=d10Reader.createReader({...d10Options,d10a1r:false},true);
+    const priorContent=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,a1Content));
+    const priorWorker=bundle('src/worker-entry.js',id=>source(id,a1Worker));
+    assert.equal(hash(priorContent.code),'74796487776b3b089836e3e219ecfa5866c09ce768b8651ab3da65f59051b576');
+    assert.equal(hash(priorWorker.code),'32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
+    assert.equal(targets.worker.code,priorWorker.code);
+    retirementModuleDiff=Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==priorContent.sources[id]);
+    assert.deepEqual(retirementModuleDiff,['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client',
+        'occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'));
 }
 const inputManifest = JSON.parse(read('manifest.json'));
 const checkpointOnly = process.argv.includes('--checkpoint-only');
@@ -452,6 +469,8 @@ if (d10a1) {
         const {verifyChromium}=require('./d9r-capacity-integration-verify.cjs');
         chromiumResults.archive=await verifyChromium({chromium,mode:'target-d10-replay',
             built:{content:targets.content.code,worker:targets.worker.code,manifest}});
+        if(d10a1r)chromiumResults.preBeginRetirement=await verifyChromium({chromium,mode:'target-d10-retire',
+            built:{content:targets.content.code,worker:targets.worker.code,manifest}});
         chromiumResults.liveB1R=await verifyChromium({chromium,mode:'target-b1r',
             built:{content:targets.content.code,worker:targets.worker.code,manifest}});
     }
@@ -495,4 +514,5 @@ console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten:
     ...(b1r ? {b1rContentDiff, chromium: chromiumResults, endpoints,
         normalPathFaults: 0, publicMainPublications: 0, remoteImageAssignmentDisabled: true} : {}),
     ...(d10a1 ? {d10ModuleDiff,archive,baselineB1RByteIdentical:true} : b1r ? {workerByteIdenticalToB1:true} : {}),
+    ...(d10a1r ? {retirementModuleDiff,workerByteIdenticalToA1:true} : {}),
     ...emitted?.evidence}));

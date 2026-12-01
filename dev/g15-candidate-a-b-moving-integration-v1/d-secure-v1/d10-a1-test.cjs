@@ -20,7 +20,7 @@ function payload(next, offsets = [0, 1000], delay = 1000) {
 }
 
 async function setup(shell, {mode = () => true, source = () => A, media = () => 600, editContent, editWorker,
-    wrongRoute, closedChat, existingDB} = {}) {
+    wrongRoute, closedChat, existingDB, configure} = {}) {
     let pairs, db, h, video;
     const diagnostics=[];
     const t = await shell({b2:true,measure:true,diagnostics:true,
@@ -57,6 +57,7 @@ async function setup(shell, {mode = () => true, source = () => A, media = () => 
             const value = mode();
             if (value === undefined) delete chat.isReplay; else chat.isReplay = value;
         });
+        configure?.(f);
     }});
     return {...t, db, video, pairs, diagnostics, messages(kind) {return pairs.flatMap(pair=>pair.sent.filter(packet=>packet.kind===kind));}};
 }
@@ -67,6 +68,7 @@ function expectRead(t, index, url, continuation) {
     assert.equal(request.init.method,'POST');
     assert.equal(request.init.credentials,'omit');
     assert.equal(Object.hasOwn(request.init,'startReplayTimeout'),false);
+    assert.equal(Object.hasOwn(request.init,'retirement'),false);
     assert.equal(JSON.parse(request.init.body).continuation,continuation);
 }
 
@@ -93,14 +95,62 @@ async function stableReplay(shell, composed = false) {
 
 const shell = createShell({createReader: options => (process.env.LIVEFLOW_D10_BASELINE==='1'?prior:replay)
     .createReader({...options,b1:true,b1r:true,d10a1:true})});
-function withOwnerFault(before, after) {
+const retirementShell=createShell({createReader:options=>replay.createReader({
+    ...options,b1:true,b1r:true,d10a1:true,d10a1r:process.env.LIVEFLOW_D10R_RED!=='1'
+})});
+function withOwnerFault(before, after, d10a1r=false, id='src/acquisition-owner.js') {
     return createShell({createReader(options) {
-        const reader=replay.createReader({...options,b1:true,b1r:true,d10a1:true});
-        const id='src/acquisition-owner.js', source=reader.read(id);
+        const reader=replay.createReader({...options,b1:true,b1r:true,d10a1:true,d10a1r});
+        const source=reader.read(id);
         assert.equal(source.split(before).length,2);
         reader.virtual[id]=source.replace(before,()=>after);
         return reader;
     }});
+}
+async function retirementRace({first, action='CLAIM', outcome, delivery='delay', shell=retirementShell}){
+    let target=A,t,armed=first,held;
+    const pending=new Map();
+    t=await setup(shell,{source:()=>target,
+        editContent(packet){
+            if(packet.kind==='D_ACCOUNT'){
+                pending.set(packet.requestId,packet.action);
+                if(packet.action==='NO_EMISSION'&&delivery==='throw')throw Error('fixture no emission transport fault');
+            }
+            return packet;
+        },
+        editWorker(packet){
+            if(packet.kind!=='D_ACCOUNT_RESULT')return packet;
+            const step=pending.get(packet.requestId);
+            if(armed&&!held&&step===action){held=packet;return null;}
+            if(step==='NO_EMISSION'&&delivery==='unknown')return {...packet,status:'UNKNOWN_DENY'};
+            return packet;
+        }
+    });
+    const old=t.captures[0].devMeta().owner;
+    if(!first){
+        await t.h.answer(0,payload('waiting',[0],30000));
+        await t.flush();
+        armed=true;
+        t.h.advanceClock(1000);
+        await t.flush();
+    }
+    assert.ok(held,'expected an outstanding '+action);
+    assert.equal(held.status,first?'COMMITTED':'NO_DEBIT');
+    target=B;
+    t.h.advanceClock(first?200:1100);
+    t.show(B);
+    t.emit('yt-page-data-updated');
+    t.emit('yt-navigate-finish');
+    await t.flush();
+    assert.equal(t.h.injections.length,1,'successor before outstanding '+action);
+    const port=t.pairs[0];
+    if(delivery==='disconnect')port.client.disconnect();
+    port.late(outcome?{...held,status:outcome}:held);
+    await t.flush();
+    port.late(held); // Delayed/duplicate reply must not revive the retired READ.
+    port.late({kind:'D_BUDGET_WAKE',budget:'READ'});
+    await t.flush();
+    return {t,old,priorReads:first?0:1};
 }
 module.exports = {setup,stableReplay,payload,expectRead,REPLAY,LIVE};
 
@@ -262,5 +312,146 @@ if (require.main===module) {
         assert.equal(t.h.requests.length,1);
         assert.equal(t.h.injections.length,1);
         assert.equal(t.captures[0].devMeta().owner.status().phase,'TERMINAL');
+    });
+    test('D10-A1-R terminal NO_DEBIT can retire without a Parser response',async()=>{
+        let target=A;
+        const t=await setup(retirementShell,{source:()=>target});
+        const old=t.captures[0].devMeta().owner;
+        await t.h.answer(0,payload('waiting',[0],30000));
+        await t.flush();
+        t.h.advanceClock(1000);
+        await t.flush();
+        assert.ok(t.diagnostics.some(row=>row[3]==='WAIT_ACCOUNTING'));
+        target=B;
+        t.show(B);
+        t.emit('yt-page-data-updated');
+        await t.flush();
+        assert.equal(t.h.injections.length,2,JSON.stringify(t.diagnostics.slice(-18)));
+        assert.equal(t.h.requests.length,1);
+        assert.equal(old.status().accepted,1);
+        assert.ok(t.diagnostics.some(row=>row[3]==='RETIREMENT_COMPLETED'));
+        assert.equal(t.captures[0].devMeta().renderer.devState().activeDanmaku.size,0);
+        t.h.advanceClock(30000);
+        t.emit('playing');
+        await t.flush();
+        expectRead(t,1,REPLAY,'PRIVATE_SEED');
+        await t.h.answer(1,payload('successor'));
+        await t.flush();
+        assert.equal(t.captures[1].devMeta().renderer.devState().activeDanmaku.size,1);
+        assert.equal(t.messages('D_ACCOUNT').filter(p=>p.generation===t.messages('D_SOURCE_ADMITTED')[0].generation&&p.action==='BEGIN').length,1);
+    });
+    for(const first of [false,true])test('D10-A1-R waits for outstanding CLAIM and proves '+(first?'RESERVED→NO_EMISSION':'NO_DEBIT'),async()=>{
+        const {t,old,priorReads}=await retirementRace({first});
+        assert.equal(t.h.injections.length,2,JSON.stringify(t.diagnostics.slice(-14)));
+        assert.equal(t.h.requests.length,first?1:priorReads);
+        assert.equal(old.status().accepted,priorReads);
+        const generation=t.messages('D_SOURCE_ADMITTED')[0].generation;
+        const oldAccount=t.messages('D_ACCOUNT').filter(p=>p.generation===generation);
+        assert.equal(oldAccount.filter(p=>p.action==='BEGIN').length,priorReads);
+        assert.equal(oldAccount.filter(p=>p.action==='NO_EMISSION').length,first?1:0);
+        if(first){
+            assert.ok([...t.db.rows.values()].some(row=>row.generation===generation&&row.classification==='NO_EMISSION_PROVEN'));
+            expectRead(t,0,REPLAY,'PRIVATE_SEED');
+        }
+    });
+    for(const [label,options] of [
+        ['NO_EMISSION UNKNOWN',{first:true,delivery:'unknown'}],
+        ['NO_EMISSION throw',{first:true,delivery:'throw'}],
+        ['CLAIM UNKNOWN',{first:false,outcome:'UNKNOWN_DENY'}],
+        ['outstanding BEGIN',{first:true,action:'BEGIN'}],
+        ['Port lost with CLAIM pending',{first:true,delivery:'disconnect'}]
+    ])test('D10-A1-R fail closed for '+label,async()=>{
+        const {t,old,priorReads}=await retirementRace(options);
+        assert.equal(t.h.injections.length,1);
+        assert.equal(t.h.requests.length,priorReads);
+        assert.equal(old.status().accepted,priorReads);
+        assert.equal(old.status().phase,'TERMINAL');
+        assert.ok(t.diagnostics.some(row=>row[3]==='AUDIT_RECEIPT_UNKNOWN'));
+    });
+    for(const [label,before,after,id] of [
+        ['wrong ticket','audit.preBegin=Object.freeze({ticket,owner:','audit.preBegin=Object.freeze({ticket:{},owner:'],
+        ['wrong owner','audit.preBegin=Object.freeze({ticket,owner:originOwner,','audit.preBegin=Object.freeze({ticket,owner:{},'],
+        ['wrong operation','row.retirement.confirm(row.key,row.epoch,','row.retirement.confirm(row.key+"x",row.epoch,','src/dev-d-accounting.js'],
+        ['duplicate proof','const returned = observeSource(() => audit.receive(event, proof));',
+            'const returned = observeSource(() => {if(preBegin)audit.receive(event, proof);return audit.receive(event, proof);});'],
+        ['absent proof delivery','const returned = observeSource(() => audit.receive(event, proof));',
+            'const returned = observeSource(() => {if(!preBegin)return audit.receive(event, proof);});']
+    ])test('D10-A1-R rejects '+label,async()=>{
+        const {t,priorReads}=await retirementRace({first:false,shell:withOwnerFault(before,after,true,id)});
+        assert.equal(t.h.injections.length,1);
+        assert.equal(t.h.requests.length,priorReads);
+        if(label==='absent proof delivery')assert.ok(!t.diagnostics.some(row=>row[3]==='RETIREMENT_COMPLETED'));
+        else assert.ok(t.diagnostics.some(row=>row[2]==='DENIED_POLICY'&&
+            ['AUDIT_RECEIPT_UNKNOWN','RETIREMENT_AUDIT','DUPLICATE_PROOF'].includes(row[3])));
+    });
+    for(const partialBody of [false,true])test('D10-A1-R post-BEGIN retirement keeps successor blocked, partial body='+partialBody,async()=>{
+        let target=A;
+        const t=await setup(retirementShell,{source:()=>target});
+        let cancelCount=0;
+        if(partialBody){
+            const body=new ReadableStream({
+                start(controller){controller.enqueue(new TextEncoder().encode('{"continuationContents":'));},
+                cancel(){cancelCount++;}
+            });
+            t.h.requests[0].resolve(new Response(body));
+            await t.flush();
+        }
+        target=B;
+        t.show(B);
+        t.emit('yt-page-data-updated');
+        await t.flush();
+        if(!partialBody)await t.h.answer(0,payload('late'));
+        await t.flush();
+        const meta=t.captures[0].devMeta();
+        assert.equal(meta.owner.status().accepted,0);
+        assert.equal(meta.renderer.devState().activeDanmaku.size,0);
+        assert.equal(t.h.injections.length,1);
+        assert.equal(t.h.requests.length,1);
+        assert.equal(t.messages('D_ACCOUNT').filter(p=>p.action==='NO_EMISSION').length,0);
+        if(partialBody)assert.equal(cancelCount,1);
+    });
+    test('D10-A1-R accounting proof does not waive outstanding Native or Scope cleanup',async()=>{
+        let target=A,finish;
+        const t=await setup(retirementShell,{source:()=>target,configure({realm}){
+            const create=realm.document.createElement;
+            realm.document.createElement=tag=>{
+                const node=create(tag),animate=node.animate;
+                if(typeof animate==='function')node.animate=(...args)=>{
+                    const animation=animate.apply(node,args);
+                    Object.defineProperty(animation,'finished',{value:new Promise(yes=>{finish=yes;})});
+                    animation.cancel=()=>{};
+                    return animation;
+                };
+                return node;
+            };
+        }});
+        await t.h.answer(0,payload('waiting',[0],30000));
+        await t.flush();
+        assert.equal(typeof finish,'function');
+        t.h.advanceClock(1000);
+        await t.flush();
+        assert.ok(t.diagnostics.some(row=>row[3]==='WAIT_ACCOUNTING'));
+        target=B;
+        t.show(B);
+        t.emit('yt-page-data-updated');
+        await t.flush();
+        assert.equal(t.h.injections.length,1);
+        assert.ok(t.diagnostics.some(row=>row[3]==='NATIVE_SETTLEMENT_PENDING'));
+        finish();
+        await t.flush();
+        assert.equal(t.h.injections.length,2);
+        assert.equal(t.h.requests.length,1);
+    });
+    test('D10-A1-R Worker restart does not turn a lost CLAIM into proof',async()=>{
+        const {t}=await retirementRace({first:true,delivery:'disconnect'});
+        const generation=t.messages('D_SOURCE_ADMITTED')[0].generation;
+        const restarted=await setup(retirementShell,{existingDB:t.db,editContent:p=>p.kind==='D_DATA'?null:p});
+        const port=restarted.pairs[0];
+        port.client.postMessage({kind:'D_ACCOUNT',generation,mode:'replay',action:'NO_EMISSION',
+            operation:generation+':READ:1',requestId:893});
+        await restarted.flush();
+        assert.equal(port.replies.find(p=>p.requestId===893)?.status,'UNKNOWN_DENY');
+        assert.equal(restarted.h.requests.length,0);
+        assert.equal(t.h.injections.length,1);
     });
 }

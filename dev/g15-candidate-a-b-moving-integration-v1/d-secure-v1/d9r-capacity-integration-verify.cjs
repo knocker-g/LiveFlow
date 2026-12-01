@@ -9,6 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
+const archiveModes=['target-d10-replay','target-d10-retire'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -16,8 +17,8 @@ function pinned(artifact, name, expected) {
 }
 const digest = code => createHash('sha256').update(code).digest('hex');
 async function verifyChromium({chromium, artifact, mode = 'green', built, profile = 'capacity-wait'}) {
-assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', 'target-d10-replay', ...targetModes, ...b1rModes].includes(mode));
-assert.ok(mode!=='target-d10-replay'||built&&!artifact, 'Archive qualification requires in-memory bundles');
+assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...archiveModes,...targetModes, ...b1rModes].includes(mode));
+assert.ok(!archiveModes.includes(mode)||built&&!artifact, 'Archive qualification requires in-memory bundles');
 assert.ok(profile === 'capacity-wait' || profile === 'b1' || profile === 'b1r');
 const b1rMode = b1rModes.includes(mode);
 assert.ok(!b1rMode || (profile === 'b1r' ? artifact && !built : profile === 'capacity-wait' && built && !artifact),
@@ -90,7 +91,7 @@ function createDiagnostics() {
 
 function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
-    const archive = mode==='target-d10-replay';
+    const archive = mode==='target-d10-replay'||mode==='target-d10-retire';
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -303,7 +304,7 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.responseCount += actions.length;
         if (archive) {
             const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:'1000',actions:[action]}}));
-            if (actions.length) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:'20000',actions:[
+            if (actions.length&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:'20000',actions:[
                 {addChatItemAction:{item:{liveChatTextMessageRenderer:{
                     id:'fixture-future-'+fixture.reads,message:{runs:[{text:'future fixture'}]}
                 }}}}
@@ -405,6 +406,10 @@ async function scenario() {
         await until(() => Number.isFinite(animation.currentTime) && animation.currentTime > before,
             1000, 'Predecessor animation did not progress');
         await until(() => f.naturalSettlements > 0, 10500, 'Predecessor natural settlement absent');
+        if(f.mode==='target-d10-retire'){
+            await until(()=>saw('WAIT_ACCOUNTING'),2000,'Replay pre-BEGIN accounting wait absent');
+            if(f.reads!==1)throw Error('Old Replay already dispatched a second READ');
+        }
         await f.navigate();
         if (f.mode.startsWith('target-b1')) {
             await until(() => f.lagDisposition && saw('PREDECESSOR_TARGET_LAG'), 4000, 'No private predecessor disposition');
@@ -460,8 +465,8 @@ async function scenario() {
             if (f.successorData !== 0) throw Error('DATA started while media was unready');
             f.wake();
             await until(() => f.successorMoving, 4000, 'Matching successor did not move');
-        } else if (f.mode === 'target-d10-replay') {
-            try { await until(() => f.successorMoving, 4000, 'Archive successor did not move'); }
+        } else if (f.mode === 'target-d10-replay'||f.mode==='target-d10-retire') {
+            try { await until(() => f.successorMoving, 8000, 'Archive successor did not move'); }
             catch {
                 throw Error('Archive successor: '+JSON.stringify({
                     data:f.successorData,reads:f.successorReads,animations:f.successorAnimations,
@@ -484,6 +489,7 @@ async function scenario() {
             targetComparison: f.successorComparison, afterHydrationMatches: f.mainTarget === 'BBBBBBBBBBB',
             durableBeforeHydration: f.beforeHydrationDurable, durable: await f.readDurable(),
             mismatch: saw('DATA_TARGET_MISMATCH'), attemptUsed: saw('ATTEMPT_ALREADY_USED'),
+            ...(f.mode==='target-d10-retire'?{totalReads:f.reads,preBeginWaitObserved:saw('WAIT_ACCOUNTING')}:{}),
             resultValid: saw('RESULT_VALID'), firstFaultCount: f.diagnostics.snapshot().firstFaultCount};
         document.body.dataset.summary = JSON.stringify(result);
         document.body.dataset.result = 'PASS';
@@ -526,7 +532,7 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
-    if (mode==='target-d10-replay') {
+    if (archiveModes.includes(mode)) {
         assert.ok(result.predecessorMoving&&result.predecessorNaturalSettlements>=1);
         assert.ok(result.successorAfterRetirement&&result.successorMoving);
         assert.equal(result.successorData,1);
@@ -536,6 +542,10 @@ function verify(result, mode) {
         assert.equal(result.firstFaultCount,0);
         assert.ok(result.targetComparison.requestedEqualsExtracted&&result.targetComparison.extractedEqualsCurrent);
         assert.equal(result.durable.result,'READY');
+        if(mode==='target-d10-retire'){
+            assert.equal(result.totalReads,2);
+            assert.equal(result.preBeginWaitObserved,true);
+        }
         return result;
     }
     if (mode.startsWith('target-b1')) {
