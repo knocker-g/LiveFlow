@@ -1,0 +1,191 @@
+{
+  "phase": "D9R-B1R-ISOLATED-IMPLEMENTATION",
+  "baseline": "0c4832eb1a2a2c6599fa921843767840ed8d0da2",
+  "status": "PASS_OFFLINE",
+  "contract": {
+    "profile": "Content-only b1r, requires b1, in-memory only",
+    "minimumWaitMs": 2000,
+    "start": "Content acceptance of PREDECESSOR_TARGET_LAG",
+    "timer": "One shot. Calls existing wake only. An independent Source opportunity after acceptance is required.",
+    "cancellation": [
+      "observed navigation change including coalesced ABA",
+      "Document or source identity change",
+      "private Port change",
+      "dispose",
+      "non-finite, throwing or regressing clock",
+      "early or failed timer"
+    ],
+    "sameIdentityMediaWait": true,
+    "sharedFollowed": true,
+    "retirement": "Existing Full-L1 and local settlement rechecked before dispatch.",
+    "maxData": 2,
+    "maxMain": 2,
+    "maxRecovery": 1
+  },
+  "tests": {
+    "red": {
+      "mode": "LIVEFLOW_B1R_BASELINE=1",
+      "test": "B1-R early cue",
+      "expectedExtractions": 2,
+      "oldB1Extractions": 3
+    },
+    "green": {
+      "b1r": 16,
+      "unchangedB1": 16
+    },
+    "regression": {
+      "passed": [
+        "directAndSpa",
+        "recovered",
+        "exhausted",
+        "unresponsiveQueueHead",
+        "wrongTarget",
+        "fullL1Pending",
+        "readUnknown",
+        "silentQueueHead",
+        "crossRealmSpa",
+        "crossRealmTop",
+        "delayedNativeReject",
+        "unobservableSettlement",
+        "speciesSubscriptionFailure",
+        "identityDirectSpa",
+        "identityRecoveryTop",
+        "continuationWithoutActions",
+        "r1MediaWait",
+        "r2UnusedCursor",
+        "rapidLatest",
+        "rapidABA",
+        "latestAfterRetirement",
+        "activeAdWait"
+      ],
+      "normalPathFaults": 0
+    },
+    "chromium": {
+      "target-b1r": {
+        "data": 2,
+        "main": 2,
+        "read": 1,
+        "admissions": 1,
+        "animation": 1,
+        "moving": true,
+        "firstFaultCount": 0,
+        "sourceOpportunities": 1,
+        "minimumVerified": true,
+        "firstMismatchEffects": 0,
+        "initialPayloadDiscarded": true,
+        "finalOutcome": "READY"
+      },
+      "target-b1r-top": {
+        "data": 2,
+        "main": 2,
+        "read": 1,
+        "admissions": 1,
+        "animation": 1,
+        "moving": true,
+        "firstFaultCount": 0,
+        "sourceOpportunities": 1,
+        "minimumVerified": true,
+        "firstMismatchEffects": 0,
+        "initialPayloadDiscarded": true,
+        "finalOutcome": "READY"
+      },
+      "target-b1r-no-opportunity": {
+        "data": 1,
+        "main": 1,
+        "read": 0,
+        "admissions": 0,
+        "animation": 0,
+        "moving": false,
+        "firstFaultCount": 0,
+        "sourceOpportunities": 0,
+        "minimumVerified": null,
+        "firstMismatchEffects": 0,
+        "initialPayloadDiscarded": true,
+        "finalOutcome": null
+      },
+      "target-b1r-failed": {
+        "data": 2,
+        "main": 2,
+        "read": 0,
+        "admissions": 0,
+        "animation": 0,
+        "moving": false,
+        "firstFaultCount": 0,
+        "sourceOpportunities": 2,
+        "minimumVerified": true,
+        "firstMismatchEffects": 0,
+        "initialPayloadDiscarded": true,
+        "finalOutcome": "DENIED"
+      }
+    }
+  },
+  "bundles": {
+    "content": {
+      "modules": 42,
+      "sha256": "8b8f556f9e4105d9607b142a016e43ac20543690b653529f28cad313a648946a"
+    },
+    "worker": {
+      "modules": 8,
+      "sha256": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9"
+    }
+  },
+  "contentDiff": [
+    "src/d1-console.js",
+    "src/dev-d-client.js",
+    "src/dev-d-reconcile.js"
+  ],
+  "workerByteIdenticalToB1": true,
+  "chromiumFixture": "Existing real WAAPI local harness instruments in-memory Content. Synthetic Response; local CDP only.",
+  "security": {
+    "publicMainPublications": 0,
+    "endpointSetUnchanged": true,
+    "postCredentialsOmit": true,
+    "remoteImageAssignmentDisabled": true,
+    "workerOrAccountingChange": false
+  },
+  "preservation": {
+    "artifacts": {
+      "p2": 13,
+      "d2": 13,
+      "d3": 13,
+      "d4": 13,
+      "d5": 13,
+      "d6": 13,
+      "d7": 13,
+      "d8": 13,
+      "d9": 13,
+      "d9rPlus": 13,
+      "d9rRenderer": 13,
+      "d9rIdentity": 13,
+      "sourceLifecycle": 13,
+      "capacityWait": 13,
+      "b1": 13
+    },
+    "outputs": 195,
+    "b1Aggregate": "54c7b9cc52b8c6bfda6ff44ef2512675482a0215e67f9c2b5407c904e3baa5cb",
+    "originalWorktree": {
+      "head": "f1b3a0c8961a3fad8d999f1b2e3cae6b0526dba8",
+      "index": "666715ea33619c91d064d5e63f0edc8cd1988aa1c25d662b42a0a3127eb2ab32",
+      "dirty": [
+        [
+          "dev/g15-g2-e1e2-isolated-guards/guards.cjs",
+          "c5337a972d584ccbde898969e82c8d4db1fc3ded2d5a9e983113e364058ffb67"
+        ]
+      ],
+      "untracked": 749,
+      "untrackedDigest": "a42f3588112a81477c030f62ccdc99425b7dd326adaa1c07b2361eafd5e1aaea",
+      "status": "4ab1f1499b3531e35a7d8b8b89414fc86dec2813a14a17a8e95b53f528f586b6"
+    },
+    "artifactWritten": false
+  },
+  "reproduce": {
+    "test": "node --test dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-b1-test.cjs",
+    "qualification": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs --recovery --renderer --identity --proof-lifecycle --source-lifecycle --b1 --b1r",
+    "environment": [
+      "LIVEFLOW_PRIOR_ARTIFACT_ROOT",
+      "LIVEFLOW_ISOLATED_CHROMIUM"
+    ]
+  },
+  "hostQualified": false,
+  "remaining": "The 2000 ms floor is experimental. No later cue means zero recovery, and a mismatch at the deadline still exhausts the single recovery."
+}

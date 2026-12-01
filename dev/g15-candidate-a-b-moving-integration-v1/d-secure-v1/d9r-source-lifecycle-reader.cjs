@@ -2,6 +2,8 @@
 const {createReader: base} = require('./d9r-proof-lifecycle-reader.cjs');
 
 function createReader(options = {}) {
+    if (options.b1r === true && (options.b1 !== true || options.diagnostics !== true))
+        throw Error('B1-R requires B1 and the isolated Content reader');
     const reader = base(options);
     if (options.diagnostics !== true) return reader;
     function edit(name, update) {
@@ -265,6 +267,95 @@ function connectDataChannel(api,document,report=()=>{}){`);
         once('            if (closing || nextArm === null ||', '            if (allowDScheduler?.()===false || closing || nextArm === null ||');
     });
     edit('d1-console', once => once(' ENTRY_SETUP_FAILED ', ' DATA_HELD_MEDIA_WAIT DATA_HELD_ADMITTED DATA_HELD_EXPIRED DATA_HELD_INVALIDATED OBSERVATION_SUSPENDED OBSERVATION_RESUMED OBSERVATION_TERMINATED CURSOR_UNAVAILABLE_AFTER_GAP ENTRY_SETUP_FAILED '));
+    if (options.b1r === true) {
+        edit('dev-d-reconcile', once => {
+            once('sourceOpportunity,dataOpportunity,report=', 'sourceOpportunity,dataOpportunity,wake,report=');
+            once('  const heldLifetime=300000;', `  const recoveryDelay=2000;
+  function dropRecoveryWait(row,reason){
+   const wait=row?.recoveryWait;
+   if(!wait)return;
+   row.recoveryWait=null;
+   try{if(wait.timer!==null)realm.clearTimeout(wait.timer);}catch{}
+   if(reason)report('D_DATA',reason==='B1R_CANCELLED'?'DENIED_POLICY':'ERROR_UNEXPECTED',reason,row.identity);
+  }
+  function recoveryClock(){
+   try{
+    const now=realm.performance.now();
+    if(Number.isFinite(now)&&now>=0)return now;
+   }catch{}
+   return null;
+  }
+  function checkRecoveryClock(row,wait,timerFired=false){
+   const now=recoveryClock();
+   if(now===null||now<wait.checkedAt){
+    dropRecoveryWait(row,'B1R_CLOCK_INVALID');return false;
+   }
+   wait.checkedAt=now;
+   if(now-wait.startedAt<recoveryDelay){
+    if(timerFired)dropRecoveryWait(row,'B1R_TIMER_EARLY');
+    return false;
+   }
+   if(!wait.elapsed){
+    wait.elapsed=true;
+    report('D_DATA','PASS','B1R_WAIT_ELAPSED',row.identity);
+   }
+   return true;
+  }
+  function beginRecoveryWait(row){
+   const now=recoveryClock();
+   if(now===null||now+recoveryDelay<=now){
+    report('D_DATA','ERROR_UNEXPECTED','B1R_CLOCK_INVALID',row.identity);return;
+   }
+   const wait={startedAt:now,checkedAt:now,timer:null,elapsed:false};
+   row.recoveryWait=wait;
+   try{
+    wait.timer=realm.setTimeout(()=>{
+     if(disposed||attempt!==row||row.recoveryWait!==wait)return;
+     if(checkRecoveryClock(row,wait,true))wake();
+    },recoveryDelay);
+   }catch{dropRecoveryWait(row,'B1R_TIMER_FAILED');return;}
+   if(row.recoveryWait===wait)report('D_DATA','WAIT_EXPECTED','B1R_WAIT_STARTED',row.identity);
+  }
+  function checkRecoveryWait(row,observed,nav){
+   const wait=row?.recoveryWait;
+   if(!wait)return;
+   if(disposed||nav!==row.navigation||dataChannel.connection()!==row.connection||
+       !['READY','WAIT'].includes(observed.state)||!exact.every(k=>observed.value[k]===row.identity[k])){
+    dropRecoveryWait(row,'B1R_CANCELLED');return;
+   }
+   checkRecoveryClock(row,wait);
+  }
+  const heldLifetime=300000;`);
+            once('   const held=attempt&&heldState(attempt,observed,navigationState);',
+                '   checkRecoveryWait(attempt,observed,navigationState);\n   const held=attempt&&heldState(attempt,observed,navigationState);');
+            once('   candidateAttempt.operationId=nextId();', `   if(candidateAttempt.lag){
+    const wait=candidateAttempt.recoveryWait;
+    if(!wait)return {state:'ATTEMPT_SPENT_DENY'};
+    if(!wait.elapsed)return {state:'WAIT_SOURCE'};
+    dropRecoveryWait(candidateAttempt);
+   }
+   candidateAttempt.operationId=nextId();`);
+            once("candidateAttempt.stage='ELIGIBLE';candidateAttempt.lag=lag;candidateAttempt.after=sourceOpportunity();",
+                "candidateAttempt.stage='ELIGIBLE';candidateAttempt.lag=lag;candidateAttempt.after=sourceOpportunity();\n     if(lag)beginRecoveryWait(candidateAttempt);");
+            once('    invalidateHeld(){', `    checkRecoveryWait(){
+     if(!attempt?.recoveryWait)return;
+     const observed=observeWithSnapshot();
+     checkRecoveryWait(attempt,observed,navigation.sample(lastSnapshot.target));
+    },
+    invalidateRecoveryWait(){dropRecoveryWait(attempt,'B1R_CANCELLED');},
+    invalidateHeld(){`);
+            once("dispose(){disposed=true;dropHeld('DATA_HELD_INVALIDATED');}",
+                "dispose(){disposed=true;dropRecoveryWait(attempt,'B1R_CANCELLED');dropHeld('DATA_HELD_INVALIDATED');}");
+        });
+        edit('dev-d-client', once => {
+            once('    reconciler?.checkHeld();', '    reconciler?.checkRecoveryWait();\n    reconciler?.checkHeld();');
+            once("if(kind==='DISCONNECTED')reconciler?.invalidateHeld();",
+                "if(kind==='DISCONNECTED'){reconciler?.invalidateRecoveryWait();reconciler?.invalidateHeld();}");
+            once('authority,realm,dataChannel,navigation,sourceOpportunity:', 'authority,realm,dataChannel,navigation,wake,sourceOpportunity:');
+        });
+        edit('d1-console', once => once(' ENTRY_SETUP_FAILED ',
+            ' B1R_WAIT_STARTED B1R_WAIT_ELAPSED B1R_CANCELLED B1R_CLOCK_INVALID B1R_TIMER_EARLY B1R_TIMER_FAILED ENTRY_SETUP_FAILED '));
+    }
     return reader;
 }
 

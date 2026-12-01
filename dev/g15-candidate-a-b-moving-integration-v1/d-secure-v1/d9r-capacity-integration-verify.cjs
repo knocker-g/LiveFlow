@@ -8,6 +8,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
+const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -15,7 +16,8 @@ function pinned(artifact, name, expected) {
 }
 const digest = code => createHash('sha256').update(code).digest('hex');
 async function verifyChromium({chromium, artifact, mode = 'green', built, profile = 'capacity-wait'}) {
-assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes].includes(mode));
+assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes, ...b1rModes].includes(mode));
+assert.ok(!b1rModes.includes(mode) || built && !artifact, 'B1-R qualification requires in-memory bundles');
 assert.ok(profile === 'capacity-wait' || profile === 'b1');
 const b1 = profile === 'b1' ? require('./d9r-plus-artifact.cjs').b1Profile : null;
 if (b1) assert.ok(artifact && !built && targetModes.includes(mode), 'B1 profile requires a disk artifact');
@@ -96,7 +98,7 @@ function setup(manifest, mode, createDiagnostics) {
     };
     let target = 'AAAAAAAAAAA';
     const url = () => target === null ? 'https://www.youtube.com/' : 'https://www.youtube.com/watch?v=' + target;
-    let mediaReady = 4;
+    let mediaReady = 4, lagResultSentAt;
     const successorOperations = [];
     // This is a synthetic value in the local document. The browser never navigates to it.
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
@@ -155,6 +157,7 @@ function setup(manifest, mode, createDiagnostics) {
                     if (targetCase && successorOperations.length && packet.kind === 'D_RESULT' &&
                         packet.operationId === successorOperations[0] && packet.disposition === 'PREDECESSOR_TARGET_LAG') {
                         fixture.lagDisposition = true;
+                        lagResultSentAt = performance.now();
                         fixture.initialPayloadDiscarded = packet.result === null;
                     }
                     if (targetCase && successorOperations.length && packet.kind === 'D_RESULT' &&
@@ -198,6 +201,8 @@ function setup(manifest, mode, createDiagnostics) {
                 fixture.extracts++;
                 if (target === 'BBBBBBBBBBB') {
                     fixture.successorData++;
+                    if (mode.startsWith('target-b1r') && fixture.successorData === 2)
+                        fixture.recoveryDelayVerified = performance.now() - lagResultSentAt >= 2000;
                     fixture.successorAfterRetirement = diagnostics.snapshot().reasons.includes('RETIREMENT_COMPLETED');
                     fixture.sourceUpdatedAtExtraction = fixture.mainTarget === target;
                 }
@@ -228,7 +233,7 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.oldTarget = target;
         fixture.oldWatch = source; fixture.oldPlayer = player; fixture.oldVideo = video;
         window.dispatchEvent(new Event('yt-navigate-start'));
-        if (mode === 'target-b1-top') {
+        if (mode === 'target-b1-top' || mode === 'target-b1r-top') {
             target = null;
             window.dispatchEvent(new Event('yt-page-data-updated'));
             await new Promise(resolve => setTimeout(resolve, 80));
@@ -244,6 +249,7 @@ function setup(manifest, mode, createDiagnostics) {
         hydrateSource(target);
         fixture.wake(mode.startsWith('target-b1'));
     };
+    fixture.hydrateSilently = () => hydrateSource(target);
     fixture.wake = (single = false) => {
         mediaReady = 4;
         if (single) {
@@ -385,7 +391,26 @@ async function scenario() {
             await sleep(220);
             if (f.successorRequests !== 1 || f.successorData !== 1 || f.successorAdmissions || f.successorReads || f.successorAnimations)
                 throw Error('Initial mismatch or cadence alone acquired a successor');
-            if (f.mode === 'target-b1-failed') {
+            if (f.mode.startsWith('target-b1r')) {
+                await until(() => saw('B1R_WAIT_STARTED'), 1000, 'Missing B1-R wait boundary');
+                if (f.mode !== 'target-b1r-no-opportunity') f.wake(true);
+                await sleep(280);
+                if (f.successorRequests !== 1 || f.successorData !== 1)
+                    throw Error('Recovery before deadline');
+                if (f.mode === 'target-b1r-no-opportunity') {
+                    f.hydrateSilently();
+                    await until(() => saw('B1R_WAIT_ELAPSED'), 2500, 'B1-R timer did not elapse');
+                    await sleep(250);
+                } else if (f.mode === 'target-b1r-failed') {
+                    await until(() => saw('DATA_TARGET_MISMATCH'), 4000, 'Expected deadline mismatch');
+                    f.hydrateAndWake();
+                    await until(() => saw('RECOVERY_EXHAUSTED'), 1000, 'Expected exhausted recovery');
+                    await sleep(250);
+                } else {
+                    f.hydrateSilently();
+                    await until(() => f.successorMoving, 4000, 'B1-R recovery did not move after silent hydration');
+                }
+            } else if (f.mode === 'target-b1-failed') {
                 f.wake();
                 await until(() => saw('DATA_TARGET_MISMATCH'), 3000, 'Second mismatch absent');
                 f.hydrateAndWake();
@@ -403,6 +428,7 @@ async function scenario() {
                 admissions: f.successorAdmissions ?? 0, animations: f.successorAnimations, moving: !!f.successorMoving,
                 oldEffects: f.oldEffects, firstFaultCount: f.diagnostics.snapshot().firstFaultCount,
                 singleOpportunities: f.singleOpportunities ?? 0,
+                recoveryDelayVerified: f.recoveryDelayVerified,
                 mismatch: saw('DATA_TARGET_MISMATCH')
             });
             document.body.dataset.result = 'PASS';
@@ -478,7 +504,7 @@ function verify(result, mode) {
             followed: false, retainedTarget: true, readRows: 0});
         assert.equal(result.oldEffects, 0);
         assert.equal(result.firstFaultCount, 0);
-        if (mode === 'target-b1-no-opportunity') {
+        if (mode.endsWith('-no-opportunity')) {
             assert.equal(result.data, 1);
             assert.equal(result.main, 1);
             assert.equal(result.operations, 1);
@@ -492,7 +518,8 @@ function verify(result, mode) {
         assert.equal(result.operations, 2);
         assert.deepEqual(result.finalInitial, {...result.initial, followed: true, retainedTarget: false});
         assert.equal(result.recovery.state, 'SPENT');
-        if (mode === 'target-b1-failed') {
+        if (mode.startsWith('target-b1r')) assert.equal(result.recoveryDelayVerified, true);
+        if (mode.endsWith('-failed')) {
             assert.ok(result.mismatch);
             assert.equal(result.recovery.result, 'DENIED');
             assert.equal(result.recovery.readRows, 0);
@@ -504,7 +531,7 @@ function verify(result, mode) {
             assert.equal(result.reads, 1);
             assert.equal(result.animations, 1);
             assert.equal(result.moving, true);
-            if (mode === 'target-b1-top') assert.ok(result.topNoData);
+            if (mode.endsWith('-top')) assert.ok(result.topNoData);
         }
         return;
     }

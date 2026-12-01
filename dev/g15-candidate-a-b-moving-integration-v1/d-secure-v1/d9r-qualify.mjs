@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const {qualification: d9} = require('./d9-final-evidence.json');
 const runtime = require('./d9-runtime-evidence.json');
 const b1 = process.argv.includes('--b1');
+const b1r = process.argv.includes('--b1r');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -25,6 +26,7 @@ const emitCapacityWait = process.argv.includes('--emit-d9r-capacity-wait');
 const emitB1 = process.argv.includes('--emit-d9r-b1');
 const verifyExisting = process.argv.includes('--verify-existing-b1');
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1;
+assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot emit an artifact');
 assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
@@ -51,7 +53,7 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader(options) :
+const reader = sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader({...options, b1r}) :
     proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
     identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
     rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
@@ -124,6 +126,17 @@ for (const [kind, compiled] of Object.entries(targets)) {
     assert.doesNotMatch(compiled.code, /fixtureRecovery|fixtureProgress|fixtureCurrent|scheduledOpportunity|@d9-fixture-recovery/);
     bundles[kind] = {modules: Object.keys(links).length, sha256: hash(compiled.code)};
 }
+const b1Artifact = b1r ? require('./d9r-b1-build-evidence.json') : null;
+let b1rContentDiff;
+if (b1r) {
+    const priorReader = require('./d9r-source-lifecycle-reader.cjs').createReader(options);
+    const priorContent = bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id, priorReader));
+    assert.equal(hash(priorContent.code), b1Artifact.bundles.content.sha256);
+    assert.deepEqual(bundles.worker, b1Artifact.bundles.worker);
+    assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(b1Artifact.out + '/dist/worker.js')));
+    b1rContentDiff = Object.keys(targets.content.sources).filter(id => targets.content.sources[id] !== priorContent.sources[id]);
+    assert.deepEqual(b1rContentDiff, ['src/d1-console.js', 'src/dev-d-client.js', 'src/dev-d-reconcile.js']);
+}
 const inputManifest = JSON.parse(read('manifest.json'));
 const checkpointOnly = process.argv.includes('--checkpoint-only');
 const manifest = checkpointOnly
@@ -180,15 +193,20 @@ adapter.paths = Module._nodeModulePaths(path.dirname(adapterFile));
 adapter._compile("const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')," +
     "vm=require('node:vm'),Module=require('node:module');\n" +
     adapterSource.slice(start, end) + '\nmodule.exports=withBundles;', adapterFile);
-const sourceLifecycleArtifact = emitCapacityWait || emitB1 ? require('./d9r-source-lifecycle-build-evidence.json') : null;
+const sourceLifecycleArtifact = emitCapacityWait || emitB1 || b1r ? require('./d9r-source-lifecycle-build-evidence.json') : null;
 if (sourceLifecycleArtifact) {
     preserved.sourceLifecycle = verifyArtifact(sourceLifecycleArtifact, sourceLifecycleArtifact.artifactSha256);
-    if (!emitB1) assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(sourceLifecycleArtifact.out + '/dist/worker.js')));
+    if (emitCapacityWait) assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(sourceLifecycleArtifact.out + '/dist/worker.js')));
 }
-const capacityArtifact = emitB1 ? require('./d9r-capacity-wait-build-evidence.json') : null;
+const capacityArtifact = emitB1 || b1r ? require('./d9r-capacity-wait-build-evidence.json') : null;
 if (capacityArtifact) {
     preserved.capacityWait = verifyArtifact(capacityArtifact, capacityArtifact.artifactSha256);
     assert.equal(Object.keys(preserved).length, 14);
+}
+if (b1Artifact) {
+    preserved.b1 = verifyArtifact(b1Artifact, b1Artifact.artifactSha256);
+    assert.equal(Object.keys(preserved).length, 15);
+    assert.equal(Object.values(preserved).reduce((sum, count) => sum + count, 0), 195);
 }
 const previous = capacityArtifact ?? (emitCapacityWait ? sourceLifecycleArtifact : emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9);
 const emitted = emitPlus || emitRenderer || emitIdentity || emitQualifiedLifecycle ? require('./d9r-plus-artifact.cjs').emit({
@@ -221,8 +239,9 @@ function checkedShell(allowExpectedFault) {
         return result;
     };
 }
-const shell = emitQualifiedLifecycle ? checkedShell(false) : runShell;
-const negativeShell = emitQualifiedLifecycle ? checkedShell(true) : runShell;
+const checkRuntime = emitQualifiedLifecycle || b1r;
+const shell = checkRuntime ? checkedShell(false) : runShell;
+const negativeShell = checkRuntime ? checkedShell(true) : runShell;
 if (capacityRegression) {
     const {emittedRendererSmoke} = require('./d9r-renderer-test.cjs');
     const {retryAfterGeometryDrop} = require('./d9r-identity-test.cjs');
@@ -242,7 +261,7 @@ if (capacityRegression) {
     console.log(JSON.stringify({bundles, smoke, artifactWritten: false}));
     process.exit(0);
 }
-if (b1 && chromium && !emitB1) {
+if (b1 && chromium && !emitB1 && !b1r) {
     const {verifyChromium} = require('./d9r-capacity-integration-verify.cjs');
     const mode = process.env.LIVEFLOW_B1_CHROMIUM_CASE || 'target-b1';
     await verifyChromium({chromium, mode,
@@ -380,6 +399,12 @@ if (emitB1) {
         });
     }
 }
+if (b1r && chromium) {
+    const {verifyChromium} = require('./d9r-capacity-integration-verify.cjs');
+    for (const mode of ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'])
+        chromiumResults[mode] = await verifyChromium({chromium, mode,
+            built: {content: targets.content.code, worker: targets.worker.code, manifest}});
+}
 if (emitted || proofLifecycle) {
     for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
         assert.equal(verifyArtifact(require('./' + phase + '-build-evidence.json'), expected), preserved[phase]);
@@ -392,7 +417,9 @@ if (sourceLifecycleArtifact)
     assert.equal(verifyArtifact(sourceLifecycleArtifact, sourceLifecycleArtifact.artifactSha256), preserved.sourceLifecycle);
 if (capacityArtifact)
     assert.equal(verifyArtifact(capacityArtifact, capacityArtifact.artifactSha256), preserved.capacityWait);
-if (emitQualifiedLifecycle) {
+if (b1Artifact)
+    assert.equal(verifyArtifact(b1Artifact, b1Artifact.artifactSha256), preserved.b1);
+if (checkRuntime) {
     assert.equal(Object.keys(smoke).length, 22);
     for (const {result, faults, allowExpectedFault} of observedShells) {
         if (!allowExpectedFault) assert.deepEqual(faults, [], 'Unexpected first fault on a normal path');
@@ -403,7 +430,7 @@ if (emitQualifiedLifecycle) {
             assert.equal(init.credentials, 'omit');
         }
     }
-    const {contentCode} = emitted.built;
+    const contentCode = emitted?.built.contentCode ?? targets.content.code;
     assert.equal(contentCode.match(/D_REMOTE_IMAGES_DISABLED/g)?.length, 3);
     assert.match(contentCode, /devDenyImages:\s*privateBridge\?\.devIsSuccessor === true/);
 }
@@ -411,4 +438,6 @@ emitted?.readback();
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted && !verifyExisting,
     ...(emitQualifiedLifecycle ? {endpoints, normalPathFaults: 0, workerByteIdentical: !emitB1} : {}),
     ...(emitB1 ? {chromium: chromiumResults, verifiedExistingArtifact: verifyExisting, publicMainPublications: 0, credentials: 'omit', method: 'POST',
-        remoteImageAssignmentDisabled: true} : {}), ...emitted?.evidence}));
+        remoteImageAssignmentDisabled: true} : {}),
+    ...(b1r ? {b1rContentDiff, chromium: chromiumResults, workerByteIdenticalToB1: true, endpoints,
+        normalPathFaults: 0, publicMainPublications: 0, remoteImageAssignmentDisabled: true} : {}), ...emitted?.evidence}));

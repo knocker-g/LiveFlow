@@ -11,16 +11,33 @@ const LAG = 'PREDECESSOR_TARGET_LAG';
 const b1 = process.env.LIVEFLOW_B1_BASELINE !== '1';
 const shell = createShell({createReader: options => reader.createReader({...options, b1})});
 
-async function start({drop, predecessor, wrongRoute = false} = {}) {
+async function start({drop, predecessor, wrongRoute = false, b1r = false, timerFault, clock} = {}) {
     let main = A, pairs, idb;
+    const recoveryTimers = [];
     const reasons = [];
-    const t = await shell({b2: true, diagnostics: true,
+    const run = b1r && process.env.LIVEFLOW_B1R_BASELINE !== '1' ?
+        createShell({createReader: options => reader.createReader({...options, b1, b1r})}) : shell;
+    const t = await run({b2: true, diagnostics: true,
         consoleFor: () => Object.fromEntries(['log', 'info', 'warn', 'error'].map(level => [
             level, (label, actor, stage, result, reason) => {
                 if (label === 'LF_D1') reasons.push([actor, stage, result, reason]);
             }
         ])),
-        configure({h, indexedDB}) {
+        configure({h, indexedDB, realm}) {
+            const set = realm.setTimeout, clear = realm.clearTimeout;
+            realm.setTimeout = (callback, delay) => {
+                if (delay !== 2000) return set(callback, delay);
+                if (timerFault === 'set') throw Error('fixture scheduler fault');
+                const handle = set(callback, delay);
+                recoveryTimers.push({callback, handle});
+                return handle;
+            };
+            realm.clearTimeout = handle => {
+                if (timerFault === 'clear' && recoveryTimers.some(row => row.handle === handle))
+                    throw Error('fixture clear fault');
+                return clear(handle);
+            };
+            if (clock) realm.performance = {now: () => clock(h.realm.performance.now())};
             idb = indexedDB;
             pairs = ports(h, wrongRoute);
             const connect = h.api.runtime.connect;
@@ -45,7 +62,7 @@ async function start({drop, predecessor, wrongRoute = false} = {}) {
     });
     function messages(kind) { return pairs.flatMap(pair => pair.sent.filter(row => row.kind === kind)); }
     const row = id => [...idb.rows.values()].find(value => value.kind === 'DATA' && value.generation === id);
-    return {...t, pairs, idb, row, reasons, messages,
+    return {...t, pairs, idb, row, reasons, messages, recoveryTimers,
         setMain(value) { main = value; },
         async tick(at) { t.h.advanceClock(at); await t.flush(); },
         async cue(at) { t.h.advanceClock(at); t.emit('yt-page-data-updated'); await t.flush(); },
@@ -79,6 +96,152 @@ async function beginB(t, holdResult = false) {
     assert.ok(initial, 'expected initial successor DATA');
     return {initial, release: () => { assert.equal(typeof release, 'function'); release(); }};
 }
+
+test('B1-R early cue waits for the fixed deadline, then silent hydration moves', async () => {
+    const t = await start({b1r: true});
+    const {initial} = await beginB(t);
+    assert.equal(t.row(initial.operationId).result, LAG);
+    assert.equal(t.h.requests.length, 1);
+    assert.equal(t.begunFor(initial.operationId).length, 0);
+    assert.ok(!t.messages('D_SOURCE_ADMITTED').some(row => row.generation === initial.operationId));
+    await t.cue(350);
+    assert.equal(t.h.injections.length, 2, 'Recovery spent before the hold elapsed');
+    for (const at of [400, 550, 1000, 1450]) await t.cue(at);
+    assert.equal(t.recoveryTimers.length, 1);
+    t.setMain(B);
+    await t.tick(2199);
+    assert.equal(t.h.injections.length, 2);
+    await t.tick(2200);
+    assert.equal(t.h.injections.length, 3);
+    assert.equal(t.h.requests.length, 2);
+    await t.h.answer(1, t.h.livePayload());
+    await t.flush();
+    assert.equal(t.captures[1].devMeta().renderer.devState().activeDanmaku.size, 1);
+    assert.equal(t.row(initial.operationId).followed, true);
+    t.recoveryTimers[0].callback();
+    await t.flush();
+    assert.equal(t.h.injections.length, 3);
+});
+
+for (const beforeReceipt of [false, true]) test('B1-R needs a cue after the result: ' + beforeReceipt, async () => {
+    const t = await start({b1r: true});
+    const {release} = await beginB(t, beforeReceipt);
+    if (beforeReceipt) {
+        await t.cue(350);
+        assert.equal(t.recoveryTimers.length, 0);
+        release();
+        await t.flush();
+    }
+    const deadline = beforeReceipt ? 2350 : 2200;
+    t.setMain(B);
+    await t.tick(deadline);
+    t.pairs[0].late({kind: 'D_BUDGET_WAKE', budget: 'DATA'});
+    await t.flush();
+    assert.equal(t.h.injections.length, 2);
+    assert.equal(t.recoveryTimers.length, 1);
+    assert.equal(t.reasons.filter(row => row[3] === 'B1R_WAIT_ELAPSED').length, 1);
+    await t.cue(deadline + 1);
+    assert.equal(t.h.injections.length, 3);
+});
+
+test('B1-R holds only the same identity through Media WAIT', async () => {
+    const t = await start({b1r: true});
+    await beginB(t);
+    const player = t.h.f.value(t.h.r.player);
+    player.classes.add('ad-showing');
+    await t.cue(350);
+    t.setMain(B);
+    await t.tick(2300);
+    assert.equal(t.h.injections.length, 2);
+    player.classes.delete('ad-showing');
+    await t.cue(2400);
+    assert.equal(t.h.injections.length, 3);
+    assert.equal(t.recoveryTimers.length, 1);
+});
+
+for (const change of ['port', 'dispose', 'navigation', 'observed ABA', 'identity']) test('B1-R cancels on ' + change, async () => {
+    const t = await start({b1r: true, timerFault: 'clear'});
+    const {initial} = await beginB(t);
+    await t.cue(350);
+    assert.equal(t.recoveryTimers.length, 1);
+    if (change === 'port') t.pairs[0].client.disconnect();
+    else if (change === 'dispose') t.client.dispose();
+    else if (change === 'identity') {
+        const root = t.h.f.value(t.h.f.watch), selector = '#movie_player, .html5-video-player';
+        const saved = root.queries[selector];
+        root.queries[selector] = [];
+        t.emit('canplay');
+        root.queries[selector] = saved;
+    } else {
+        t.show(C);
+        t.emit('yt-page-data-updated');
+        if (change === 'observed ABA') {
+            t.show(B);
+            t.emit('yt-page-data-updated');
+        }
+    }
+    await t.flush();
+    assert.ok(t.reasons.some(row => row[3] === 'B1R_CANCELLED'));
+    const before = t.h.injections.length;
+    const dataRequests = t.messages('D_DATA').length;
+    await t.tick(2250); // clearTimeout failed. A late callback must be inert.
+    t.recoveryTimers[0].callback();
+    await t.flush();
+    assert.equal(t.h.injections.length, before);
+    assert.equal(t.messages('D_DATA').length, dataRequests);
+    assert.equal(t.row(initial.operationId).followed, false);
+});
+
+for (const fault of ['set', 'early', 'throw', 'NaN', 'reverse']) test('B1-R fails closed for ' + fault, async () => {
+    let broken = false;
+    const t = await start({b1r: true, timerFault: fault, clock(at) {
+        if (!broken) return at;
+        if (fault === 'throw') throw Error('fixture clock fault');
+        return fault === 'NaN' ? NaN : 100;
+    }});
+    const {initial} = await beginB(t);
+    await t.cue(350);
+    if (fault === 'early') t.recoveryTimers[0].callback();
+    if (['throw', 'NaN', 'reverse'].includes(fault)) {
+        broken = true;
+        t.recoveryTimers[0].callback();
+        broken = false;
+    }
+    await t.tick(2300);
+    t.setMain(B);
+    await t.cue(2400);
+    assert.equal(t.recoveryTimers.length, fault === 'set' ? 0 : 1);
+    assert.equal(t.h.injections.length, 2);
+    assert.equal(t.row(initial.operationId).followed, false);
+    const reason = fault === 'set' ? 'B1R_TIMER_FAILED' : fault === 'early' ? 'B1R_TIMER_EARLY' : 'B1R_CLOCK_INVALID';
+    assert.equal(t.reasons.filter(row => row[3] === reason).length, 1);
+});
+
+test('B1-R at deadline mismatch stays spent. A later hydrated cue cannot create a third DATA', async () => {
+    const t = await start({b1r: true});
+    const {initial} = await beginB(t);
+    await t.cue(350);
+    await t.tick(2200);
+    t.setMain(B);
+    await t.cue(2500);
+    assert.equal(t.h.injections.length, 3);
+    assert.equal(t.h.requests.length, 1);
+    assert.equal(t.row(initial.operationId).followed, true);
+    assert.equal(t.row(t.messages('D_DATA').at(-1).operationId).result, 'DENIED');
+});
+
+test('B1-R leaves SOURCE_NOT_READY recovery and its shared debit unchanged', async () => {
+    const t = await start({b1r: true});
+    t.setMain(null);
+    const {initial} = await beginB(t);
+    assert.equal(t.row(initial.operationId).result, 'SOURCE_NOT_READY');
+    t.setMain(B);
+    await t.cue(350);
+    assert.equal(t.recoveryTimers.length, 0);
+    assert.equal(t.h.injections.length, 3);
+    assert.equal(t.row(initial.operationId).followed, true);
+    assert.equal(t.row(t.messages('D_DATA').at(-1).operationId).result, 'READY');
+});
 
 test('A private predecessor mismatch is spent, never offered, and needs one later Source cue', async () => {
     const t = await start();
