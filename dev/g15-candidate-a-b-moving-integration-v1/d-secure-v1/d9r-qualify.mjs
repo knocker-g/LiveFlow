@@ -14,6 +14,7 @@ const b1 = process.argv.includes('--b1');
 const b1r = process.argv.includes('--b1r');
 const d10a1 = process.argv.includes('--d10-a1');
 const d10a1r = process.argv.includes('--d10-a1-r');
+const d10b0 = process.argv.includes('--d10-b0');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -34,6 +35,7 @@ const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
+assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
 assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R].filter(Boolean).length <= 1,
     'Select one emission profile');
@@ -279,6 +281,23 @@ if (emitB1) {
 }
 const runShell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
+if(d10b0){
+    assert.equal(bundles.content.sha256,'9b2a8b0aea3eda680ff1b024e4367d2200211cebd5f5edbba69218849893a77b');
+    assert.equal(bundles.worker.sha256,'32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
+    const matrix=await require('./d10-b0-fixture.cjs').run(runShell);
+    const browser = chromium ? await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
+        chromium, mode: 'target-d10-b0-rate',
+        built: {content: targets.content.code, worker: targets.worker.code, manifest}
+    }) : null;
+    for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
+        assert.equal(verifyArtifact(require('./'+name+'-build-evidence.json'),expected),preserved[name]);
+    assert.equal(verifyArtifact({out:runtime.build.out,files:runtime.files},runtime.build.artifactSha256),preserved.d9);
+    for(const [name,artifact] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,d9rIdentity:identityArtifact,
+        sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
+        assert.equal(verifyArtifact(artifact,artifact.artifactSha256),preserved[name]);
+    console.log(JSON.stringify({bundles,preserved,matrix,browser,artifactWritten:false,baselineB1RByteIdentical:true}));
+    process.exit(0);
+}
 const observedShells = [];
 function checkedShell(allowExpectedFault) {
     return async options => {

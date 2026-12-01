@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -91,7 +91,8 @@ function createDiagnostics() {
 
 function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
-    const archive = mode==='target-d10-replay'||mode==='target-d10-retire';
+    const rateCase = mode === 'target-d10-b0-rate';
+    const archive = mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -106,11 +107,13 @@ function setup(manifest, mode, createDiagnostics) {
     let target = 'AAAAAAAAAAA';
     const url = () => target === null ? 'https://www.youtube.com/' : 'https://www.youtube.com/watch?v=' + target;
     let mediaReady = 4, lagResultSentAt;
+    let mediaPosition = 1, mediaRate = 1;
     const successorOperations = [];
     // This is a synthetic value in the local document. The browser never navigates to it.
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
         Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
+            if (rateCase && name === 'currentTime') return mediaPosition;
             return name === 'readyState' ? mediaReady : value;
         }});
     }
@@ -124,6 +127,18 @@ function setup(manifest, mode, createDiagnostics) {
     video.className = 'html5-main-video';
     video.style.cssText = 'display:block;width:100%;height:100%';
     document.body.appendChild(source);
+    if (rateCase) {
+        Object.defineProperty(HTMLMediaElement.prototype, 'playbackRate', {configurable: true, get: () => mediaRate});
+        fixture.setRate = rate => {
+            mediaRate = rate;
+            video.dispatchEvent(new Event('ratechange', {bubbles: true}));
+        };
+        fixture.advanceMedia = position => {
+            mediaPosition = position;
+            video.dispatchEvent(new Event('timeupdate', {bubbles: true}));
+        };
+        fixture.rateAnimations = [];
+    }
     if (mode === 'effect-throw') {
         const injectedError = Error('Synthetic effect then throw');
         window.addEventListener('error', event => {
@@ -304,7 +319,7 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.responseCount += actions.length;
         if (archive) {
             const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:'1000',actions:[action]}}));
-            if (actions.length&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:'20000',actions:[
+            if (actions.length&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:rateCase ? '3000' : '20000',actions:[
                 {addChatItemAction:{item:{liveChatTextMessageRenderer:{
                     id:'fixture-future-'+fixture.reads,message:{runs:[{text:'future fixture'}]}
                 }}}}
@@ -324,6 +339,7 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.selected++;
         const animation = attempt.record && renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
         if (result.status === 'rendered' && animation instanceof Animation) {
+            if (rateCase) fixture.rateAnimations.push(animation);
             if (renderer === fixture.oldRenderer) fixture.oldEffects++;
             else if (target === 'BBBBBBBBBBB') {
                 fixture.successorAnimations++;
@@ -399,6 +415,30 @@ async function scenario() {
                 await sleep(40);
             }
         };
+        if (f.mode === 'target-d10-b0-rate') {
+            const animations = f.rateAnimations;
+            const verifyMoving = async animation => {
+                const node = animation.effect.target;
+                const before = animation.currentTime;
+                const transform = getComputedStyle(node).transform;
+                await until(() => node.isConnected && animation.currentTime > before &&
+                    getComputedStyle(node).transform !== transform, 750, 'Replay animation did not move');
+            };
+            await until(() => animations.length === 1, 4000, 'Aligned Archive animation absent');
+            await verifyMoving(animations[0]);
+            f.setRate(2);
+            f.advanceMedia(1.25);
+            await sleep(130);
+            const futureHeld = animations.length === 1;
+            f.advanceMedia(3);
+            await until(() => animations.length === 2, 1000, 'Due Archive animation absent');
+            await verifyMoving(animations[1]);
+            document.body.dataset.summary = JSON.stringify({futureHeld, moving: true,
+                animations: animations.length, reads: f.reads, extracts: f.extracts,
+                firstFaultCount: f.diagnostics.snapshot().firstFaultCount});
+            document.body.dataset.result = 'PASS';
+            return;
+        }
         const saw = reason => f.diagnostics.logs.some(row => row[3] === reason);
         await until(() => f.predecessorAnimation, 4000, 'Predecessor animation absent');
         const animation = f.predecessorAnimation;
@@ -532,6 +572,11 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if (mode === 'target-d10-b0-rate') {
+        assert.deepEqual(result, {futureHeld: true, moving: true, animations: 2, reads: 1,
+            extracts: 1, firstFaultCount: 0});
+        return result;
+    }
     if (archiveModes.includes(mode)) {
         assert.ok(result.predecessorMoving&&result.predecessorNaturalSettlements>=1);
         assert.ok(result.successorAfterRetirement&&result.successorMoving);
