@@ -12,6 +12,7 @@ const {qualification: d9} = require('./d9-final-evidence.json');
 const runtime = require('./d9-runtime-evidence.json');
 const b1 = process.argv.includes('--b1');
 const b1r = process.argv.includes('--b1r');
+const d10a1 = process.argv.includes('--d10-a1');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -29,6 +30,8 @@ const verifyExistingB1 = process.argv.includes('--verify-existing-b1');
 const verifyExistingB1R = process.argv.includes('--verify-existing-b1r');
 const verifyExisting = verifyExistingB1 || verifyExistingB1R;
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
+assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
+    'D10-A1 requires --b1r and cannot emit');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
 assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R].filter(Boolean).length <= 1,
     'Select one emission profile');
@@ -58,8 +61,12 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
     'Emission requires --recovery and all prior local artifacts');
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
-const baseReader = require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader({...options, b1r}) :
+const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
+const d10Options = {...options, b1r, d10a1};
+const baseReader = d10Reader ? d10Reader.createReader(d10Options, true) :
+    require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
+const reader = d10Reader ? d10Reader.createReader(d10Options) :
+    sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader({...options, b1r}) :
     proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
     identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
     rendererMode ? require('./d9r-renderer-reader.cjs').createReader(options) : baseReader;
@@ -96,6 +103,7 @@ if (recovery) {
     if (identityMode) changed.content.push('runtime-source-registry', 'scheduler-runtime', 'ten-stage-collector');
     if (proofLifecycle) changed.content.push('acquisition-owner', 'chat-read-core');
     if (sourceLifecycle) changed.content.push('dev-d-accounting', 'scheduler-state-machine');
+    if (d10a1) changed.content.push('native-facts');
     changed.worker.push('dev-b-authority', 'persistent-store');
     changed.content.sort();
     changed.worker.sort();
@@ -104,7 +112,7 @@ const targets = {
     content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id)),
     worker: bundle('src/worker-entry.js', id => source(id, baseReader))
 };
-if (b1) {
+if (b1 && !d10a1) {
     const baselineOptions = {...options, b1: false};
     const oldContent = require('./d9r-source-lifecycle-reader.cjs').createReader(baselineOptions);
     const oldWorker = require('./d9r-plus-reader.cjs').createReader(baselineOptions);
@@ -134,7 +142,7 @@ for (const [kind, compiled] of Object.entries(targets)) {
 }
 const b1Artifact = b1r ? require('./d9r-b1-build-evidence.json') : null;
 let b1rContentDiff;
-if (b1r) {
+if (b1r && !d10a1) {
     const priorReader = require('./d9r-source-lifecycle-reader.cjs').createReader(options);
     const priorContent = bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id, priorReader));
     assert.equal(hash(priorContent.code), b1Artifact.bundles.content.sha256);
@@ -142,6 +150,25 @@ if (b1r) {
     assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(b1Artifact.out + '/dist/worker.js')));
     b1rContentDiff = Object.keys(targets.content.sources).filter(id => targets.content.sources[id] !== priorContent.sources[id]);
     assert.deepEqual(b1rContentDiff, ['src/d1-console.js', 'src/dev-d-client.js', 'src/dev-d-reconcile.js']);
+}
+const b1rArtifact = d10a1 ? require('./d9r-b1r-build-evidence.json') : null;
+let d10ModuleDiff;
+if (d10a1) {
+    const priorContent = require('./d9r-source-lifecycle-reader.cjs').createReader({...options,b1r:true});
+    const priorWorker = require('./d9r-plus-reader.cjs').createReader(options);
+    const stable = {
+        content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id,priorContent)),
+        worker: bundle('src/worker-entry.js', id => source(id,priorWorker))
+    };
+    d10ModuleDiff=Object.fromEntries(Object.keys(stable).map(kind=>{
+        assert.equal(hash(stable[kind].code),b1rArtifact.bundles[kind].sha256);
+        assert.ok(Buffer.from(stable[kind].code).equals(readArtifact(b1rArtifact.out+'/dist/'+kind+'.js')));
+        return [kind,Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==stable[kind].sources[id])];
+    }));
+    assert.deepEqual(d10ModuleDiff,{
+        content:['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client','dev-d-reconcile','native-facts'].map(name=>'src/'+name+'.js'),
+        worker:['src/dev-b-authority.js']
+    });
 }
 const inputManifest = JSON.parse(read('manifest.json'));
 const checkpointOnly = process.argv.includes('--checkpoint-only');
@@ -213,6 +240,11 @@ if (b1Artifact) {
     preserved.b1 = verifyArtifact(b1Artifact, b1Artifact.artifactSha256);
     assert.equal(Object.keys(preserved).length, 15);
     assert.equal(Object.values(preserved).reduce((sum, count) => sum + count, 0), 195);
+}
+if (b1rArtifact) {
+    preserved.b1r=verifyArtifact(b1rArtifact,b1rArtifact.artifactSha256);
+    assert.equal(Object.keys(preserved).length,16);
+    assert.equal(Object.values(preserved).reduce((sum,count)=>sum+count,0),208);
 }
 const previous = emitB1R ? b1Artifact :
     capacityArtifact ?? (emitCapacityWait ? sourceLifecycleArtifact : emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9);
@@ -406,12 +438,23 @@ if (emitB1) {
         });
     }
 }
-if (b1r && chromium) {
+if (b1r && chromium && !d10a1) {
     const {verifyChromium} = require('./d9r-capacity-integration-verify.cjs');
     const input = emitB1R ? {artifact: path.join(artifactRoot, emitted.evidence.out), profile: 'b1r'} :
         {built: {content: targets.content.code, worker: targets.worker.code, manifest}};
     for (const mode of ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'])
         chromiumResults[mode] = await verifyChromium({chromium, mode, ...input});
+}
+let archive;
+if (d10a1) {
+    archive=await require('./d10-a1-test.cjs').stableReplay(shell,true);
+    if (chromium) {
+        const {verifyChromium}=require('./d9r-capacity-integration-verify.cjs');
+        chromiumResults.archive=await verifyChromium({chromium,mode:'target-d10-replay',
+            built:{content:targets.content.code,worker:targets.worker.code,manifest}});
+        chromiumResults.liveB1R=await verifyChromium({chromium,mode:'target-b1r',
+            built:{content:targets.content.code,worker:targets.worker.code,manifest}});
+    }
 }
 if (emitted || proofLifecycle) {
     for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
@@ -427,6 +470,8 @@ if (capacityArtifact)
     assert.equal(verifyArtifact(capacityArtifact, capacityArtifact.artifactSha256), preserved.capacityWait);
 if (b1Artifact)
     assert.equal(verifyArtifact(b1Artifact, b1Artifact.artifactSha256), preserved.b1);
+if (b1rArtifact)
+    assert.equal(verifyArtifact(b1rArtifact,b1rArtifact.artifactSha256),preserved.b1r);
 if (checkRuntime) {
     assert.equal(Object.keys(smoke).length, 22);
     for (const {result, faults, allowExpectedFault} of observedShells) {
@@ -447,5 +492,7 @@ console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten:
     ...(emitQualifiedLifecycle ? {endpoints, normalPathFaults: 0, workerByteIdentical: !emitB1} : {}),
     ...(emitB1 || emitB1R ? {chromium: chromiumResults, verifiedExistingArtifact: verifyExisting, publicMainPublications: 0, credentials: 'omit', method: 'POST',
         remoteImageAssignmentDisabled: true} : {}),
-    ...(b1r ? {b1rContentDiff, chromium: chromiumResults, workerByteIdenticalToB1: true, endpoints,
-        normalPathFaults: 0, publicMainPublications: 0, remoteImageAssignmentDisabled: true} : {}), ...emitted?.evidence}));
+    ...(b1r ? {b1rContentDiff, chromium: chromiumResults, endpoints,
+        normalPathFaults: 0, publicMainPublications: 0, remoteImageAssignmentDisabled: true} : {}),
+    ...(d10a1 ? {d10ModuleDiff,archive,baselineB1RByteIdentical:true} : b1r ? {workerByteIdenticalToB1:true} : {}),
+    ...emitted?.evidence}));

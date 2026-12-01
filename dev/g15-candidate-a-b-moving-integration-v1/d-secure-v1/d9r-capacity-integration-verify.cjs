@@ -16,7 +16,8 @@ function pinned(artifact, name, expected) {
 }
 const digest = code => createHash('sha256').update(code).digest('hex');
 async function verifyChromium({chromium, artifact, mode = 'green', built, profile = 'capacity-wait'}) {
-assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes, ...b1rModes].includes(mode));
+assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', 'target-d10-replay', ...targetModes, ...b1rModes].includes(mode));
+assert.ok(mode!=='target-d10-replay'||built&&!artifact, 'Archive qualification requires in-memory bundles');
 assert.ok(profile === 'capacity-wait' || profile === 'b1' || profile === 'b1r');
 const b1rMode = b1rModes.includes(mode);
 assert.ok(!b1rMode || (profile === 'b1r' ? artifact && !built : profile === 'capacity-wait' && built && !artifact),
@@ -89,6 +90,7 @@ function createDiagnostics() {
 
 function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
+    const archive = mode==='target-d10-replay';
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -111,6 +113,7 @@ function setup(manifest, mode, createDiagnostics) {
             return name === 'readyState' ? mediaReady : value;
         }});
     }
+    if (archive) Object.defineProperty(HTMLMediaElement.prototype,'duration',{configurable:true,get(){return 600;}});
     const source = document.createElement('ytd-watch-flexy');
     const player = source.appendChild(document.createElement('div'));
     player.id = 'movie_player';
@@ -225,7 +228,7 @@ function setup(manifest, mode, createDiagnostics) {
         source.data = {
             currentVideoEndpoint: {watchEndpoint: {videoId: id}},
             contents: {twoColumnWatchNextResults: {conversationBar: {liveChatRenderer: {
-                ...(targetCase ? {} : {isReplay: false}),
+                ...(archive ? {isReplay:true} : targetCase ? {} : {isReplay:false}),
                 continuations: [{reloadContinuationData: {continuation: 'fixture-initial'}}]
             }}}}
         };
@@ -285,7 +288,9 @@ function setup(manifest, mode, createDiagnostics) {
         } finally { db.close(); }
     };
     window.fetch = async (url, init) => {
-        if (url !== '/youtubei/v1/live_chat/get_live_chat?prettyPrint=false' ||
+        const endpoint = archive ? '/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false' :
+            '/youtubei/v1/live_chat/get_live_chat?prettyPrint=false';
+        if (url !== endpoint ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
@@ -296,6 +301,18 @@ function setup(manifest, mode, createDiagnostics) {
             }}}
         }));
         fixture.responseCount += actions.length;
+        if (archive) {
+            const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:'1000',actions:[action]}}));
+            if (actions.length) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:'20000',actions:[
+                {addChatItemAction:{item:{liveChatTextMessageRenderer:{
+                    id:'fixture-future-'+fixture.reads,message:{runs:[{text:'future fixture'}]}
+                }}}}
+            ]}});
+            return new Response(JSON.stringify({continuationContents:{liveChatContinuation:{
+                actions:replayActions,
+                continuations:[{liveChatReplayContinuationData:{continuation:'next-'+fixture.reads,timeUntilLastMessageMsec:9500}}]
+            }}}));
+        }
         return new Response(JSON.stringify({continuationContents: {liveChatContinuation: {actions,
             continuations: [{timedContinuationData: {continuation: 'next-' + fixture.reads, timeoutMs: 1000}}]
         }}}));
@@ -443,6 +460,14 @@ async function scenario() {
             if (f.successorData !== 0) throw Error('DATA started while media was unready');
             f.wake();
             await until(() => f.successorMoving, 4000, 'Matching successor did not move');
+        } else if (f.mode === 'target-d10-replay') {
+            try { await until(() => f.successorMoving, 4000, 'Archive successor did not move'); }
+            catch {
+                throw Error('Archive successor: '+JSON.stringify({
+                    data:f.successorData,reads:f.successorReads,animations:f.successorAnimations,
+                    stages:f.diagnostics.logs.slice(-24).map(row=>row.slice(0,4))
+                }));
+            }
         } else {
             await until(() => saw('DATA_TARGET_MISMATCH'), 4000, 'Mismatch absent');
             const before = await f.readDurable();
@@ -501,6 +526,18 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if (mode==='target-d10-replay') {
+        assert.ok(result.predecessorMoving&&result.predecessorNaturalSettlements>=1);
+        assert.ok(result.successorAfterRetirement&&result.successorMoving);
+        assert.equal(result.successorData,1);
+        assert.equal(result.successorAdmissions,1);
+        assert.equal(result.successorReads,1);
+        assert.equal(result.successorAnimations,1);
+        assert.equal(result.firstFaultCount,0);
+        assert.ok(result.targetComparison.requestedEqualsExtracted&&result.targetComparison.extractedEqualsCurrent);
+        assert.equal(result.durable.result,'READY');
+        return result;
+    }
     if (mode.startsWith('target-b1')) {
         assert.ok(result.predecessorMoving && result.predecessorNaturalSettlements >= 1);
         assert.ok(result.successorAfterRetirement && result.initialPayloadDiscarded);
