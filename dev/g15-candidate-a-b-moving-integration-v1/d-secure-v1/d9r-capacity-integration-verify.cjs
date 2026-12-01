@@ -238,10 +238,15 @@ function setup(manifest, mode, createDiagnostics) {
     };
     fixture.hydrateAndWake = () => {
         hydrateSource(target);
-        fixture.wake();
+        fixture.wake(mode.startsWith('target-b1'));
     };
-    fixture.wake = () => {
+    fixture.wake = (single = false) => {
         mediaReady = 4;
+        if (single) {
+            fixture.singleOpportunities = (fixture.singleOpportunities ?? 0) + 1;
+            window.dispatchEvent(new Event('yt-page-data-updated'));
+            return;
+        }
         for (const type of ['yt-page-data-updated', 'yt-navigate-finish', 'canplay'])
             window.dispatchEvent(new Event(type));
     };
@@ -393,6 +398,7 @@ async function scenario() {
                 data: f.successorData, operations: f.successorOperations, reads: f.successorReads,
                 admissions: f.successorAdmissions ?? 0, animations: f.successorAnimations, moving: !!f.successorMoving,
                 oldEffects: f.oldEffects, firstFaultCount: f.diagnostics.snapshot().firstFaultCount,
+                singleOpportunities: f.singleOpportunities ?? 0,
                 mismatch: saw('DATA_TARGET_MISMATCH')
             });
             document.body.dataset.result = 'PASS';
@@ -487,6 +493,7 @@ function verify(result, mode) {
             assert.equal(result.reads + result.admissions + result.animations, 0);
         } else {
             assert.equal(result.recovery.result, 'READY');
+            assert.equal(result.singleOpportunities, 1);
             assert.equal(result.admissions, 1);
             assert.ok(result.reads > 0 && result.animations > 0 && result.moving);
             if (mode === 'target-b1-top') assert.ok(result.topNoData);
