@@ -6,17 +6,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 
-const [chromium, artifact, mode = 'green'] = process.argv.slice(2);
-const targetModes = ['target-late', 'target-first', 'target-third'];
-assert.ok(chromium && artifact && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes].includes(mode));
-function pinned(name, expected) {
+const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
+    'target-b1-no-opportunity', 'target-b1-failed'];
+function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
     return bytes.toString('utf8');
 }
-const worker = pinned('worker', 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
-let content = pinned('content', '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
 const digest = code => createHash('sha256').update(code).digest('hex');
+async function verifyChromium({chromium, artifact, mode = 'green', built}) {
+assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes].includes(mode));
+assert.ok(!mode.startsWith('target-b1') || built, 'B1 requires qualified in-memory bundles');
+const worker = built?.worker ?? pinned(artifact, 'worker', 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
+let content = built?.content ?? pinned(artifact, 'content', '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
 const artifactInput = {content: digest(content), worker: digest(worker)};
 function watch(from, to) {
     assert.equal(content.split(from).length, 2, 'Pinned source anchor changed');
@@ -40,6 +42,15 @@ if (mode === 'reserve-fail') {
 if (mode === 'observer-async') {
     watch('const returned = observer.onCommit(record.identity, proof);',
         'const returned = (observer.onCommit(record.identity, proof), Promise.resolve());');
+}
+const manifest = built?.manifest ?? JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json')));
+const result = await runChromium({chromium, source: worker + '\n' + content, scenario,
+    before: '(' + setup + ')(' + JSON.stringify(manifest) + ',' + JSON.stringify(mode) + ',' + createDiagnostics + ')',
+    realTime: true});
+console.log(JSON.stringify({...result, artifactInput, instrumentedContent: digest(content), logs: result.logs?.filter(row =>
+    /^(COLLECTOR_|REGISTRY_|RETIREMENT|GENERATION|ANIMATION)/.test(row[1]))}));
+verify(result, mode);
+return result;
 }
 
 function createDiagnostics() {
@@ -80,8 +91,9 @@ function setup(manifest, mode, createDiagnostics) {
         selected: 0, naturalSettlements: 0, successorAnimations: 0, wait: null, mode
     };
     let target = 'AAAAAAAAAAA';
-    const url = () => 'https://www.youtube.com/watch?v=' + target;
+    const url = () => target === null ? 'https://www.youtube.com/' : 'https://www.youtube.com/watch?v=' + target;
     let mediaReady = 4;
+    const successorOperations = [];
     // This is a synthetic value in the local document. The browser never navigates to it.
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
@@ -136,8 +148,13 @@ function setup(manifest, mode, createDiagnostics) {
             const deliver = (receiver, packet) => queueMicrotask(() => { if (open) receiver.fire(structuredClone(packet)); });
             const workerSide = {name, sender, onMessage: fromContent, onDisconnect: toWorker, disconnect,
                 postMessage(packet) {
-                    if (targetCase && fixture.successorOperation && packet.kind === 'D_RESULT' &&
-                        packet.operationId === fixture.successorOperation && packet.result?.status === 'OK') {
+                    if (targetCase && successorOperations.length && packet.kind === 'D_RESULT' &&
+                        packet.operationId === successorOperations[0] && packet.disposition === 'PREDECESSOR_TARGET_LAG') {
+                        fixture.lagDisposition = true;
+                        fixture.initialPayloadDiscarded = packet.result === null;
+                    }
+                    if (targetCase && successorOperations.length && packet.kind === 'D_RESULT' &&
+                        packet.operationId === successorOperations[0] && packet.result?.status === 'OK') {
                         fixture.successorComparison = {
                             requestedEqualsExtracted: fixture.requestedTarget === packet.result.targetId,
                             requestedEqualsCurrent: fixture.requestedTarget === target,
@@ -159,7 +176,8 @@ function setup(manifest, mode, createDiagnostics) {
                     if (targetCase && target === 'BBBBBBBBBBB') {
                         if (packet.kind === 'D_DATA') {
                             fixture.successorRequests = (fixture.successorRequests ?? 0) + 1;
-                            fixture.successorOperation ??= packet.operationId;
+                            if (!successorOperations.includes(packet.operationId)) successorOperations.push(packet.operationId);
+                            fixture.successorOperations = successorOperations.length;
                             fixture.requestedTarget ??= packet.targetId;
                         }
                         if (packet.kind === 'D_SOURCE_ADMITTED') fixture.successorAdmissions = (fixture.successorAdmissions ?? 0) + 1;
@@ -200,14 +218,21 @@ function setup(manifest, mode, createDiagnostics) {
         };
     }
     hydrateSource(target);
-    fixture.navigate = () => {
+    fixture.navigate = async () => {
         fixture.oldRenderer = fixture.renderer;
         fixture.oldPendingBeforeNavigation = fixture.oldQueue?.snapshot().length;
         fixture.oldTarget = target;
         fixture.oldWatch = source; fixture.oldPlayer = player; fixture.oldVideo = video;
         window.dispatchEvent(new Event('yt-navigate-start'));
+        if (mode === 'target-b1-top') {
+            target = null;
+            window.dispatchEvent(new Event('yt-page-data-updated'));
+            await new Promise(resolve => setTimeout(resolve, 80));
+            fixture.topNoData = fixture.successorData === 0;
+        }
         target = 'BBBBBBBBBBB';
-        if (mode !== 'target-late') hydrateSource(mode === 'target-third' ? 'CCCCCCCCCCC' : target);
+        if (mode !== 'target-late' && !mode.startsWith('target-b1'))
+            hydrateSource(mode === 'target-third' ? 'CCCCCCCCCCC' : target);
         if (mode === 'target-first') mediaReady = 1;
         window.dispatchEvent(new Event('yt-page-data-updated'));
     };
@@ -220,7 +245,7 @@ function setup(manifest, mode, createDiagnostics) {
         for (const type of ['yt-page-data-updated', 'yt-navigate-finish', 'canplay'])
             window.dispatchEvent(new Event(type));
     };
-    fixture.readDurable = async () => {
+    fixture.readDurable = async (index = 0) => {
         const db = await new Promise((resolve, reject) => {
             const open = indexedDB.open('liveflow-d-secure-v1-accounting');
             open.onupgradeneeded = () => open.transaction.abort();
@@ -233,10 +258,11 @@ function setup(manifest, mode, createDiagnostics) {
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(Error('Accounting read failed'));
             });
-            const data = rows.find(row => row.kind === 'DATA' && row.generation === fixture.successorOperation);
+            const operation = successorOperations[index];
+            const data = rows.find(row => row.kind === 'DATA' && row.generation === operation);
             return {state: data?.state, result: data?.result, followed: data?.followed,
                 retainedTarget: data ? Object.hasOwn(data, 'targetId') : null,
-                readRows: rows.filter(row => row.kind === 'READ' && row.generation === fixture.successorOperation).length};
+                readRows: rows.filter(row => row.kind === 'READ' && row.generation === operation).length};
         } finally { db.close(); }
     };
     window.fetch = async (url, init) => {
@@ -343,7 +369,35 @@ async function scenario() {
         await until(() => Number.isFinite(animation.currentTime) && animation.currentTime > before,
             1000, 'Predecessor animation did not progress');
         await until(() => f.naturalSettlements > 0, 10500, 'Predecessor natural settlement absent');
-        f.navigate();
+        await f.navigate();
+        if (f.mode.startsWith('target-b1')) {
+            await until(() => f.lagDisposition && saw('PREDECESSOR_TARGET_LAG'), 4000, 'No private predecessor disposition');
+            const initial = await f.readDurable();
+            await sleep(220);
+            if (f.successorData !== 1 || f.successorAdmissions || f.successorReads)
+                throw Error('Initial mismatch or cadence alone acquired a successor');
+            if (f.mode === 'target-b1-failed') {
+                f.wake();
+                await until(() => saw('DATA_TARGET_MISMATCH'), 3000, 'Second mismatch absent');
+                f.hydrateAndWake();
+                await sleep(220);
+            } else if (f.mode !== 'target-b1-no-opportunity') {
+                f.hydrateAndWake();
+                await until(() => f.successorMoving, 4000, 'Recovered successor did not move');
+            }
+            document.body.dataset.summary = JSON.stringify({
+                predecessorMoving: true, predecessorNaturalSettlements: f.naturalSettlements,
+                successorAfterRetirement: f.successorAfterRetirement, topNoData: f.topNoData,
+                initialPayloadDiscarded: f.initialPayloadDiscarded, initial, finalInitial: await f.readDurable(),
+                recovery: f.successorOperations > 1 ? await f.readDurable(1) : null,
+                data: f.successorData, operations: f.successorOperations, reads: f.successorReads,
+                admissions: f.successorAdmissions ?? 0, animations: f.successorAnimations, moving: !!f.successorMoving,
+                oldEffects: f.oldEffects, firstFaultCount: f.diagnostics.snapshot().firstFaultCount,
+                mismatch: saw('DATA_TARGET_MISMATCH')
+            });
+            document.body.dataset.result = 'PASS';
+            return;
+        }
         if (f.mode === 'target-first') {
             await until(() => saw('WAIT_MEDIA') && saw('RETIREMENT_COMPLETED'), 4000, 'Expected media gate after Full-L1');
             if (f.successorData !== 0) throw Error('DATA started while media was unready');
@@ -406,7 +460,39 @@ function assertFirstFaultFree(diagnostic) {
     assert.equal(diagnostic.firstFault, null);
 }
 
-function verify(result) {
+function verify(result, mode) {
+    if (mode.startsWith('target-b1')) {
+        assert.ok(result.predecessorMoving && result.predecessorNaturalSettlements >= 1);
+        assert.ok(result.successorAfterRetirement && result.initialPayloadDiscarded);
+        assert.deepEqual(result.initial, {state: 'SPENT', result: 'PREDECESSOR_TARGET_LAG',
+            followed: false, retainedTarget: true, readRows: 0});
+        assert.equal(result.oldEffects, 0);
+        assert.equal(result.firstFaultCount, 0);
+        if (mode === 'target-b1-no-opportunity') {
+            assert.equal(result.data, 1);
+            assert.equal(result.operations, 1);
+            assert.equal(result.reads + result.admissions + result.animations, 0);
+            assert.deepEqual(result.finalInitial, result.initial);
+            assert.equal(result.recovery, null);
+            return;
+        }
+        assert.equal(result.data, 2);
+        assert.equal(result.operations, 2);
+        assert.deepEqual(result.finalInitial, {...result.initial, followed: true, retainedTarget: false});
+        assert.equal(result.recovery.state, 'SPENT');
+        if (mode === 'target-b1-failed') {
+            assert.ok(result.mismatch);
+            assert.equal(result.recovery.result, 'DENIED');
+            assert.equal(result.recovery.readRows, 0);
+            assert.equal(result.reads + result.admissions + result.animations, 0);
+        } else {
+            assert.equal(result.recovery.result, 'READY');
+            assert.equal(result.admissions, 1);
+            assert.ok(result.reads > 0 && result.animations > 0 && result.moving);
+            if (mode === 'target-b1-top') assert.ok(result.topNoData);
+        }
+        return;
+    }
     if (targetModes.includes(mode)) {
         assert.ok(result.predecessorMoving && result.predecessorNaturalSettlements >= 1);
         assert.equal(result.successorAfterRetirement, true);
@@ -493,14 +579,11 @@ function verify(result) {
     return result;
 }
 
-runChromium({chromium, source: worker + '\n' + content, scenario,
-    before: '(' + setup + ')(' + JSON.stringify(JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json')))) +
-        ',' + JSON.stringify(mode) + ',' + createDiagnostics + ')',
-    realTime: true}).then(result => {
-    console.log(JSON.stringify({...result, artifactInput, instrumentedContent: digest(content), logs: result.logs?.filter(row =>
-        /^(COLLECTOR_|REGISTRY_|RETIREMENT|GENERATION|ANIMATION)/.test(row[1]))}));
-    verify(result);
-}).catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-});
+module.exports = {verifyChromium};
+if (require.main === module) {
+    const [chromium, artifact, mode] = process.argv.slice(2);
+    verifyChromium({chromium, artifact, mode}).catch(error => {
+        console.error(error.message);
+        process.exitCode = 1;
+    });
+}

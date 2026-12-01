@@ -85,4 +85,20 @@ function createDataBudget({transact, clock, key, routeOK, opOK, incarnation, cad
     return {reserve, finish, nextDataWakeDelay};
 }
 
-module.exports = {createDataBudget};
+// Compose the new parent disposition only into the isolated B1 profile.
+function targetLagBudgetSource() {
+    let source = createDataBudget.toString();
+    function replace(before, after) {
+        if (source.split(before).length !== 2) throw Error('B1 DATA budget anchor');
+        source = source.replace(before, after);
+    }
+    replace('sourceId, targetId}, trace)', 'sourceId, targetId, allowPredecessorLag}, trace)');
+    replace("before.result !== 'SOURCE_NOT_READY' ||",
+        "!(before.result === 'SOURCE_NOT_READY' || allowPredecessorLag === true && before.result === 'PREDECESSOR_TARGET_LAG') ||");
+    replace("['READY', 'SOURCE_NOT_READY', 'DENIED']", "['READY', 'SOURCE_NOT_READY', 'PREDECESSOR_TARGET_LAG', 'DENIED']");
+    replace("result === 'SOURCE_NOT_READY' && row.sourceId === operationId",
+        "['SOURCE_NOT_READY', 'PREDECESSOR_TARGET_LAG'].includes(result) && row.sourceId === operationId");
+    return source;
+}
+
+module.exports = {createDataBudget, targetLagBudgetSource};

@@ -10,7 +10,8 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const require = createRequire(import.meta.url);
 const {qualification: d9} = require('./d9-final-evidence.json');
 const runtime = require('./d9-runtime-evidence.json');
-const options = {b2: true, measure: true, diagnostics: true};
+const b1 = process.argv.includes('--b1');
+const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
 const rendererMode = process.argv.includes('--renderer');
@@ -22,6 +23,8 @@ const sourceLifecycle = process.argv.includes('--source-lifecycle');
 const emitSourceLifecycle = process.argv.includes('--emit-d9r-source-lifecycle');
 const emitCapacityWait = process.argv.includes('--emit-d9r-capacity-wait');
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait;
+assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitQualifiedLifecycle,
+    'B1 is approved for in-memory qualification only');
 assert.ok(!emitCapacityWait || sourceLifecycle && !emitSourceLifecycle, 'Capacity emission requires its own Source Lifecycle output');
 const capacityRegression = process.argv.includes('--capacity-regression');
 assert.ok(!capacityRegression || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity && !emitQualifiedLifecycle,
@@ -85,6 +88,24 @@ const targets = {
     content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id)),
     worker: bundle('src/worker-entry.js', id => source(id, baseReader))
 };
+if (b1) {
+    const baselineOptions = {...options, b1: false};
+    const oldContent = require('./d9r-source-lifecycle-reader.cjs').createReader(baselineOptions);
+    const oldWorker = require('./d9r-plus-reader.cjs').createReader(baselineOptions);
+    const originalTargets = {
+        content: bundle('src/production-entry.js', id => workerOnly.has(id) ? original.read(id) : source(id, oldContent)),
+        worker: bundle('src/worker-entry.js', id => source(id, oldWorker))
+    };
+    const pins = require('./d9r-capacity-wait-build-evidence.json').bundles;
+    for (const kind of ['content', 'worker']) {
+        assert.equal(hash(originalTargets[kind].code), pins[kind].sha256);
+        const changedModules = Object.keys(targets[kind].sources).filter(id =>
+            targets[kind].sources[id] !== originalTargets[kind].sources[id]);
+        assert.deepEqual(changedModules, (kind === 'content'
+            ? ['d1-console', 'dev-b-authority', 'dev-d-client', 'dev-d-reconcile', 'persistent-store']
+            : ['d1-console', 'dev-b-authority', 'persistent-store']).map(name => 'src/' + name + '.js'));
+    }
+}
 const bundles = {};
 for (const [kind, compiled] of Object.entries(targets)) {
     const links = JSON.parse(compiled.code.split('};const links=')[1].split(';const cache=')[0]);
@@ -124,17 +145,17 @@ preserved.d9 = checkpointOnly ? 'NOT_CHECKED' :
     verifyArtifact({out: runtime.build.out, files: runtime.files}, runtime.build.artifactSha256);
 const integrated = rendererMode ? require('./d9r-plus-build-evidence.json') : null;
 if (integrated) {
-    assert.deepEqual(bundles.worker, integrated.bundles.worker);
+    if (!b1) assert.deepEqual(bundles.worker, integrated.bundles.worker);
     preserved.d9rPlus = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(integrated, integrated.artifactSha256);
 }
 const rendererArtifact = identityMode ? require('./d9r-renderer-build-evidence.json') : null;
 if (rendererArtifact) {
-    assert.deepEqual(bundles.worker, rendererArtifact.bundles.worker);
+    if (!b1) assert.deepEqual(bundles.worker, rendererArtifact.bundles.worker);
     preserved.d9rRenderer = checkpointOnly ? 'NOT_CHECKED' : verifyArtifact(rendererArtifact, rendererArtifact.artifactSha256);
 }
 if (identityArtifact) {
     preserved.d9rIdentity = verifyArtifact(identityArtifact, identityArtifact.artifactSha256);
-    assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(identityArtifact.out + '/dist/worker.js')));
+    if (!b1) assert.ok(Buffer.from(targets.worker.code).equals(readArtifact(identityArtifact.out + '/dist/worker.js')));
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), 156);
 }
 
@@ -200,6 +221,14 @@ if (capacityRegression) {
     smoke.geometry = [geometry.h.injections.length, geometry.h.requests.length,
         geometry.launches.filter(name => name === 'liveflow-danmaku').length];
     console.log(JSON.stringify({bundles, smoke, artifactWritten: false}));
+    process.exit(0);
+}
+if (b1 && process.env.LIVEFLOW_ISOLATED_CHROMIUM) {
+    const {verifyChromium} = require('./d9r-capacity-integration-verify.cjs');
+    const mode = process.env.LIVEFLOW_B1_CHROMIUM_CASE || 'target-b1';
+    await verifyChromium({chromium: process.env.LIVEFLOW_ISOLATED_CHROMIUM, mode,
+        built: {content: targets.content.code, worker: targets.worker.code, manifest}});
+    console.log(JSON.stringify({bundles, artifactWritten: false}));
     process.exit(0);
 }
 const {inject} = require('./d5-test.cjs');

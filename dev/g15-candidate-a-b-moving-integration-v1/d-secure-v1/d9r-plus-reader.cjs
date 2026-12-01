@@ -1,6 +1,6 @@
 'use strict';
 const {createReader: base} = require('./d9r-reader.cjs');
-const {createDataBudget} = require('./d9r-plus-store.cjs');
+const {createDataBudget, targetLagBudgetSource} = require('./d9r-plus-store.cjs');
 const DATA_CADENCE_MS = 100;
 
 function createDataWaitQueue(store, host) {
@@ -77,7 +77,8 @@ function createReader(options = {}) {
     }
     edit('persistent-store.cjs',
         [reader.read('src/persistent-store.cjs').split(/\r?\n/).find(line => line.startsWith(' async function data(')),
-            ' const dataBudget=('+createDataBudget.toString()+')({transact,clock,key,routeOK,opOK,incarnation,cadence:'+DATA_CADENCE_MS+'});'],
+            ' const dataBudget=('+(options.b1 === true ? targetLagBudgetSource() : createDataBudget.toString())+
+                ')({transact,clock,key,routeOK,opOK,incarnation,cadence:'+DATA_CADENCE_MS+'});'],
         ["data.state!=='SPENT'||data.generation", "data.state!=='SPENT'||data.dataPolicy!=='D9R_PLUS'||data.result!=='READY'||data.generation"],
         ['return Object.freeze({data,bound,nextWakeDelay});',
             'return Object.freeze({data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,bound,nextWakeDelay});']);
@@ -243,6 +244,92 @@ function createReader(options = {}) {
     edit('d1-console.js',
         [' ENTRY_SETUP_FAILED ',
             ' RECOVERY_ELIGIBLE RECOVERY_WAIT_BUDGET RECOVERY_RESERVED RECOVERY_DATA_SENT RECOVERY_EXHAUSTED WAIT_DATA_BUDGET DATA_SLOT_BUSY DATA_CADENCE_WAIT DATA_LOCAL_SETTLED DATA_SETTLEMENT_UNKNOWN ENTRY_SETUP_FAILED ']);
+    if (options.b1 === true) {
+        edit('dev-b-authority.js',
+            ['sourceId,targetId,reserve,settle,now,report=()=>{},scope={}})',
+                'sourceId,targetId,reserve,settle,now,predecessorTarget,report=()=>{},scope={}})'],
+            ["const state=qualified?'READY':answer?.stage==='MAIN'&&answer.code==='SOURCE_NOT_READY'?'SOURCE_NOT_READY':'DENIED';",
+                `const previous=predecessorTarget();
+  const lag=sourceId===operationId&&typeof previous==='string'&&previous!==targetId&&
+   answer?.status==='OK'&&answer.mode==='live'&&answer.targetId===previous;
+  const state=qualified?'READY':lag?'PREDECESSOR_TARGET_LAG':
+   answer?.stage==='MAIN'&&answer.code==='SOURCE_NOT_READY'?'SOURCE_NOT_READY':'DENIED';`],
+            ['return {result:answer,qualified};},route});',
+                "return lag?{disposition:'PREDECESSOR_TARGET_LAG'}:{result:answer,qualified};},route});"],
+            ['const spent=new Map();port.onDisconnect',
+                'const spent=new Map();let lastAdmitted=null,lagParent=null;port.onDisconnect'],
+            ['     record.revoked=true;', '     record.revoked=true;\n     if(record===lastAdmitted)record.explicitlyRevoked=true;'],
+            ['record.admitted=true;', 'record.admitted=true;lastAdmitted=record;lagParent=null;'],
+            ['   if(closed||pending||!request||Reflect.ownKeys(request).length!==4||request.kind',
+                `   const predecessorId=request?.predecessorId;
+   if(closed||pending||!request||Reflect.ownKeys(request).length!==(predecessorId===undefined?4:5)||
+       (predecessorId!==undefined&&(!/^[a-f0-9]{32}$/.test(predecessorId)||request.operationId!==request.sourceId))||request.kind`],
+            ['   const {scope}=queued;\n   pending=true;', `   const {scope}=queued;
+   const previous=predecessorId===undefined?null:spent.get(predecessorId);
+   const exactPredecessor=()=>!closed&&previous&&previous===lastAdmitted&&previous.admitted&&
+    previous.explicitlyRevoked&&previous.revoked?previous.targetId:null;
+   pending=true;`],
+            ['const status=await reserve(input,trace);', `const allowPredecessorLag=sourceId!==operationId&&lagParent?.sourceId===sourceId&&
+     lagParent.targetId===targetId&&lagParent.predecessor===lastAdmitted&&lastAdmitted?.explicitlyRevoked===true;
+    const status=await reserve({...input,allowPredecessorLag},trace);
+    if(status==='COMMITTED'&&(sourceId===operationId||allowPredecessorLag))lagParent=null;`],
+            ['now:wakeHost.now,report,scope});', 'now:wakeHost.now,predecessorTarget:exactPredecessor,report,scope});'],
+            ['    const result=outcome?.result??null;\n    reply(result);', `    if(outcome?.disposition==='PREDECESSOR_TARGET_LAG'){
+     if(closed||!exactPredecessor()){reply(null);return;}
+     lagParent={sourceId,targetId,predecessor:previous};
+     report('D_RESULT','WAIT_EXPECTED','PREDECESSOR_TARGET_LAG',scope);
+     port.postMessage({kind:'D_RESULT',operationId,route,result:null,disposition:outcome.disposition});
+     return;
+    }
+    const result=outcome?.result??null;
+    reply(result);`],
+            ['request(operationId,scope,sourceId){', 'request(operationId,scope,sourceId,predecessorId){'],
+            ['pending.set(operationId,{done,scope});',
+                'pending.set(operationId,{done,scope,predecessorId});'],
+            ["port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId});",
+                "port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId})});"],
+            ["   const {done,scope}=entry;pending.delete(packet.operationId);report('D_RESULT','STARTED','RESULT_RECEIVED',scope);",
+                `   const {done,scope}=entry;pending.delete(packet.operationId);report('D_RESULT','STARTED','RESULT_RECEIVED',scope);
+   if(Object.hasOwn(packet,'disposition')){
+    if(entry.predecessorId===undefined||packet.disposition!=='PREDECESSOR_TARGET_LAG'||packet.result!==null||
+       Reflect.ownKeys(packet).length!==5||!['tabId','frameId','documentId'].every(k=>route[k]===packet.route?.[k])){
+     done({kind:'POLICY_DENIED'});return;
+    }
+    report('D_RESULT','WAIT_EXPECTED','PREDECESSOR_TARGET_LAG',scope);
+    done({kind:'PREDECESSOR_TARGET_LAG'});return;
+   }`]);
+        edit('dev-d-client.js',
+            ['request:(...args)=>', 'connection:()=>channel?.closed===false?channel:null,request:(...args)=>']);
+        edit('dev-d-reconcile.js',
+            ['    let current;', '    let current,lastWatch;'],
+            ['current = {target, pending: !!current, pageDataUpdated: false, navigationFinished: false};',
+                `current = {target, previousWatch: lastWatch, pending: !!current, pageDataUpdated: false, navigationFinished: false};
+            if(target!==null)lastWatch=current;`],
+            [' let lastSnapshot;', ' let lastSnapshot, activeBinding;'],
+            ["attempt={identity,navigation:navigationState,sourceId,operationId:sourceId,stage:'INITIAL',waiting:false,finished:false};",
+                `const connection=dataChannel.connection();
+   const predecessor=attempt?.navigation!==navigationState&&receipt&&active&&retired===active&&
+    navigationState.previousWatch===activeNavigation&&
+    activeBinding?.connection===connection&&activeBinding.targetId!==identity.targetId?activeBinding.operationId:undefined;
+   attempt={identity,navigation:navigationState,sourceId,operationId:sourceId,predecessor,connection,
+    stage:'INITIAL',waiting:false,finished:false};`],
+            ['  if(candidateAttempt.finished){', `  if(candidateAttempt.lag&&dataChannel.connection()!==candidateAttempt.connection){
+   cancelWaiting();
+   return {state:'ATTEMPT_SPENT_DENY'};
+  }
+  if(candidateAttempt.finished){`],
+            ['dataChannel.request(operationId,candidateAttempt.identity,sourceId)',
+                "dataChannel.request(operationId,candidateAttempt.identity,sourceId,candidateAttempt.stage==='INITIAL'&&dataChannel.connection()===candidateAttempt.connection?candidateAttempt.predecessor:undefined)"],
+            ["    const waiting=outcome.kind==='WAIT_SOURCE';", `    const lag=outcome.kind==='PREDECESSOR_TARGET_LAG'&&candidateAttempt.predecessor!==undefined&&
+     dataChannel.connection()===candidateAttempt.connection;
+    const waiting=outcome.kind==='WAIT_SOURCE'||lag;`],
+            ["waiting?'WAIT_SOURCE_UPDATE':outcome.kind", "lag?'PREDECESSOR_TARGET_LAG':waiting?'WAIT_SOURCE_UPDATE':outcome.kind"],
+            ["candidateAttempt.stage='ELIGIBLE';candidateAttempt.after=sourceOpportunity();",
+                "candidateAttempt.stage='ELIGIBLE';candidateAttempt.lag=lag;candidateAttempt.after=sourceOpportunity();"],
+            ['active=c;activeNavigation=navigationState;',
+                'active=c;activeBinding={operationId,targetId:identity.targetId,connection:dataChannel.connection()};activeNavigation=navigationState;']);
+        edit('d1-console.js', [' ENTRY_SETUP_FAILED ', ' PREDECESSOR_TARGET_LAG ENTRY_SETUP_FAILED ']);
+    }
     return reader;
 }
 
