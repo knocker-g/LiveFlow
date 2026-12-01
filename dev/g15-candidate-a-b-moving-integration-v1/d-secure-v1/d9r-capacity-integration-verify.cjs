@@ -14,11 +14,14 @@ function pinned(artifact, name, expected) {
     return bytes.toString('utf8');
 }
 const digest = code => createHash('sha256').update(code).digest('hex');
-async function verifyChromium({chromium, artifact, mode = 'green', built}) {
+async function verifyChromium({chromium, artifact, mode = 'green', built, profile = 'capacity-wait'}) {
 assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes].includes(mode));
-assert.ok(!mode.startsWith('target-b1') || built, 'B1 requires qualified in-memory bundles');
-const worker = built?.worker ?? pinned(artifact, 'worker', 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
-let content = built?.content ?? pinned(artifact, 'content', '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
+assert.ok(profile === 'capacity-wait' || profile === 'b1');
+const b1 = profile === 'b1' ? require('./d9r-plus-artifact.cjs').b1Profile : null;
+if (b1) assert.ok(artifact && !built && targetModes.includes(mode), 'B1 profile requires a disk artifact');
+assert.ok(!mode.startsWith('target-b1') || built || b1, 'B1 requires B1 bundles');
+const worker = built?.worker ?? pinned(artifact, 'worker', b1?.worker.sha256 ?? 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
+let content = built?.content ?? pinned(artifact, 'content', b1?.content.sha256 ?? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
 const artifactInput = {content: digest(content), worker: digest(worker)};
 function watch(from, to) {
     assert.equal(content.split(from).length, 2, 'Pinned source anchor changed');
@@ -44,13 +47,14 @@ if (mode === 'observer-async') {
         'const returned = (observer.onCommit(record.identity, proof), Promise.resolve());');
 }
 const manifest = built?.manifest ?? JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json')));
+if (b1) assert.equal(manifest.name, b1.name);
 const result = await runChromium({chromium, source: worker + '\n' + content, scenario,
     before: '(' + setup + ')(' + JSON.stringify(manifest) + ',' + JSON.stringify(mode) + ',' + createDiagnostics + ')',
     realTime: true});
 console.log(JSON.stringify({...result, artifactInput, instrumentedContent: digest(content), logs: result.logs?.filter(row =>
     /^(COLLECTOR_|REGISTRY_|RETIREMENT|GENERATION|ANIMATION)/.test(row[1]))}));
 verify(result, mode);
-return result;
+return {...result, artifactInput, instrumentedContent: digest(content)};
 }
 
 function createDiagnostics() {
@@ -379,7 +383,7 @@ async function scenario() {
             await until(() => f.lagDisposition && saw('PREDECESSOR_TARGET_LAG'), 4000, 'No private predecessor disposition');
             const initial = await f.readDurable();
             await sleep(220);
-            if (f.successorData !== 1 || f.successorAdmissions || f.successorReads)
+            if (f.successorRequests !== 1 || f.successorData !== 1 || f.successorAdmissions || f.successorReads || f.successorAnimations)
                 throw Error('Initial mismatch or cadence alone acquired a successor');
             if (f.mode === 'target-b1-failed') {
                 f.wake();
@@ -395,7 +399,7 @@ async function scenario() {
                 successorAfterRetirement: f.successorAfterRetirement, topNoData: f.topNoData,
                 initialPayloadDiscarded: f.initialPayloadDiscarded, initial, finalInitial: await f.readDurable(),
                 recovery: f.successorOperations > 1 ? await f.readDurable(1) : null,
-                data: f.successorData, operations: f.successorOperations, reads: f.successorReads,
+                data: f.successorRequests, main: f.successorData, operations: f.successorOperations, reads: f.successorReads,
                 admissions: f.successorAdmissions ?? 0, animations: f.successorAnimations, moving: !!f.successorMoving,
                 oldEffects: f.oldEffects, firstFaultCount: f.diagnostics.snapshot().firstFaultCount,
                 singleOpportunities: f.singleOpportunities ?? 0,
@@ -476,6 +480,7 @@ function verify(result, mode) {
         assert.equal(result.firstFaultCount, 0);
         if (mode === 'target-b1-no-opportunity') {
             assert.equal(result.data, 1);
+            assert.equal(result.main, 1);
             assert.equal(result.operations, 1);
             assert.equal(result.reads + result.admissions + result.animations, 0);
             assert.deepEqual(result.finalInitial, result.initial);
@@ -483,6 +488,7 @@ function verify(result, mode) {
             return;
         }
         assert.equal(result.data, 2);
+        assert.equal(result.main, 2);
         assert.equal(result.operations, 2);
         assert.deepEqual(result.finalInitial, {...result.initial, followed: true, retainedTarget: false});
         assert.equal(result.recovery.state, 'SPENT');
@@ -495,7 +501,9 @@ function verify(result, mode) {
             assert.equal(result.recovery.result, 'READY');
             assert.equal(result.singleOpportunities, 1);
             assert.equal(result.admissions, 1);
-            assert.ok(result.reads > 0 && result.animations > 0 && result.moving);
+            assert.equal(result.reads, 1);
+            assert.equal(result.animations, 1);
+            assert.equal(result.moving, true);
             if (mode === 'target-b1-top') assert.ok(result.topNoData);
         }
         return;
@@ -514,7 +522,9 @@ function verify(result, mode) {
             assert.ok(result.targetComparison.requestedEqualsExtracted && result.targetComparison.extractedEqualsCurrent);
             assert.equal(result.durable.result, 'READY');
             assert.equal(result.successorAdmissions, 1);
-            assert.ok(result.successorReads > 0 && result.successorAnimations > 0 && result.successorMoving);
+            assert.equal(result.successorReads, 1);
+            assert.equal(result.successorAnimations, 1);
+            assert.equal(result.successorMoving, true);
         } else {
             assert.ok(result.mismatch && result.attemptUsed && result.resultValid && result.afterHydrationMatches);
             assert.equal(result.targetComparison.requestedEqualsExtracted, false);
