@@ -1,0 +1,324 @@
+{
+  "phase": "D9R-B1-INTEGRATED-HOST-BUILD",
+  "status": "PASS_OFFLINE",
+  "sourceCommit": "e3589e1d614c40a2d8fc8f2c7f996bfd8cad5c11",
+  "buildCommit": "8e2f29d2d32a2ff7bb10dfe01e40dcad22afea0f",
+  "qualificationCommit": "340df2f55ec6de3f8ab901136c09ea0403c91830",
+  "reproduce": {
+    "priorArtifactRootEnv": "LIVEFLOW_PRIOR_ARTIFACT_ROOT",
+    "isolatedChromiumEnv": "LIVEFLOW_ISOLATED_CHROMIUM",
+    "command": "node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs --recovery --renderer --identity --proof-lifecycle --source-lifecycle --b1 --emit-d9r-b1",
+    "readOnlyResumeFlag": "--verify-existing-b1"
+  },
+  "out": "build/d-secure-v1-live-d9r-b1-20261201",
+  "artifactSha256": "54c7b9cc52b8c6bfda6ff44ef2512675482a0215e67f9c2b5407c904e3baa5cb",
+  "hashDefinition": "SHA256 of compact JSON mapping sorted artifact relative paths to SHA256",
+  "files": {
+    "_locales/en/messages.json": "adfe0aee70b18b9686dbc1fa2326c86616816204c7e7d172c54530f7b16ea5d3",
+    "_locales/ja/messages.json": "ff149027911375b618b75cf3c9756932455b5f8b7848ee828e4826ae743bab85",
+    "dist/content.js": "e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7",
+    "dist/worker.js": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9",
+    "icons/icon128.png": "db5396a52537cea39e9bf30a104b9f32823c0a8b27a43c909cb5713d81782269",
+    "icons/icon16.png": "f485b9ff27d48b5586c01e554c0ef87857c26199779b66113b2eb334e87e2da7",
+    "icons/icon32.png": "3e290a9a5545065533cdfb307f38a023f2a4de3388387fa2ba97ed1c69029b66",
+    "icons/icon48.png": "903c7b461029cb8e1147fc1c5d94a5f251c78c884c5b5e139928ace91160ceb3",
+    "manifest.json": "de2185e5473ac7b204049188ae2c0ffda5fce35efc8d954dfb3ebf1bfbb1865e",
+    "popup/popup.css": "ca7ae82d504250be4be03f8cadea5b62414bef1f91a51564fd09cea513384955",
+    "popup/popup.html": "11661130529ae7db52a868f98ffdb6bbf9166087f3ffc9631b99c5c554e53786",
+    "popup/popup.js": "bc621a102baffd06ce6e710bca223b8eebd20d30cb1c9afdb1e734f0414f51e9",
+    "src/settings-core.js": "f91ecf53575ece372053b249a9400968d43c58203774819b34f789d7a9117a48"
+  },
+  "bundles": {
+    "content": {
+      "modules": 42,
+      "sha256": "e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7"
+    },
+    "worker": {
+      "modules": 8,
+      "sha256": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9"
+    }
+  },
+  "manifestDiff": {
+    "name": {
+      "before": "LiveFlow D-SECURE-V1 D9R (Capacity Wait Host verification)",
+      "after": "LiveFlow D-SECURE-V1 D9R (B1 Host verification)"
+    }
+  },
+  "qualification": {
+    "runtimeChanged": false,
+    "inMemoryHashMatch": true,
+    "changedOutputPaths": [
+      "dist/content.js",
+      "dist/worker.js",
+      "manifest.json"
+    ],
+    "pinnedModuleGraph": true,
+    "fixtureCodeExcluded": true,
+    "endpoints": [
+      "/youtubei/v1/live_chat/get_live_chat?prettyPrint=false",
+      "/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false"
+    ],
+    "normalPathFaults": 0,
+    "publicMainPublications": 0,
+    "method": "POST",
+    "credentials": "omit",
+    "remoteImageAssignmentDisabled": true,
+    "smoke": {
+      "directAndSpa": {
+        "data": 3,
+        "read": 2,
+        "animations": 2
+      },
+      "recovered": {
+        "data": 2,
+        "read": 1,
+        "animations": 1
+      },
+      "exhausted": {
+        "data": 2,
+        "read": 0,
+        "animations": 0
+      },
+      "unresponsiveQueueHead": {
+        "data": 3,
+        "read": 1,
+        "animations": 1
+      },
+      "wrongTarget": {
+        "data": 1,
+        "read": 0,
+        "animations": 0
+      },
+      "fullL1Pending": {
+        "data": 1,
+        "read": 1,
+        "animations": 0
+      },
+      "readUnknown": {
+        "data": 1,
+        "read": 1,
+        "animations": 0
+      },
+      "silentQueueHead": {
+        "data": 3,
+        "read": 1,
+        "animations": 1,
+        "duplicateSlotDenied": true,
+        "earlyCadenceDenied": true
+      },
+      "crossRealmSpa": {
+        "data": 2,
+        "read": 2,
+        "animations": 2
+      },
+      "crossRealmTop": {
+        "data": 2,
+        "read": 2,
+        "animations": 2
+      },
+      "delayedNativeReject": {
+        "data": 2,
+        "read": 3,
+        "animations": 3
+      },
+      "unobservableSettlement": {
+        "data": 1,
+        "read": 1,
+        "successorData": 0,
+        "retirement": "DENIED_POLICY",
+        "firstFault": "SETTLEMENT_UNOBSERVABLE"
+      },
+      "speciesSubscriptionFailure": {
+        "data": 1,
+        "read": 1,
+        "successorData": 0,
+        "retirement": "DENIED_POLICY",
+        "firstFault": "SETTLEMENT_UNOBSERVABLE"
+      },
+      "identityDirectSpa": {
+        "data": 2,
+        "read": 3,
+        "animations": 5,
+        "geometryVetoes": 2
+      },
+      "identityRecoveryTop": {
+        "data": 3,
+        "read": 3,
+        "animations": 5,
+        "geometryVetoes": 1
+      },
+      "continuationWithoutActions": {
+        "data": 2,
+        "read": 4,
+        "animations": 3
+      },
+      "r1MediaWait": [
+        2,
+        2,
+        2
+      ],
+      "r2UnusedCursor": [
+        1,
+        2,
+        2
+      ],
+      "rapidLatest": [
+        3,
+        2,
+        2
+      ],
+      "rapidABA": [
+        3,
+        2,
+        2
+      ],
+      "latestAfterRetirement": [
+        2,
+        2,
+        2
+      ],
+      "activeAdWait": [
+        1,
+        2,
+        2
+      ]
+    },
+    "chromium": {
+      "target-b1": {
+        "data": 2,
+        "main": 2,
+        "read": 1,
+        "admissions": 1,
+        "animations": 1,
+        "moving": true,
+        "firstFaultCount": 0,
+        "artifactInput": {
+          "content": "e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7",
+          "worker": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9"
+        },
+        "instrumentedContent": "78a2425b85ffadc1fb7d2f7ed72637060344395390dcf0e733f68fe1bb160ddb",
+        "initialMismatch": {
+          "admissions": 0,
+          "read": 0,
+          "animations": 0,
+          "payloadDiscarded": true,
+          "durable": {
+            "state": "SPENT",
+            "result": "PREDECESSOR_TARGET_LAG",
+            "followed": false,
+            "retainedTarget": true,
+            "readRows": 0
+          }
+        },
+        "sourceOpportunities": 1
+      },
+      "target-b1-top": {
+        "data": 2,
+        "main": 2,
+        "read": 1,
+        "admissions": 1,
+        "animations": 1,
+        "moving": true,
+        "firstFaultCount": 0,
+        "artifactInput": {
+          "content": "e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7",
+          "worker": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9"
+        },
+        "instrumentedContent": "78a2425b85ffadc1fb7d2f7ed72637060344395390dcf0e733f68fe1bb160ddb",
+        "initialMismatch": {
+          "admissions": 0,
+          "read": 0,
+          "animations": 0,
+          "payloadDiscarded": true,
+          "durable": {
+            "state": "SPENT",
+            "result": "PREDECESSOR_TARGET_LAG",
+            "followed": false,
+            "retainedTarget": true,
+            "readRows": 0
+          }
+        },
+        "sourceOpportunities": 1
+      },
+      "target-first": {
+        "data": 1,
+        "main": 1,
+        "read": 1,
+        "admissions": 1,
+        "animations": 1,
+        "moving": true,
+        "firstFaultCount": 0,
+        "artifactInput": {
+          "content": "e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7",
+          "worker": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9"
+        },
+        "instrumentedContent": "78a2425b85ffadc1fb7d2f7ed72637060344395390dcf0e733f68fe1bb160ddb"
+      },
+      "target-third": {
+        "data": 1,
+        "main": 1,
+        "read": 0,
+        "admissions": 0,
+        "animations": 0,
+        "moving": false,
+        "firstFaultCount": 0,
+        "artifactInput": {
+          "content": "e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7",
+          "worker": "8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9"
+        },
+        "instrumentedContent": "78a2425b85ffadc1fb7d2f7ed72637060344395390dcf0e733f68fe1bb160ddb",
+        "outcome": "DENIED"
+      }
+    }
+  },
+  "runs": {
+    "firstAttempt": {
+      "exitCode": 13,
+      "reason": "Isolated Chromium loopback connection did not complete in the default sandbox",
+      "artifactCreated": true
+    },
+    "qualification": {
+      "exitCode": 0,
+      "existingReadback": true,
+      "artifactRewritten": false,
+      "chromiumNetwork": "Local fixture only. Bundles read from disk and hash checked before existing Content instrumentation."
+    }
+  },
+  "preservation": {
+    "priorArtifacts": {
+      "p2": 13,
+      "d2": 13,
+      "d3": 13,
+      "d4": 13,
+      "d5": 13,
+      "d6": 13,
+      "d7": 13,
+      "d8": 13,
+      "d9": 13,
+      "d9rPlus": 13,
+      "d9rRenderer": 13,
+      "d9rIdentity": 13,
+      "sourceLifecycle": 13,
+      "capacityWait": 13
+    },
+    "priorOutputFileCount": 182,
+    "perFileAndAggregateHashMatchBeforeAndAfter": true,
+    "originalWorktreeBeforeAfterMatch": true,
+    "originalWorktree": {
+      "head": "f1b3a0c8961a3fad8d999f1b2e3cae6b0526dba8",
+      "index": "666715ea33619c91d064d5e63f0edc8cd1988aa1c25d662b42a0a3127eb2ab32",
+      "dirty": [
+        [
+          "dev/g15-g2-e1e2-isolated-guards/guards.cjs",
+          "c5337a972d584ccbde898969e82c8d4db1fc3ded2d5a9e983113e364058ffb67"
+        ]
+      ],
+      "untracked": 749,
+      "untrackedDigest": "a42f3588112a81477c030f62ccdc99425b7dd326adaa1c07b2361eafd5e1aaea",
+      "status": "4ab1f1499b3531e35a7d8b8b89414fc86dec2813a14a17a8e95b53f528f586b6"
+    }
+  },
+  "hostQualified": false,
+  "productChanged": false,
+  "lockChanged": false
+}
