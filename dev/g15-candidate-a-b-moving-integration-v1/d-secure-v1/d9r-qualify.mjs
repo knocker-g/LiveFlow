@@ -15,6 +15,7 @@ const b1r = process.argv.includes('--b1r');
 const d10a1 = process.argv.includes('--d10-a1');
 const d10a1r = process.argv.includes('--d10-a1-r');
 const d10b0 = process.argv.includes('--d10-b0');
+const d10b1ab = process.argv.includes('--d10-b1-ab');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -35,6 +36,7 @@ const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
+assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
 assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R].filter(Boolean).length <= 1,
@@ -66,7 +68,7 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
-const d10Options = {...options, b1r, d10a1, d10a1r};
+const d10Options = {...options, b1r, d10a1, d10a1r, d10b1ab};
 const baseReader = d10Reader ? d10Reader.createReader(d10Options, true) :
     require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
 const reader = d10Reader ? d10Reader.createReader(d10Options) :
@@ -178,8 +180,8 @@ if (d10a1) {
 }
 let retirementModuleDiff;
 if(d10a1r){
-    const a1Content=d10Reader.createReader({...d10Options,d10a1r:false});
-    const a1Worker=d10Reader.createReader({...d10Options,d10a1r:false},true);
+    const a1Content=d10Reader.createReader({...d10Options,d10a1r:false,d10b1ab:false});
+    const a1Worker=d10Reader.createReader({...d10Options,d10a1r:false,d10b1ab:false},true);
     const priorContent=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,a1Content));
     const priorWorker=bundle('src/worker-entry.js',id=>source(id,a1Worker));
     assert.equal(hash(priorContent.code),'74796487776b3b089836e3e219ecfa5866c09ce768b8651ab3da65f59051b576');
@@ -282,11 +284,18 @@ if (emitB1) {
 const runShell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
 if(d10b0){
-    assert.equal(bundles.content.sha256,'9b2a8b0aea3eda680ff1b024e4367d2200211cebd5f5edbba69218849893a77b');
+    const a1r = d10b1ab ? d10Reader.createReader({...d10Options,d10b1ab:false}) : reader;
+    const stable = bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,a1r));
+    const b1abDiff=Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==stable.sources[id]);
+    assert.deepEqual(b1abDiff,d10b1ab?['acquisition-owner','dev-d-accounting','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
+    assert.equal(hash(stable.code),'9b2a8b0aea3eda680ff1b024e4367d2200211cebd5f5edbba69218849893a77b');
     assert.equal(bundles.worker.sha256,'32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
-    const matrix=await require('./d10-b0-fixture.cjs').run(runShell);
+    const fixture=require('./d10-b0-fixture.cjs');
+    const matrix=await fixture.run(runShell,{corrected:d10b1ab});
+    const negative=d10b1ab?await fixture.rejectInvalidAlignment(targets.content.code,contentCode=>
+        adapter.exports({contentCode,workerCode:targets.worker.code,manifest})):null;
     const browser = chromium ? await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
-        chromium, mode: 'target-d10-b0-rate',
+        chromium, mode: d10b1ab ? 'target-d10-b1-alignment' : 'target-d10-b0-rate',
         built: {content: targets.content.code, worker: targets.worker.code, manifest}
     }) : null;
     for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
@@ -295,7 +304,7 @@ if(d10b0){
     for(const [name,artifact] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,d9rIdentity:identityArtifact,
         sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
         assert.equal(verifyArtifact(artifact,artifact.artifactSha256),preserved[name]);
-    console.log(JSON.stringify({bundles,preserved,matrix,browser,artifactWritten:false,baselineB1RByteIdentical:true}));
+    console.log(JSON.stringify({bundles,preserved,matrix,negative,browser,b1abDiff,artifactWritten:false,baselineB1RByteIdentical:true}));
     process.exit(0);
 }
 const observedShells = [];

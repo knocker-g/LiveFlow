@@ -358,6 +358,87 @@ function createReader(options = {}, worker = false) {
                 "                } catch (error) {\n                    if(kind==='audit')ownerPort.finishRetirementAudit?.(proof,false);\n                    fault(error?.message || 'COLLECTOR_FAILED');\n                }"]
         ]);
     }
+    if (options.d10b1ab === true) {
+        if (options.d10a1r !== true) throw Error('D10-B1-AB requires D10-A1-R');
+        edit('dev-d-accounting', [
+            ["if(row.current()&&row.eligible()&&row.status!=='COMMITTED')", "if(!row.retirement.retired()&&row.current()&&row.eligible()&&row.status!=='COMMITTED')"],
+            ["   if(!row.current()){", "   if(row.retirement.retired()||!row.current()){"],
+            ["reportMeasurement(true);return payload;", "if(admittedMode==='replay'&&settled==='COMMITTED')retirement.confirmSettlement(key,epoch,portCurrent);reportMeasurement(true);return payload;"]
+        ]);
+        edit('acquisition-owner', [
+            ["if(auditProofs.get(proof)?.kind!=='PRE_BEGIN_NO_EMISSION_PROVEN')return false;",
+             "if(!['PRE_BEGIN_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED'].includes(auditProofs.get(proof)?.kind))return false;"],
+            ["record.kind!=='PRE_BEGIN_NO_EMISSION_PROVEN' ||\n             record.event.preBegin.portCurrent()",
+             "record.kind==='PRE_BEGIN_NO_EMISSION_PROVEN' ? record.event.preBegin.portCurrent() :\n             record.kind!=='INITIAL_ALIGNMENT_DISCARDED' || record.event.alignment.portCurrent()"],
+            ["const retired=()=>revoked&&phase==='TERMINAL'&&flight===ticket&&parserAudits.get(ticket)===audit;", `const retired=()=>flight===ticket&&parserAudits.get(ticket)===audit&&
+            (revoked&&phase==='TERMINAL'||!ticket.valid&&Boolean(audit?.preBeginInterruption));`],
+            ["            retired,\n            confirm(", `            retired,
+            confirmSettlement(operation,epoch,portCurrent){
+                if(ticket.kind==='BOOTSTRAP'&&flight===ticket&&ticket.valid&&!revoked&&key!==null&&
+                   key===operation&&epoch===privateReplay.operationId&&portCurrent()){
+                    audit.settlement=Object.freeze({ticket,owner:originOwner,binding,operation,epoch,portCurrent});
+                }
+            },
+            confirm(`],
+            ["operation,epoch,outcome,portCurrent});", "operation,epoch,outcome,portCurrent,interruption:audit.preBeginInterruption??null});"],
+            ["const preBegin=privateReplay&&revoked&&audit.preBegin?.portCurrent()&&", "const preBegin=privateReplay&&(revoked||audit.preBegin?.interruption===audit.preBeginInterruption)&&audit.preBegin?.portCurrent()&&"],
+            ["        if (!complete&&!preBegin)", `        const alignment=privateReplay&&audit.alignment&&complete&&!revoked&&ticket.valid&&ticket.kind==='BOOTSTRAP'&&
+            !ticket.accepted&&origin===null&&audit.occurrences===null&&audit.observed&&audit.parser.unknownTail===false&&
+            audit.alignment.normalizedOutputs===audit.parser.normalizedOutputs&&audit.alignment.portCurrent()
+                ?audit.alignment:null;
+        if(audit.alignmentRequired&&!alignment)readExit.fault();
+        if (!complete&&!preBegin)`],
+            ["preBegin?'PRE_BEGIN_NO_EMISSION_PROVEN':ticket.accepted", "preBegin?'PRE_BEGIN_NO_EMISSION_PROVEN':alignment?'INITIAL_ALIGNMENT_DISCARDED':ticket.accepted"],
+            ["...(preBegin?{preBegin}:{})", "...(preBegin?{preBegin}:alignment?{alignment}:{})"],
+            ["kind: preBegin?'PRE_BEGIN_NO_EMISSION_PROVEN':'AUDIT'", "kind: preBegin||alignment?outcome:'AUDIT'"],
+            ["if(preBegin&&activity&&!retirementAudit)", "if((preBegin||alignment)&&activity&&!retirementAudit)"],
+            ["}else if(preBegin)readExit.fault();","}else if(preBegin||alignment)readExit.fault();"],
+            ["(preBegin||complete && outcome === 'ACCEPTED')", "(preBegin||alignment||complete && outcome === 'ACCEPTED')"],
+            ["            state = step.nextState; return true;", `            state = step.nextState;
+            if(privateReplay&&flight&&!flight.valid&&!flight.accepted&&!revoked&&
+               step.pendingAction==='CLEAR'&&state.phase!=='STOPPED'&&
+               ['SEEK_STARTED','AD_ENTER','HIDDEN_ENTER'].includes(name)&&associationCurrent(facts())){
+                const audit=parserAudits.get(flight);
+                if(audit?.preBeginRegistered&&!audit.preBeginInterruption) audit.preBeginInterruption=name;
+            }
+            return true;`],
+            ["                        event('INITIAL_ALIGNMENT_REQUIRED');", "                        const transitioned = event('INITIAL_ALIGNMENT_REQUIRED');\n                        if (privateReplay&&!transitioned) return;"],
+            ["                        alignmentUsed = true; authority", `                        if (privateReplay) {
+                            const audit = parserAudits.get(ticket);
+                            if(audit)audit.alignmentRequired=true;
+                            if (audit?.settlement?.portCurrent() && audit.observed &&
+                                audit.parser?.state === 'COMPLETE' && audit.parser.normalizedOutputs === messages.length) {
+                                audit.alignment = Object.freeze({...audit.settlement, normalizedOutputs: messages.length});
+                            }
+                        }
+                        alignmentUsed = true; authority`]
+        ]);
+        edit('occurrence-provenance', [
+            ["                if(kind==='audit'&&receipt.kind==='PRE_BEGIN_NO_EMISSION_PROVEN'){", `                if(kind==='audit'&&receipt.kind==='INITIAL_ALIGNMENT_DISCARDED'){
+                    const e=receipt.event,p=e.alignment;
+                    if(e.owner!==owner||e.document!==document||e.binding!==binding||binding.mode!=='replay'||
+                       p?.owner!==owner||p.binding!==binding||p.ticket!==e.ticket||e.ticket.kind!=='BOOTSTRAP'||
+                       preBeginTickets.has(e.ticket)||acceptedTickets.has(e.ticket)||e.acceptedOrigin!==null||
+                       e.occurrences!==null||e.parserObserved!==true||e.coverage!=='COMPLETE'||e.outcome!==receipt.kind||
+                       e.parser?.state!=='COMPLETE'||e.parser.unknownTail!==false||!Number.isSafeInteger(p.normalizedOutputs)||
+                       p.normalizedOutputs<0||p.normalizedOutputs!==e.parser.normalizedOutputs||
+                       !/^[a-f0-9]{32}$/.test(p.epoch)||!p.operation.startsWith(p.epoch+':READ:'))
+                        return fail(null,'RETIREMENT_AUDIT_UNKNOWN');
+                    preBeginTickets.add(e.ticket);preBeginProofs.add(proof);consumed.add(proof);return true;
+                }
+                if(kind==='audit'&&receipt.kind==='PRE_BEGIN_NO_EMISSION_PROVEN'){`],
+            ["e.outcome!==receipt.kind||!['NO_DEBIT'", "e.outcome!==receipt.kind||p.interruption!==null&&!['SEEK_STARTED','AD_ENTER','HIDDEN_ENTER'].includes(p.interruption)||!['NO_DEBIT'"]
+        ]);
+        edit('ten-stage-collector', [
+            ["outerActions = 0, observedPromotions", "outerActions = 0, alignmentExcluded = 0, observedPromotions"],
+            ["        if (receipt.kind==='PRE_BEGIN_NO_EMISSION_PROVEN'){", `        if (['PRE_BEGIN_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED'].includes(receipt.kind)){
+            const excluded=receipt.kind==='INITIAL_ALIGNMENT_DISCARDED'?e.alignment?.normalizedOutputs:0;
+            if(!Number.isSafeInteger(excluded)||excluded<0||!Number.isSafeInteger(alignmentExcluded+excluded))
+                throw Error('AUDIT_INCOMPLETE');`],
+            ["            audited.add(e.ticket);\n            return;", "            alignmentExcluded+=excluded;audited.add(e.ticket);\n            return;"],
+            ["acceptedResponses: responses, outerActions,", "acceptedResponses: responses, alignmentExcluded, outerActions,"]
+        ]);
+    }
     return reader;
 }
 

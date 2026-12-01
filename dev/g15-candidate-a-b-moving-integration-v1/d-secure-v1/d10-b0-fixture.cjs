@@ -12,28 +12,32 @@ function replayPayload(index,offsets, {delay=1000,seek=true}={}){
     return body;
 }
 
-async function scene(shell,{position=0}={}){
-    let owner,target=TARGET_A;
-    const t=await setup(shell,{source:()=>target,configure({h,realm}){
+async function scene(shell,{position=0,editContent,editWorker}={}){
+    let owner,auditPort,target=TARGET_A;
+    const t=await setup(shell,{source:()=>target,editContent,editWorker,configure({h,realm}){
         h.f.value(h.r.video).position=position;
-        realm.captureFixtureOwner=value=>{owner=value;};
+        realm.captureFixtureOwner=(kind,value)=>{if(kind==="owner")owner=value;else auditPort=value;};
         // Capture the first returned Owner interface. Native facts, timers,
         // Worker accounting and the bundles themselves are left intact.
         vm.runInContext(`{
             const freeze=Object.freeze, capture=globalThis.captureFixtureOwner;
             delete globalThis.captureFixtureOwner;
+            let ownerSeen=false, auditSeen=false;
             Object.freeze=value=>{
                 const result=freeze(value);
-                if(value&&Object.hasOwn(value,'openBootstrap')&&Object.hasOwn(value,'localReadExit')&&
-                    Object.hasOwn(value,'status')){
-                    Object.freeze=freeze;
-                    capture(result);
+                if(!auditSeen&&value&&Object.hasOwn(value,'proofCoverage')&&Object.hasOwn(value,'recognizeAuditProof')){
+                    auditSeen=true;capture('audit',result);
                 }
+                if(!ownerSeen&&value&&Object.hasOwn(value,'openBootstrap')&&Object.hasOwn(value,'localReadExit')&&
+                    Object.hasOwn(value,'status')){
+                    ownerSeen=true;capture('owner',result);
+                }
+                if(ownerSeen&&auditSeen)Object.freeze=freeze;
                 return result;
             };
         }`,realm);
     }});
-    assert.ok(owner,'the composed owner interface was not captured');
+    assert.ok(owner&&auditPort,'the composed Owner and audit interfaces were not captured');
     assert.equal(t.h.requests.length,1);
     let serial=0;
     const reports=[];
@@ -46,7 +50,7 @@ async function scene(shell,{position=0}={}){
         serial=t.diagnostics.length;
         reports.push({label,phase:s.phase,control:s.replayPhase,reason:s.reason,accepted:s.accepted,
             pending:s.pending,consumed:s.consumedAuthorities,recovery:s.recovery,lastReanchor:s.lastReanchor,
-            attempts:s.attempts,foreground:s.foregroundResult,scopeFault:s.pendingScopes?.collectorFault===true,
+            attempts:s.attempts,auditProofs:auditPort.proofCoverage().audit,foreground:s.foregroundResult,scopeFault:s.pendingScopes?.collectorFault===true,
             coverageSpent:s.coverageEpisodeSpent,temporalReplaced:s.temporalReplaced,
             extracts:t.h.injections.length,reads:t.h.requests.map(req=>Object.hasOwn(JSON.parse(req.init.body),'currentPlayerState')?'REANCHOR':'ORDINARY'),
             animationStarts:t.launches.filter(name=>name==='liveflow-danmaku').length,
@@ -78,7 +82,7 @@ async function scene(shell,{position=0}={}){
 
 async function aligned(t,opts){await t.answer(0,[0,500],opts);}
 
-async function initialAlignment(shell,offsets,seek){
+async function initialAlignment(shell,offsets,seek,successor=false){
     const t=await scene(shell,{position:30});
     await t.answer(0,offsets,{seek});
     t.snap('bootstrap-response');
@@ -92,10 +96,33 @@ async function initialAlignment(shell,offsets,seek){
         await t.answer(1,[30000,30400]);
         t.snap('sequential-response');
     }
+    if(successor)await navigateAfterRecovery(t,2);
     return t.reports;
 }
 
-async function interruption(shell,kind,window,seek=true){
+async function navigateAfterRecovery(t, oldSequentialIndex) {
+    assert.equal(t.h.requests.length, oldSequentialIndex+1);
+    await t.answer(oldSequentialIndex,[],{delay:30000});
+    t.snap('before-navigation');
+    const animations=t.launches.filter(name=>name==='liveflow-danmaku').length;
+    t.video.position=0;
+    t.go();
+    await t.tick(15000);
+    assert.equal(t.h.injections.length,2,JSON.stringify(t.diagnostics.slice(-14)));
+    assert.equal(t.h.requests.length,oldSequentialIndex+1);
+    const retiredAt=t.diagnostics.findIndex(row=>row[3]==='RETIREMENT_COMPLETED');
+    const nextDataAt=t.diagnostics.findLastIndex(row=>row[3]==='DATA_SENT');
+    assert.ok(retiredAt>=0&&nextDataAt>retiredAt,'successor DATA before Full-L1 retirement');
+    assert.equal(t.launches.filter(name=>name==='liveflow-danmaku').length,animations);
+    t.snap('retired');
+    await t.tick(65000,'playing');
+    assert.equal(t.h.requests.length,oldSequentialIndex+2);
+    await t.answer(oldSequentialIndex+1,[0,500]);
+    assert.equal(t.launches.filter(name=>name==='liveflow-danmaku').length,animations+1,JSON.stringify(t.diagnostics.slice(-30)));
+    t.snap('successor-moving');
+}
+
+async function interruption(shell,kind,window,seek=true,successor=false){
     const t=await scene(shell);
     await aligned(t,{seek,delay:window==='waiting'?10000:1000});
     if(window!=='idle'){
@@ -133,6 +160,58 @@ async function interruption(shell,kind,window,seek=true){
         t.snap('after-cooldown');
     }
     assert.equal(new Set(t.h.requests.map(r=>JSON.parse(r.init.body).continuation)).size,t.h.requests.length);
+    if(successor)await navigateAfterRecovery(t,2);
+    return t.reports;
+}
+
+async function delayedInterruption(shell, outcome, settlementUnknown = false) {
+    let claims=0, held;
+    const actions=new Map();
+    const t=await scene(shell,{
+        editContent(packet){
+            if(packet.kind==='D_ACCOUNT')actions.set(packet.requestId,packet.action);
+            return packet;
+        },
+        editWorker(packet){
+            if(packet.kind!=='D_ACCOUNT_RESULT')return packet;
+            const action=actions.get(packet.requestId);
+            if(action==='CLAIM'&&++claims===2){held=packet;return null;}
+            if(action==='NO_EMISSION'&&settlementUnknown)return {...packet,status:'UNKNOWN_DENY'};
+            return packet;
+        }
+    });
+    await aligned(t,{delay:outcome==='COMMITTED'?1000:10000});
+    await t.tick(1000);
+    assert.equal(held?.status,outcome);
+    t.video.seeking=true;
+    await t.tick(1100,'seeking');
+    t.snap('claim-pending');
+    assert.equal(t.reports.at(-1).auditProofs,1);
+    assert.equal(t.h.requests.length,1);
+    t.pairs[0].late(held);
+    await t.flush();
+    t.pairs[0].late(held);
+    t.pairs[0].late({kind:'D_BUDGET_WAKE',budget:'READ'});
+    await t.flush();
+    t.snap('claim-released');
+    assert.equal(t.h.requests.length,1);
+    assert.equal(t.reports.at(-1).begin,1);
+    assert.equal(t.messages('D_ACCOUNT').filter(p=>p.action==='NO_EMISSION').length,outcome==='COMMITTED'?1:0);
+    const auditRejected=t.diagnostics.some(row=>row[3]==='AUDIT_RECEIPT_UNKNOWN');
+    assert.equal(auditRejected,settlementUnknown);
+    if(settlementUnknown){
+        t.go();
+        await t.tick(30000);
+        assert.equal(t.h.injections.length,1);
+        assert.equal(t.h.requests.length,1);
+    }else{
+        if(outcome==='COMMITTED')assert.ok(t.accountingRows().some(row=>row.classification==='NO_EMISSION_PROVEN'));
+        t.video.seeking=false;t.video.position=15;
+        await t.tick(12000,'seeked');
+        assert.equal(t.h.requests.length,2);
+        await t.answer(1,[15000,15500]);
+        await navigateAfterRecovery(t,2);
+    }
     return t.reports;
 }
 
@@ -183,23 +262,24 @@ async function postBegin(shell,partial){
     return t.reports;
 }
 
-async function run(shell){
+async function run(shell,{corrected=false}={}){
     const cases={
         alignmentAligned:()=>initialAlignment(shell,[30000,30500],true),
-        alignmentOutside:()=>initialAlignment(shell,[0],true),
-        alignmentUnknown:()=>initialAlignment(shell,[],true),
+        alignmentOutside:()=>initialAlignment(shell,[0],true,corrected),
+        alignmentUnknown:()=>initialAlignment(shell,[],true,corrected),
         alignmentNoAuthority:()=>initialAlignment(shell,[0],false),
         pauseIdle:()=>interruption(shell,'pause','idle'),
         pauseWait:()=>interruption(shell,'pause','waiting'),
         pauseDispatch:()=>interruption(shell,'pause','dispatched'),
         seekIdle:()=>interruption(shell,'seek','idle'),
-        seekWait:()=>interruption(shell,'seek','waiting'),
+        seekWait:()=>interruption(shell,'seek','waiting',true,corrected),
         seekDispatch:()=>interruption(shell,'seek','dispatched'),
         seekNoAuthority:()=>interruption(shell,'seek','idle',false),
         adIdle:()=>interruption(shell,'ad','idle'),
-        adWait:()=>interruption(shell,'ad','waiting'),
+        adWait:()=>interruption(shell,'ad','waiting',true,corrected),
         adDispatch:()=>interruption(shell,'ad','dispatched'),
         foregroundIdle:()=>interruption(shell,'hidden','idle'),
+        ...(corrected?{hiddenWait:()=>interruption(shell,'hidden','waiting',true,true)}:{}),
         playbackRate:()=>playbackRate(shell),
         coverageProgress:()=>coverageHole(shell,true),
         coverageNoProgress:()=>coverageHole(shell,false),
@@ -208,7 +288,7 @@ async function run(shell){
     };
     const results={};
     for(const [name,execute] of Object.entries(cases))results[name]=await execute();
-    const last=name=>results[name].at(-1);
+    const last=name=>results[name].find(row=>row.label==='reanchor-response'||row.label==='resume-response')??results[name].at(-1);
     const step=(name,label)=>results[name].find(row=>row.label===label);
     const fault=(name,reason)=>results[name].some(row=>row.reasons.some(r=>r[2]===reason));
     const reanchors=name=>last(name).reads.filter(mode=>mode==='REANCHOR').length;
@@ -217,7 +297,7 @@ async function run(shell){
     for(const name of ['alignmentOutside','alignmentUnknown']){
         assert.equal(step(name,'bootstrap-response').animationStarts,0);
         assert.equal(step(name,'bootstrap-response').accepted,0);
-        assert.ok(fault(name,'AUDIT_RECEIPT_UNKNOWN'));
+        assert.equal(fault(name,'AUDIT_RECEIPT_UNKNOWN'),!corrected,name);
         assert.equal(reanchors(name),1);
         assert.deepEqual(last(name).reads,['ORDINARY','REANCHOR','ORDINARY']);
         assert.equal(last(name).animationStarts,1);
@@ -232,13 +312,13 @@ async function run(shell){
         assert.equal(last(name).reads.length,step(name,'interrupted').reads.length);
         assert.equal(last(name).animationStarts,1);
     }
-    for(const [name,cause] of [['seekIdle','SEEK'],['seekWait','SEEK'],['adIdle','AD_EXIT'],['adWait','AD_EXIT'],['foregroundIdle','FOREGROUND']]){
+    for(const [name,cause] of [['seekIdle','SEEK'],['seekWait','SEEK'],['adIdle','AD_EXIT'],['adWait','AD_EXIT'],['foregroundIdle','FOREGROUND'],...(corrected?[['hiddenWait','FOREGROUND']]:[])]){
         assert.equal(last(name).lastReanchor,cause);
         assert.equal(reanchors(name),1);
         assert.equal(step(name,'interrupted').pending,0);
         assert.equal(step(name,'interrupted').reads.length,1);
         assert.equal(last(name).animationStarts,2);
-        assert.equal(fault(name,'AUDIT_RECEIPT_UNKNOWN'),name.endsWith('Wait'));
+        assert.equal(fault(name,'AUDIT_RECEIPT_UNKNOWN'),name.endsWith('Wait')&&!corrected,name);
     }
     assert.equal(last('seekNoAuthority').reason,'REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE');
     assert.equal(last('seekNoAuthority').reads.length,1);
@@ -271,6 +351,45 @@ async function run(shell){
         assert.equal(last(name).extracts,1);
         assert.ok(last(name).rows.some(row=>row[1]==='EMISSION_UNKNOWN'));
     }
+    if(corrected)for(const name of ['alignmentOutside','alignmentUnknown','seekWait','adWait','hiddenWait']){
+        assert.equal(fault(name,'PROOF_UNFINALIZED_OR_FOREIGN'),false,name);
+        const before=step(name,'before-navigation'),after=step(name,'successor-moving');
+        assert.equal(before.auditProofs,before.accepted+1,name);
+        assert.equal(after.extracts,2,name);
+    }
+    if(corrected){
+        results.delayedNoDebit=await delayedInterruption(shell,'NO_DEBIT');
+        results.delayedReservation=await delayedInterruption(shell,'COMMITTED');
+        results.unknownNoEmission=await delayedInterruption(shell,'COMMITTED',true);
+    }
     return results;
 }
-module.exports={run};
+async function rejectInvalidAlignment(contentCode, makeShell) {
+    const cases=[
+        ['foreign','audit.alignment = Object.freeze({...audit.settlement,','audit.alignment = Object.freeze({...audit.settlement,ticket:{},'],
+        ['count','normalizedOutputs: messages.length});','normalizedOutputs: messages.length+1});'],
+        ['partial','audit.parser = audit.trace.snapshot();','audit.parser = {...audit.trace.snapshot(),state:"INCOMPLETE"};'],
+        ['duplicate','const returned = observeSource(() => audit.receive(event, proof));',
+            'const returned = observeSource(() => {if(alignment)audit.receive(event,proof);return audit.receive(event,proof);});'],
+        ['missing','const returned = observeSource(() => audit.receive(event, proof));',
+            'const returned = observeSource(() => {if(!alignment)return audit.receive(event,proof);});']
+    ];
+    const results={};
+    for(const [name,before,after] of cases){
+        const source=contentCode.replace(before,()=>after);
+        assert.notEqual(source,contentCode,name);
+        const t=await scene(makeShell(source),{position:30});
+        await t.answer(0,[0,500]);
+        assert.equal(t.launches.filter(n=>n==='liveflow-danmaku').length,0,name);
+        t.go();
+        await t.tick(35000);
+        assert.equal(t.h.injections.length,1,name);
+        assert.equal(t.h.requests.length,1,name);
+        assert.equal(t.diagnostics.some(row=>row[3]==='RETIREMENT_COMPLETED'),false,name);
+        const rejection=t.diagnostics.find(row=>['AUDIT_RECEIPT_UNKNOWN','RETIREMENT_AUDIT','DUPLICATE_PROOF'].includes(row[3]))?.[3];
+        if(name!=='missing')assert.ok(rejection,name);
+        results[name]=rejection??'NO_RETIREMENT_ACK';
+    }
+    return results;
+}
+module.exports={run,rejectInvalidAlignment};
