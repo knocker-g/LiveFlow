@@ -24,17 +24,23 @@ const sourceLifecycle = process.argv.includes('--source-lifecycle');
 const emitSourceLifecycle = process.argv.includes('--emit-d9r-source-lifecycle');
 const emitCapacityWait = process.argv.includes('--emit-d9r-capacity-wait');
 const emitB1 = process.argv.includes('--emit-d9r-b1');
-const verifyExisting = process.argv.includes('--verify-existing-b1');
-const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1;
-assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot emit an artifact');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1].filter(Boolean).length <= 1,
+const emitB1R = process.argv.includes('--emit-d9r-b1r');
+const verifyExistingB1 = process.argv.includes('--verify-existing-b1');
+const verifyExistingB1R = process.argv.includes('--verify-existing-b1r');
+const verifyExisting = verifyExistingB1 || verifyExistingB1R;
+const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
+assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
 const chromium = process.env.LIVEFLOW_ISOLATED_CHROMIUM;
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
-assert.ok(!verifyExisting || emitB1, '--verify-existing-b1 requires --emit-d9r-b1');
+assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
+    'B1-R emission requires --b1r and the isolated Chromium executable');
+assert.ok(!verifyExistingB1 || emitB1, '--verify-existing-b1 requires --emit-d9r-b1');
+assert.ok(!verifyExistingB1R || emitB1R, '--verify-existing-b1r requires --emit-d9r-b1r');
 assert.ok(!emitCapacityWait || sourceLifecycle && !emitSourceLifecycle, 'Capacity emission requires its own Source Lifecycle output');
 const capacityRegression = process.argv.includes('--capacity-regression');
 assert.ok(!capacityRegression || sourceLifecycle && !emitPlus && !emitRenderer && !emitIdentity && !emitQualifiedLifecycle,
@@ -208,10 +214,11 @@ if (b1Artifact) {
     assert.equal(Object.keys(preserved).length, 15);
     assert.equal(Object.values(preserved).reduce((sum, count) => sum + count, 0), 195);
 }
-const previous = capacityArtifact ?? (emitCapacityWait ? sourceLifecycleArtifact : emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9);
+const previous = emitB1R ? b1Artifact :
+    capacityArtifact ?? (emitCapacityWait ? sourceLifecycleArtifact : emitSourceLifecycle ? identityArtifact : emitIdentity ? rendererArtifact : emitRenderer ? integrated : d9);
 const emitted = emitPlus || emitRenderer || emitIdentity || emitQualifiedLifecycle ? require('./d9r-plus-artifact.cjs').emit({
     root, targets, bundles, preserved, renderer: emitRenderer, identity: emitIdentity,
-    artifactRoot, sourceLifecycle: emitSourceLifecycle, capacityWait: emitCapacityWait, b1: emitB1, verifyExisting,
+    artifactRoot, sourceLifecycle: emitSourceLifecycle, capacityWait: emitCapacityWait, b1: emitB1, b1r: emitB1R, verifyExisting,
     manifest: emitIdentity || emitRenderer || emitQualifiedLifecycle
         ? JSON.parse(readArtifact(previous.out + '/manifest.json')) : manifest,
     previousFiles: previous.files
@@ -401,9 +408,10 @@ if (emitB1) {
 }
 if (b1r && chromium) {
     const {verifyChromium} = require('./d9r-capacity-integration-verify.cjs');
+    const input = emitB1R ? {artifact: path.join(artifactRoot, emitted.evidence.out), profile: 'b1r'} :
+        {built: {content: targets.content.code, worker: targets.worker.code, manifest}};
     for (const mode of ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'])
-        chromiumResults[mode] = await verifyChromium({chromium, mode,
-            built: {content: targets.content.code, worker: targets.worker.code, manifest}});
+        chromiumResults[mode] = await verifyChromium({chromium, mode, ...input});
 }
 if (emitted || proofLifecycle) {
     for (const [phase, expected] of Object.entries(d9.preservedArtifactHashes))
@@ -437,7 +445,7 @@ if (checkRuntime) {
 emitted?.readback();
 console.log(JSON.stringify({bundles, changed, preserved, smoke, artifactWritten: !!emitted && !verifyExisting,
     ...(emitQualifiedLifecycle ? {endpoints, normalPathFaults: 0, workerByteIdentical: !emitB1} : {}),
-    ...(emitB1 ? {chromium: chromiumResults, verifiedExistingArtifact: verifyExisting, publicMainPublications: 0, credentials: 'omit', method: 'POST',
+    ...(emitB1 || emitB1R ? {chromium: chromiumResults, verifiedExistingArtifact: verifyExisting, publicMainPublications: 0, credentials: 'omit', method: 'POST',
         remoteImageAssignmentDisabled: true} : {}),
     ...(b1r ? {b1rContentDiff, chromium: chromiumResults, workerByteIdenticalToB1: true, endpoints,
         normalPathFaults: 0, publicMainPublications: 0, remoteImageAssignmentDisabled: true} : {}), ...emitted?.evidence}));

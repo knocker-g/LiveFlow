@@ -16,23 +16,33 @@ const b1Profile = Object.freeze({
     content: Object.freeze({modules: 42, sha256: 'e757d0c0ec79a047fd92e482e3e7b95775293bb05e85d2f9a94f080933fa9ff7'}),
     worker: Object.freeze({modules: 8, sha256: '8c20ca3d452bf32103e13692b2fb56d0d0fd5eaf10d026dc45d224c1a52624e9'})
 });
+const b1rProfile = Object.freeze({
+    out: 'build/d-secure-v1-live-d9r-b1r-20261201',
+    name: 'LiveFlow D-SECURE-V1 D9R (B1-R Host verification)',
+    baseline: '8d254d9c2f1b0363770f62225e027db819be0fcc',
+    content: Object.freeze({modules: 42, sha256: '8b8f556f9e4105d9607b142a016e43ac20543690b653529f28cad313a648946a'}),
+    worker: b1Profile.worker,
+    priorAggregate: '54c7b9cc52b8c6bfda6ff44ef2512675482a0215e67f9c2b5407c904e3baa5cb'
+});
 
 function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
-    renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false, verifyExisting = false}) {
-    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1].filter(Boolean).length <= 1);
-    assert.ok(!verifyExisting || b1, 'Only B1 can qualify an existing output');
+    renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false, b1r = false,
+    verifyExisting = false}) {
+    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r].filter(Boolean).length <= 1);
+    const profile = b1r ? b1rProfile : b1 ? b1Profile : null;
+    assert.ok(!verifyExisting || profile, 'Only B1 and B1-R can qualify an existing output');
     const variant = capacityWait ? 'capacity-wait' : sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
-    const out = b1 ? b1Profile.out : 'build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129');
-    const baseline = b1 ? b1Profile.baseline : capacityWait ? '5e80b050b7ee718eca7025fff9c2a2d1509d5d61' : sourceLifecycle ? '506d3a3f73ef40a376148c4aebdaca2b9c1d7dae' :
+    const out = profile?.out ?? ('build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129'));
+    const baseline = profile?.baseline ?? (capacityWait ? '5e80b050b7ee718eca7025fff9c2a2d1509d5d61' : sourceLifecycle ? '506d3a3f73ef40a376148c4aebdaca2b9c1d7dae' :
         identity ? '452e804184ab2f80fb639f603d4efcb345779834' :
-        renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7';
+        renderer ? 'eb2851c701aad093b25b26b833fe3c06843fa6ab' : '777c8e42325608d56b0d937bd07ac29c7664e1e7');
     const contentHash = capacityWait ? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec' : sourceLifecycle ? '458cfe06dac9c8386e530031ceb7278ee42cab8c0860226778f4f0f346b12504' :
         identity ? '70cb5d1af3f7dad1d31b98bc2f079c59b816507c95205a84233c51760c351d4b' :
         renderer ? 'e600c000f51db531c18639fbf4faafaa8d15bb3a2856797d5563c134670b1b5a' : approved.content.sha256;
-    const expected = b1 ? {content: b1Profile.content, worker: b1Profile.worker} :
+    const expected = profile ? {content: profile.content, worker: profile.worker} :
         {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    const priorCount = b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
+    const priorCount = b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), priorCount);
     const outputRoot = fs.realpathSync(artifactRoot);
     const destination = path.join(outputRoot, out);
@@ -40,12 +50,12 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     assert.ok(!fs.lstatSync(parent).isSymbolicLink());
     assert.equal(fs.realpathSync(parent), path.join(outputRoot, 'build'));
     assert.equal(fs.existsSync(destination), verifyExisting,
-        verifyExisting ? 'Existing B1 output is required' : 'Artifact output already exists');
-    const renamed = {...manifest, name: b1 ? b1Profile.name : capacityWait ? 'LiveFlow D-SECURE-V1 D9R (Capacity Wait Host verification)' :
+        verifyExisting ? 'Existing output is required' : 'Artifact output already exists');
+    const renamed = {...manifest, name: profile?.name ?? (capacityWait ? 'LiveFlow D-SECURE-V1 D9R (Capacity Wait Host verification)' :
         sourceLifecycle ? 'LiveFlow D-SECURE-V1 D9R (Source Lifecycle Host verification)' :
         identity ? 'LiveFlow D-SECURE-V1 D9R (Identity Host verification)' :
         renderer ? 'LiveFlow D-SECURE-V1 D9R (Renderer Host verification)' :
-        'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)'};
+        'LiveFlow D-SECURE-V1 D9R+ (Integrated Host verification)')};
     assert.deepEqual({...renamed, name: manifest.name}, manifest);
     const files = {};
     for (const name of Object.keys(previousFiles).sort()) {
@@ -61,10 +71,17 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     assert.equal(Object.keys(files).length, 13);
     assert.equal(hash(files['dist/content.js']), expected.content.sha256);
     assert.equal(hash(files['dist/worker.js']), expected.worker.sha256);
-    const prior = capacityWait ? require('./d9r-source-lifecycle-build-evidence.json') :
+    const prior = b1r ? require('./d9r-b1-build-evidence.json') :
+        capacityWait ? require('./d9r-source-lifecycle-build-evidence.json') :
         sourceLifecycle ? require('./d9r-identity-build-evidence.json') :
         identity ? require('./d9r-renderer-build-evidence.json') :
         renderer ? require('./d9r-plus-build-evidence.json') : null;
+    if (b1r) {
+        assert.equal(prior.artifactSha256, b1rProfile.priorAggregate);
+        assert.deepEqual(previousFiles, prior.files);
+        assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== prior.files[name]),
+            ['dist/content.js', 'manifest.json']);
+    }
     if (prior) {
         assert.ok(files['dist/worker.js'].equals(fs.readFileSync(path.join(outputRoot, prior.out, 'dist/worker.js'))));
     }
@@ -112,4 +129,4 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     };
 }
 
-module.exports = {emit, b1Profile};
+module.exports = {emit, b1Profile, b1rProfile};

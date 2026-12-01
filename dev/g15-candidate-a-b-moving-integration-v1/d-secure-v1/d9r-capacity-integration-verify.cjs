@@ -17,13 +17,17 @@ function pinned(artifact, name, expected) {
 const digest = code => createHash('sha256').update(code).digest('hex');
 async function verifyChromium({chromium, artifact, mode = 'green', built, profile = 'capacity-wait'}) {
 assert.ok(chromium && (artifact || built) && ['green', 'reserve-fail', 'observer-async', 'effect-throw', ...targetModes, ...b1rModes].includes(mode));
-assert.ok(!b1rModes.includes(mode) || built && !artifact, 'B1-R qualification requires in-memory bundles');
-assert.ok(profile === 'capacity-wait' || profile === 'b1');
-const b1 = profile === 'b1' ? require('./d9r-plus-artifact.cjs').b1Profile : null;
-if (b1) assert.ok(artifact && !built && targetModes.includes(mode), 'B1 profile requires a disk artifact');
-assert.ok(!mode.startsWith('target-b1') || built || b1, 'B1 requires B1 bundles');
-const worker = built?.worker ?? pinned(artifact, 'worker', b1?.worker.sha256 ?? 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
-let content = built?.content ?? pinned(artifact, 'content', b1?.content.sha256 ?? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
+assert.ok(profile === 'capacity-wait' || profile === 'b1' || profile === 'b1r');
+const b1rMode = b1rModes.includes(mode);
+assert.ok(!b1rMode || (profile === 'b1r' ? artifact && !built : profile === 'capacity-wait' && built && !artifact),
+    'B1-R disk input requires its pinned profile');
+const approved = profile === 'b1r' ? require('./d9r-plus-artifact.cjs').b1rProfile :
+    profile === 'b1' ? require('./d9r-plus-artifact.cjs').b1Profile : null;
+if (approved) assert.ok(artifact && !built && (profile === 'b1r' ? b1rMode : targetModes.includes(mode)),
+    'Pinned profile requires a matching mode and disk artifact');
+assert.ok(!mode.startsWith('target-b1') || built || approved, 'B1 requires B1 bundles');
+const worker = built?.worker ?? pinned(artifact, 'worker', approved?.worker.sha256 ?? 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
+let content = built?.content ?? pinned(artifact, 'content', approved?.content.sha256 ?? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
 const artifactInput = {content: digest(content), worker: digest(worker)};
 function watch(from, to) {
     assert.equal(content.split(from).length, 2, 'Pinned source anchor changed');
@@ -49,7 +53,7 @@ if (mode === 'observer-async') {
         'const returned = (observer.onCommit(record.identity, proof), Promise.resolve());');
 }
 const manifest = built?.manifest ?? JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json')));
-if (b1) assert.equal(manifest.name, b1.name);
+if (approved) assert.equal(manifest.name, approved.name);
 const result = await runChromium({chromium, source: worker + '\n' + content, scenario,
     before: '(' + setup + ')(' + JSON.stringify(manifest) + ',' + JSON.stringify(mode) + ',' + createDiagnostics + ')',
     realTime: true});
