@@ -1,0 +1,46 @@
+# D10-B1-CD3-0 accounting discrimination
+
+Baseline `c868ff48f7ad77807bba0a8a2804a5eb99673237`. This packet runs fixture-only against the unchanged CD2 Content and Worker. Node 24.12.0, existing composed VM, private Port and IndexedDB fixtures. Requests are counted at the fixture fetch entry, not from the D_ACCOUNT BEGIN packet or presence of noteDispatch. No external request, Host operation, artifact, or runtime change.
+
+## Results
+
+| Cases | Classification | Durable and client result |
+| --- | --- | --- |
+| Reserved collision, withheld CLAIM acknowledgement delivered on Pause | PROVEN_NO_EMISSION | Tested Sequential invoked fetch zero times. Exact NO_EMISSION COMMITTED, READ row CLOSED and SPENT, active slot empty, distinct tab could CLAIM/BEGIN/SETTLE. Old Owner stayed terminal and the old operation was not claimed again. |
+| BEGIN COMMITTED, late ACK during Pause or SPA | CONTRACT_CHANGE_REQUIRED | DISPATCHING to UNKNOWN, shared active retained, fetch zero before and after late/duplicate ACK and wake. Pause peer got NO_DEBIT. SPA issued no successor DATA. |
+| BEGIN ACK lost after durable COMMITTED | CONTRACT_CHANGE_REQUIRED | DISPATCHING and active retained after Port loss. Lost ACK plus late callback did not produce a fetch. |
+| BEGIN undelivered or Worker transaction aborted | CONTRACT_CHANGE_REQUIRED | RESERVED and active retained. Zero fetch in both cases. Worker-aborted case returned UNKNOWN_DENY, so the caller cannot infer the durable RESERVED state from the reply. |
+| SETTLE committed, exact delayed and duplicate ACK | EXISTING_SAFE_RECOVERY | CLOSED and SPENT, active cleared, cadence persisted. The exact ACK delivered while the original wait was valid resumed Moving once. Duplicate ACK produced no effect. |
+| SETTLE committed, ACK lost past deadline or original Port replaced | DURABLE_SETTLEMENT_ACK_UNKNOWN | CLOSED and SPENT, active cleared. No old Moving or successor DATA. The same-Worker peer progressed after cadence in the lost-ACK case. Replacement Port could not settle the old operation. |
+| SETTLE undelivered or Worker transaction aborted | DURABLE_SETTLEMENT_ACK_UNKNOWN | No durable settlement was committed. Active DISPATCHING became UNKNOWN, distinguishing this state from a closed row with a lost ACK. No successor DATA. |
+| Fetch rejects, partial-body timeout, Port loss followed by a distinct Worker incarnation | GENUINE_EMISSION_UNKNOWN | One client fetch each, old SPENT row and active slot retained as UNKNOWN or DISPATCHING. No old publication or successor DATA/READ. A separate tab or new Worker acquired its own DATA, but READ CLAIM stayed NO_DEBIT. |
+| Pause accepts response, then immediate Seek or Ad, or SPA while paused | EXISTING_SAFE_RECOVERY | Seek and Ad reused the existing unused seek authority, with no extra DATA. SPA waited for existing Full-L1, then used one successor DATA. All three started a fresh fixture text animation. |
+| Resume then Seek without earlier eligible seek authority | CONTRACT_CHANGE_REQUIRED | The sequence response carried a seek token while paused. CD2's paused response path did not construct a seek authority. The existing REANCHOR gate denied, with no extra READ. |
+
+18 fixture assertions passed: 1 PROVEN_NO_EMISSION, 6 CONTRACT_CHANGE_REQUIRED, 4 EXISTING_SAFE_RECOVERY, 4 DURABLE_SETTLEMENT_ACK_UNKNOWN, 3 GENUINE_EMISSION_UNKNOWN. No cases classified INCONCLUSIVE. The proof of zero fixture fetch includes observing the old terminal or invalidated Owner, the exact resulting ledger row, virtual clock progress, late ACK and wake, and no invocation. The production protocol has no equivalent post-BEGIN no-emission certificate yet.
+
+### Separate facts
+
+1. **Operation SPENT** stays permanent in every tested durable row. No retries of the old dispatch were observed. New legitimate successor and test peer calls are counted separately.
+2. **Local quiescence** was observed from the existing Owner in-flight state and zero READ_ROOT after the old stack drained. For a lost BEGIN ACK on a connected Port, closure cannot be presumed from silence. The test resolves the wait via disconnect. A local closed stack or completed worker transaction alone is insufficient for all other Full-L1 obligations.
+3. **Possible remote exposure** is separate. Every tested old operation had zero or one actual client fetch. A sent request with partial body, aborted response or transport failure can still have remote effects after local quiescence. No test proves remote physical completion. No elapsed time, page event, worker restart or tab-local count yields a valid release proof.
+
+## Design candidates
+
+| Candidate | Moving impact and safety benefit | Remaining risk, shared accounting and source changes |
+| --- | --- | --- |
+| Existing contracts | Use a definitive ACK delivered within its original wait, real existing Seek/Ad authority, and normal Full-L1. Confirmed RESERVED cleanup lets other tabs progress. | Original Owner remains stopped after a RESERVED Pause collision because terminal invalidates all its grants. Paused sequential acceptance does not create a new seek authority. No source changes. A Pause-specific REANCHOR intent or reuse of an exhausted grant needs separate approval. |
+| Exact private readback for committed terminal accounting | Recover the missing receipt on the original still-bound Port for a conclusively committed operation. Keep the old operation spent, preserve existing cadence, and permit Full-L1 proof only with the necessary independent local response and audit evidence. | Existing store.classify is a classification only. The global cadence pointer may move to the next operation. Bind readback to admitted route, generation, exact operation and original Port, and return only verifiable terminal bookkeeping. Keep original deadlines and single-use proof, and require retained local evidence before irreversible finalization. Reject stale Port, arbitrary IDs, caller-supplied cadence, and a row that never committed. Possible changes to private account protocol, store terminal metadata, Content receipt binding and audit; isolated contract approval required. No SETTLE replay. |
+| Conditional close after BEGIN with proven no fetch | Stop pinning the shared slot when the original dispatch gate is irreversibly closed before fetch. Preserve SPENT and all old-grant revocation. Distinct qualified successors or other tabs could progress once their existing gates pass. | A missing callback or lost ACK cannot distinguish pending dispatch from a closed dispatch gate. Use the original private bound capability, a positive one-use exclusion witness serialized with the dispatch gate, and atomic durable validation of the exact active row. Never accept UNKNOWN, Port replacement or a committed invocation. May reuse RESERVED NO_EMISSION on its existing atomic condition with an approved Content proof; a DISPATCHING row needs a separate approved terminal transition and audit classification. Likely changes span the dispatch closure, private protocol/store and audit. |
+| Distinct successor with genuine unresolved exposure | In a separate risk decision, allow a current independently qualified source only when old local quiescence is proven and outstanding remote exposure is accounted for separately. The spent operation remains unreplayable. | Releases of a client slot could otherwise multiply overlapping remote work across tabs and Worker lifetimes. Require durable shared exposure accounting and a concrete service-backed resolution signal or approved shared exposure policy. Scope globally over relevant upstream traffic, require normal admission and cadence, and refuse when evidence is missing or exposure capacity is unavailable. No TTL, guessed cap, automatic retirement of unknown exposure, or unlimited acquisition is justified here. Product policy, accounting and approval are required. |
+
+**Recommended order.** First review exact readback for an already committed terminal row, then review the narrowly bounded no-fetch closure for BEGIN. Either can remove a locally demonstrated false hold without spending more remote exposure. Keep RESERVED same-owner recovery and genuine UNKNOWN successor policy separate. Decoupling spent, local slot and unresolved exposure explains the problem but does not itself authorize new effects.
+
+## Reproduction and preservation
+
+```powershell
+$env:LIVEFLOW_PRIOR_ARTIFACT_ROOT = '<original LiveFlow workspace>'
+node dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs --recovery --renderer --identity --proof-lifecycle --source-lifecycle --b1 --b1r --d10-a1 --d10-a1-r --d10-b0 --d10-b1-ab --d10-b1-cd1 --d10-b1-cd2 --d10-b1-cd3-discriminate
+```
+
+Reused the CD1 held-ACK and second-tab techniques and CD2 bounded body/settlement paths in the existing composed harness. The new flag skips the already-qualified matrices and Chromium. Existing CD2 WAAPI evidence is retained; new Moving checks use composed fixture animation starts. The 42-module Content and 8-module Worker match the CD2 pins `34cc150cba95d46ee0879d7d98de42fe0e95d3db6c6643e7af2bfb510cbae3e9` and `32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399`. Existing CD1, AB, A1-R and Live B1-R also match. All 16 artifacts and 208 output hashes, and the original HEAD, index, tracked difference and 749 untracked files were preserved.

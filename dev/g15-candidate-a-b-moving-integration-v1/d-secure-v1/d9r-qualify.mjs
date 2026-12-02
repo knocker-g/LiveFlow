@@ -18,6 +18,7 @@ const d10b0 = process.argv.includes('--d10-b0');
 const d10b1ab = process.argv.includes('--d10-b1-ab');
 const cd1 = process.argv.includes('--d10-b1-cd1');
 const cd2 = process.argv.includes('--d10-b1-cd2');
+const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -38,6 +39,7 @@ const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
+assert.ok(!cd3Discrimination || cd2, 'CD3 discrimination requires CD2');
 assert.ok(!cd2 || cd1, 'D10-B1-CD2 requires CD1');
 assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
@@ -306,15 +308,20 @@ if(d10b0){
         'dev-d-reconcile','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
     assert.equal(bundles.worker.sha256,'32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
     const fixture=require('./d10-b0-fixture.cjs');
-    const matrix=await fixture.run(runShell,{corrected:d10b1ab,cd1,cd2});
-    const negative=d10b1ab?await fixture.rejectInvalidAlignment(targets.content.code,contentCode=>
+    const matrix=cd3Discrimination?null:await fixture.run(runShell,{corrected:d10b1ab,cd1,cd2});
+    const negative=d10b1ab&&!cd3Discrimination?await fixture.rejectInvalidAlignment(targets.content.code,contentCode=>
         adapter.exports({contentCode,workerCode:targets.worker.code,manifest})):null;
-    const pause=cd1?await require('./d10-b1-cd1-fixture.cjs').run(runShell):null;
-    const cd2Fixture=cd2?require('./d10-b1-cd2-fixture.cjs'):null;
+    const pause=cd1&&!cd3Discrimination?await require('./d10-b1-cd1-fixture.cjs').run(runShell):null;
+    const cd2Fixture=cd2&&!cd3Discrimination?require('./d10-b1-cd2-fixture.cjs'):null;
     const drain=cd2Fixture?await cd2Fixture.run(runShell):null;
     const drainNegative=cd2Fixture?await cd2Fixture.rejectDiscard(targets.content.code,contentCode=>
         adapter.exports({contentCode,workerCode:targets.worker.code,manifest})):null;
-    const browser = chromium ? await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
+    let discrimination=null;
+    if(cd3Discrimination){
+        assert.equal(bundles.content.sha256,'34cc150cba95d46ee0879d7d98de42fe0e95d3db6c6643e7af2bfb510cbae3e9');
+        discrimination=await require('./d10-b1-cd3-discrimination.cjs').run(runShell);
+    }
+    const browser = chromium&&!cd3Discrimination ? await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
         chromium, mode: cd2 ? 'target-d10-b1-cd2' : cd1 ? 'target-d10-b1-cd1' : d10b1ab ? 'target-d10-b1-alignment' : 'target-d10-b0-rate',
         built: {content: targets.content.code, worker: targets.worker.code, manifest}
     }) : null;
@@ -324,7 +331,7 @@ if(d10b0){
     for(const [name,artifact] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,d9rIdentity:identityArtifact,
         sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
         assert.equal(verifyArtifact(artifact,artifact.artifactSha256),preserved[name]);
-    console.log(JSON.stringify({bundles,preserved,matrix,negative,pause,drain,drainNegative,browser,b1abDiff,cd1Diff,cd2Diff,artifactWritten:false,baselineB1RByteIdentical:true}));
+    console.log(JSON.stringify({bundles,preserved,matrix,negative,pause,drain,drainNegative,discrimination,browser,b1abDiff,cd1Diff,cd2Diff,artifactWritten:false,baselineB1RByteIdentical:true}));
     process.exit(0);
 }
 const observedShells = [];

@@ -78,7 +78,8 @@ async function scene(shell,{position=0,editContent,editWorker,configure}={}){
     const go=()=>{
         target=TARGET_B;t.show(target);t.emit('yt-page-data-updated');t.emit('yt-navigate-finish');
     };
-    return {...t,tick,answer,snap,reports,hidden,ad,go};
+    return {...t,tick,answer,snap,reports,hidden,ad,go,
+        localRead:()=>({inFlight:auditPort.readLifetime().inFlight,...auditPort.localReadExit.status()})};
 }
 
 async function aligned(t,opts){await t.answer(0,[0,500],opts);}
