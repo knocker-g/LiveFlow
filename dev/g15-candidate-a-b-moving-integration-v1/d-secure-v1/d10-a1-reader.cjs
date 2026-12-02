@@ -8,6 +8,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10cd3ab&&!options.d10cd2)throw Error('CD3-AB requires CD2');
     if(options.d10cd3abr&&!options.d10cd3ab)throw Error('CD3-AB-R requires CD3-AB');
     if(options.d10cd3p&&!options.d10cd3abr)throw Error('CD3-P requires CD3-AB-R');
+    if(options.d10cd3p2&&!options.d10cd3p)throw Error('CD3-P2 requires CD3-P');
     const reader = (worker ? workerBase : lifecycle)(options);
     function edit(name, patches) {
         const id = 'src/' + (name.endsWith('.cjs')?name:name+'.js');
@@ -704,6 +705,7 @@ function createReader(options = {}, worker = false) {
              "                retainPausedSeek(ticket,token,next,payload);\n                const updated = facts(); if (!updated || (!privateReplay||!updated.paused)&&!flush(updated)"]
         ]);
     }
+    if(options.d10cd3p2)require('./d10-b1-cd3-p2-overlay.cjs').applyPauseNoEmission(edit);
     return reader;
 }
 

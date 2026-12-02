@@ -210,11 +210,11 @@ async function precedence(shell, kind) {
     return {oldSequentialBegin:0,stalePublication:0};
 }
 
-async function run(shell,{cd3ab=false}={}) {
+async function run(shell,{cd3ab=false,priorPauseShell=shell}={}) {
     const results={sameOperation:await pauseWithPeer(shell),
         delayedNoDebit:await pauseRace(shell,'NO_DEBIT'),
         claimUnknown:await pauseRace(shell,'UNKNOWN_DENY'),
-        reservedRace:await pauseRace(shell,'COMMITTED')};
+        reservedRace:await pauseRace(priorPauseShell,'COMMITTED')};
     if(!cd3ab)results.beginRace=await pauseRace(shell,'COMMITTED',true);
     for(const kind of ['seek','ad','hidden','spa','disconnect','restart'])results[kind]=await precedence(shell,kind);
     return results;

@@ -433,7 +433,7 @@ async function markerFailure(shell){
     return {fetch:0,active:true,unknown:true};
 }
 
-async function run(shell,{cd3abr=false}={}){
+async function run(shell,{cd3abr=false,priorPauseShell=shell}={}){
     const cases={};
     if(cd3abr){
         for(const kind of ['readbackFirst','ackFirst','long','peer','spa','uncommitted','abort','legacy','deadline','lateReceipt','portLoss'])
@@ -444,7 +444,7 @@ async function run(shell,{cd3abr=false}={}){
     for(const kind of ['retire','peer','race','uncommitted','missing','late','disconnected'])
         cases['readback_'+kind]=await withheldSettle(shell,kind);
     cases.beginSpa=await withheldBegin(shell,'spa');
-    cases.beginPause=await withheldBegin(shell,'pause');
+    cases.beginPause=await withheldBegin(priorPauseShell,'pause');
     cases.beginLost=await withheldBegin(shell,'spa',{ambiguous:true});
     cases.beginUndelivered=await withheldBegin(shell,'spa',{undelivered:true});
     cases.actualFetch=await fetchInvoked(shell);

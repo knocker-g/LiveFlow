@@ -21,6 +21,7 @@ const cd2 = process.argv.includes('--d10-b1-cd2');
 const cd3ab = process.argv.includes('--d10-b1-cd3-ab');
 const cd3abr = process.argv.includes('--d10-b1-cd3-ab-r');
 const cd3p = process.argv.includes('--d10-b1-cd3-p');
+const cd3p2 = process.argv.includes('--d10-b1-cd3-p2');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -43,6 +44,7 @@ assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLif
     'D10-A1 requires --b1r and cannot emit');
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
 assert.ok(!cd3p || cd3abr, 'CD3-P requires CD3-AB-R');
+assert.ok(!cd3p2 || cd3p, 'CD3-P2 requires CD3-P');
 assert.ok(!cd3abr || cd3ab, 'CD3-AB-R requires CD3-AB');
 assert.ok(!cd3ab || cd2&&!cd3Discrimination, 'CD3-AB requires CD2');
 assert.ok(!cd3Discrimination || cd2, 'CD3 discrimination requires CD2');
@@ -83,7 +85,7 @@ const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
 const d10Options = {...options, b1r, d10a1, d10a1r, d10b1ab, d10cd1:cd1,d10cd2:cd2,d10cd3ab:cd3ab,d10cd3abr:cd3abr,d10cd3p:cd3p};
 const baseReader = d10Reader ? d10Reader.createReader(d10Options, true) :
     require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = d10Reader ? d10Reader.createReader(d10Options) :
+const reader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2}) :
     sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader({...options, b1r}) :
     proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
     identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
@@ -338,7 +340,8 @@ if(d10b0){
             'b0e931db4241571b63ce03f52c7c2c638dcc9fd3c8415934966deb5798e18dd2');
         priorAB[kind]=old.code;
         independentDiff[kind]=Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==old.sources[id]);
-        assert.deepEqual(independentDiff[kind],cd3p&&kind==='content'?['src/acquisition-owner.js','src/dev-b-authority.js']:['src/dev-b-authority.js']);
+        assert.deepEqual(independentDiff[kind],cd3p&&kind==='content'?
+            ['src/acquisition-owner.js','src/dev-b-authority.js',...(cd3p2?['src/dev-d-accounting.js']:[])]:['src/dev-b-authority.js']);
     }
     const pauseContinuityDiff={}, priorABR={};
     if(cd3p)for(const kind of ['content','worker']){
@@ -349,13 +352,28 @@ if(d10b0){
             'a5f524b8e48276a6ea651b7a7061ea7bda9600b52103d3cd88ecd608a0d8d9f6');
         priorABR[kind]=old.code;
         pauseContinuityDiff[kind]=Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==old.sources[id]);
-        assert.deepEqual(pauseContinuityDiff[kind],kind==='content'?['src/acquisition-owner.js']:[]);
+        assert.deepEqual(pauseContinuityDiff[kind],kind==='content'?
+            ['src/acquisition-owner.js',...(cd3p2?['src/dev-d-accounting.js']:[])]:[]);
+    }
+    let noEmissionPause=null, priorPauseShell=null;
+    if(cd3p2){
+        const prior=d10Reader.createReader(d10Options);
+        const old=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,prior));
+        assert.equal(hash(old.code),'f0b21980c94fe27b7372b7b3b4439cb43b6aaf516944c777959d348aa17f50fe');
+        assert.deepEqual(Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==old.sources[id]),
+            ['src/acquisition-owner.js','src/dev-d-accounting.js']);
+        assert.equal(bundles.worker.sha256,'a5f524b8e48276a6ea651b7a7061ea7bda9600b52103d3cd88ecd608a0d8d9f6');
+        priorPauseShell=adapter.exports({contentCode:old.code,workerCode:targets.worker.code,manifest});
+        const p2Fixture=require('./d10-b1-cd3-p2-fixture.cjs');
+        noEmissionPause=await p2Fixture.run(runShell,priorPauseShell);
+        noEmissionPause.proofNegative=await p2Fixture.rejectProof(targets.content.code,contentCode=>
+            adapter.exports({contentCode,workerCode:targets.worker.code,manifest}));
     }
     const fixture=require('./d10-b0-fixture.cjs');
     const matrix=cd3Discrimination?null:await fixture.run(runShell,{corrected:d10b1ab,cd1,cd2});
     const negative=d10b1ab&&!cd3Discrimination?await fixture.rejectInvalidAlignment(targets.content.code,contentCode=>
         adapter.exports({contentCode,workerCode:targets.worker.code,manifest})):null;
-    const pause=cd1&&!cd3Discrimination?await require('./d10-b1-cd1-fixture.cjs').run(runShell,{cd3ab}):null;
+    const pause=cd1&&!cd3Discrimination?await require('./d10-b1-cd1-fixture.cjs').run(runShell,{cd3ab,priorPauseShell}):null;
     const cd2Fixture=cd2&&!cd3Discrimination?require('./d10-b1-cd2-fixture.cjs'):null;
     const drain=cd2Fixture?await cd2Fixture.run(runShell,{cd3abr}):null;
     const drainNegative=cd2Fixture?await cd2Fixture.rejectDiscard(targets.content.code,contentCode=>
@@ -366,7 +384,7 @@ if(d10b0){
         discrimination=await require('./d10-b1-cd3-discrimination.cjs').run(runShell);
     }
     const recoveryFixture=cd3ab?require('./d10-b1-cd3-ab-fixture.cjs'):null;
-    const accountingRecovery=recoveryFixture?await recoveryFixture.run(runShell,{cd3abr}):null;
+    const accountingRecovery=recoveryFixture?await recoveryFixture.run(runShell,{cd3abr,priorPauseShell}):null;
     const lateWakeRed=cd3abr?await recoveryFixture.priorLateWake(
         adapter.exports({contentCode:priorAB.content,workerCode:priorAB.worker,manifest})):null;
     if(recoveryFixture)accountingRecovery.duplicateProof=await recoveryFixture.duplicateProof(targets.content.code,contentCode=>
@@ -378,7 +396,7 @@ if(d10b0){
     const pauseAuthorityRed=cd3p?await require('./d10-b1-cd3-discrimination.cjs').compound(
         adapter.exports({contentCode:priorABR.content,workerCode:priorABR.worker,manifest}),'seek',false):null;
     const browser = chromium&&!cd3Discrimination ? await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
-        chromium, mode: cd3p ? 'target-d10-b1-cd3-p' : cd3abr ? 'target-d10-b1-cd3-ab-r' : cd3ab ? 'target-d10-b1-cd3-ab' : cd2 ? 'target-d10-b1-cd2' : cd1 ? 'target-d10-b1-cd1' : d10b1ab ? 'target-d10-b1-alignment' : 'target-d10-b0-rate',
+        chromium, mode: cd3p2 ? 'target-d10-b1-cd3-p2' : cd3p ? 'target-d10-b1-cd3-p' : cd3abr ? 'target-d10-b1-cd3-ab-r' : cd3ab ? 'target-d10-b1-cd3-ab' : cd2 ? 'target-d10-b1-cd2' : cd1 ? 'target-d10-b1-cd1' : d10b1ab ? 'target-d10-b1-alignment' : 'target-d10-b0-rate',
         built: {content: targets.content.code, worker: targets.worker.code, manifest}
     }) : null;
     for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
@@ -387,7 +405,7 @@ if(d10b0){
     for(const [name,artifact] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,d9rIdentity:identityArtifact,
         sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
         assert.equal(verifyArtifact(artifact,artifact.artifactSha256),preserved[name]);
-    console.log(JSON.stringify({bundles,preserved,matrix,negative,pause,drain,drainNegative,discrimination,accountingRecovery,lateWakeRed,pauseContinuity,pauseAuthorityRed,browser,b1abDiff,cd1Diff,cd2Diff,cd3Diff,independentDiff,pauseContinuityDiff,artifactWritten:false,baselineB1RByteIdentical:true}));
+    console.log(JSON.stringify({bundles,preserved,matrix,negative,pause,drain,drainNegative,discrimination,accountingRecovery,lateWakeRed,pauseContinuity,pauseAuthorityRed,noEmissionPause,browser,b1abDiff,cd1Diff,cd2Diff,cd3Diff,independentDiff,pauseContinuityDiff,artifactWritten:false,baselineB1RByteIdentical:true}));
     process.exit(0);
 }
 const observedShells = [];
