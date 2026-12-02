@@ -491,6 +491,174 @@ function createReader(options = {}, worker = false) {
              "            if(privateReplay&&flight&&phase==='PAUSED')phase='READING';\n            const selection = start !== null ? flush(f) : null;"]
         ]);
     }
+
+    if (options.d10cd2 === true) {
+        if (options.d10cd1 !== true) throw Error('D10-B1-CD2 requires CD1');
+        edit('dev-b-authority', [
+            ["operationId:x.v.operationId,",`operationId:x.v.operationId,
+   navigationChanged:()=>x.v.replayScope.channel()===dataReceipts.get(x.v.result)?.channel&&x.v.replayScope.navigated(),`]
+        ]);
+        edit('dev-d-reconcile', [
+            ["identity,channel:()=>dataChannel.connection(),current:", `identity,channel:()=>dataChannel.connection(),
+    navigated(){
+        const target=authority.observeTarget(realm);
+        return !disposed&&realm.document===identity.document&&target!==undefined&&target!==identity.targetId;
+    },
+    current:`]
+        ]);
+        edit('dev-d-client', [
+            ["if(kind==='DISCONNECTED'){reconciler", "if(kind==='DISCONNECTED'){current?.ownerPort?.abortDisconnectedRead();reconciler"]
+        ]);
+        edit('dev-d-accounting', [
+            ["   const raw=await send(url,init);", `   const {invoked,canDrain,...outgoing}=init;
+   const pending=send(url,invoked?outgoing:init);
+   invoked?.();
+   const raw=await pending;`],
+            ["   if(!current()){\n    const localBodySettled=await cancelBody(raw);", "   if(!current()&&!canDrain?.()){\n    const localBodySettled=await cancelBody(raw);"],
+            ["const dispatchInit={...dispatchRequest,body:encoded.encodedBody};",
+             `const dispatchInit={...dispatchRequest,body:encoded.encodedBody,
+   ...(admittedMode==='replay'?{invoked:()=>retirement.noteDispatch(key,epoch,portCurrent),canDrain:()=>retirement.canSettle(key,epoch)}:{})};
+  const permitSettlement=()=>admittedMode==='replay'&&retirement.canSettle(key,epoch);`],
+            ["try{await store.unknown(key);}finally{reportMeasurement(false);}",
+             "try{const marking=store.unknown(key);if(admittedMode==='replay')await retirement.untilDeadline(marking);else await marking;}finally{reportMeasurement(false);}"],
+            ["  if(!current()){\n   await store.unknown(key);\n   throw Object.assign(Error('D_SOURCE_EFFECT_DENIED')",
+             "  if(!current()&&!permitSettlement()){\n   await store.unknown(key);\n   throw Object.assign(Error('D_SOURCE_EFFECT_DENIED')"],
+            ["if(admittedMode==='replay'&&!current())throw Error('D_SOURCE_EFFECT_DENIED');const settled=await store.settle({key,now:now(),delay:body.currentPlayerState?0:info.timeoutMs});",
+             "if(admittedMode==='replay'&&(retirement.discarding()||!current())&&(!permitSettlement()||!retirement.validateSettlement(payload)))throw Error('D_SOURCE_EFFECT_DENIED');const settlement=store.settle({key,now:now(),delay:body.currentPlayerState?0:info.timeoutMs});const settled=admittedMode==='replay'?await retirement.untilDeadline(settlement):await settlement;"],
+            ["if(admittedMode==='replay'&&settled==='COMMITTED')retirement.confirmSettlement(key,epoch,portCurrent);",
+             "if(admittedMode==='replay'&&settled==='COMMITTED')retirement.confirmSettlement(key,epoch,portCurrent,payload);"]
+        ]);
+        edit('acquisition-owner', [
+            ["    function facts(resumeGap = false) {\n        if (revoked) return null;", `    function facts(resumeGap = false) {
+        if (revoked) return null;
+        if(privateReplay?.navigationChanged()&&markReplayDrain(flight,'NAVIGATION')){
+            terminal('REPLAY_NAVIGATION_DRAIN');return null;
+        }`],
+            ['function pausedSequential(ticket,f) {','function pausedSequential(ticket,f,accepting=false) {'],
+            ['flight===ticket&&ticket.valid&&!ticket.accepted&&','flight===ticket&&ticket.valid&&(accepting||!ticket.accepted)&&'],
+            ["const startTimeout=()=>{timeout=timers.setTimeout(()=>{\n                    if (flight===ticket) terminal('REPLAY_TIMEOUT');\n                },15000);};", `const startTimeout=()=>{
+                    const at=privateReplay?time():null;
+                    if(privateReplay&&at===null)throw Error('REPLAY_TIMEOUT');
+                    ticket.deadline=at===null?null:at+15000;
+                    timeout=timers.setTimeout(()=>{
+                        if(flight!==ticket)return;
+                        if(!privateReplay){terminal('REPLAY_TIMEOUT');return;}
+                        ticket.deadlineExpired=true;
+                        // The original header-only behavior remains for uninterrupted ordinary READs.
+                        if(!ticket.headers||type==='REANCHOR'||ticket.drain||ticket.pauseDrain){
+                            ticket.controller.abort();
+                            terminal('REPLAY_TIMEOUT');
+                        }
+                    },15000);
+                };`],
+            ["retirement:createRetirementBinding(ticket),startReplayTimeout()", "retirement:createRetirementBinding(ticket,{token:claimed.opaqueToken,registry}),startReplayTimeout()"],
+            ["if (type !== 'REANCHOR') { timers.clearTimeout(timeout); timeout = null; }",
+             "ticket.headers=true;\n                if (!privateReplay&&type !== 'REANCHOR') { timers.clearTimeout(timeout); timeout = null; }"],
+            ["    function createRetirementBinding(ticket) {", `    function withinReplayDeadline(ticket) {
+        const at=time();
+        return !ticket.deadlineExpired&&Number.isFinite(ticket.deadline)&&at!==null&&at<ticket.deadline;
+    }
+    function markReplayDrain(ticket, interruption) {
+        if(!privateReplay||!ticket?.dispatch||!ticket.dispatch.portCurrent()||ticket.accepted||
+           (!ticket.valid&&!ticket.drain)||ticket.controller.signal.aborted||!withinReplayDeadline(ticket))return false;
+        ticket.drain=interruption; return true;
+    }
+    function createRetirementBinding(ticket,request) {
+        const validateSettlement=payload=>core.validateReplayChatReadResponse(payload,ticket.kind==='REANCHOR'?null:
+            {requestContinuation:request.token,consumedContinuations:request.registry}).ok;`],
+            ["            confirmSettlement(operation,epoch,portCurrent){", `            noteDispatch(operation,epoch,portCurrent){
+                if(flight===ticket&&ticket.valid&&!revoked&&key===operation&&epoch===privateReplay.operationId&&portCurrent())
+                    ticket.dispatch=Object.freeze({operation,epoch,portCurrent});
+            },
+            discarding:()=>Boolean(ticket.drain),
+            canSettle(operation,epoch){
+                const sent=ticket.dispatch;
+                return flight===ticket&&sent?.operation===operation&&sent.epoch===epoch&&sent.portCurrent()&&
+                    !ticket.controller.signal.aborted&&withinReplayDeadline(ticket)&&
+                    (ticket.drain? !ticket.valid : ticket.pauseDrain&&ticket.valid&&!revoked&&replay.pausedResponse(ticket,facts()));
+            },
+            validateSettlement,
+            untilDeadline(pending){
+                const signal=ticket.controller.signal;
+                if(signal.aborted)return Promise.resolve('UNKNOWN_DENY');
+                let cancel;
+                const stopped=new Promise(resolve=>{
+                    cancel=()=>resolve('UNKNOWN_DENY');
+                    signal.addEventListener('abort',cancel,{once:true});
+                });
+                return Promise.race([pending,stopped]).finally(()=>signal.removeEventListener('abort',cancel));
+            },
+            confirmSettlement(operation,epoch,portCurrent,payload){
+                if(ticket.drain&&flight===ticket&&ticket.dispatch?.operation===operation&&ticket.dispatch.epoch===epoch&&
+                   key===operation&&portCurrent()&&!ticket.controller.signal.aborted&&withinReplayDeadline(ticket)&&
+                   validateSettlement(payload))
+                    audit.discarded=Object.freeze({ticket,owner:originOwner,binding,operation,epoch,portCurrent,reason:ticket.drain});`],
+            ["if (flight) { flight.valid = false; try { flight.controller.abort(); } catch { /* Remains invalid. */ } }",
+             `if (flight) {
+            flight.valid=false;
+            if(code!=='REPLAY_NAVIGATION_DRAIN')flight.drain=null;
+            if(!flight.drain)try { flight.controller.abort(); } catch { /* Remains invalid. */ }
+        }`],
+            ["            enableRetirement(){", `            ...(privateReplay?{
+                abortDisconnectedRead(){
+                    if(flight?.dispatch)flight.controller.abort();
+                }
+            }:{}),
+            enableRetirement(){`],
+            ["        function abortActive() {", "        function abortActive(interruption) {"],
+            ["                flight.valid = false;\n                try { flight.controller.abort(); } catch { /* Ticket remains invalid. */ }",
+             `                const drain=markReplayDrain(flight,interruption);
+                flight.valid = false;
+                if(!drain)try { flight.controller.abort(); } catch { /* Ticket remains invalid. */ }`],
+            ["\n            abortActive(); clearPending(); recovery = null; kind = 'SEQUENTIAL';", "\n            abortActive(reason==='HIDDEN'?'HIDDEN_ENTER':'AD_ENTER'); clearPending(); recovery = null; kind = 'SEQUENTIAL';"],
+            ["                    abortActive(); clearPending(); recovery = null; kind = 'SEQUENTIAL';", "                    abortActive('SEEK_STARTED'); clearPending(); recovery = null; kind = 'SEQUENTIAL';"],
+            ["if (privateReplay && canPauseSequential(flight,f)) {", `if (privateReplay && (canPauseSequential(flight,f)||pausedResponse(flight,f))) {
+                        if(flight.dispatch)flight.pauseDrain=true;`],
+            ["        function sync(f) {", `        function pausedResponse(ticket,f) {
+            return state.phase==='READING'&&ticket?.dispatch?.portCurrent()===true&&
+                pausedSequential(ticket,f,true)&&withinReplayDeadline(ticket);
+        }
+        function sync(f) {`],
+            ["if (replay && !replay.current(f)) { terminal('READ_INVALIDATED'); return false; }",
+             "if (replay && !replay.current(f) && (path||!privateReplay||!replay.pausedResponse(ticket,f))) { terminal('READ_INVALIDATED'); return false; }"],
+            ["            read: executeReplay, sync, observe,", "            read: executeReplay, sync, observe, pausedResponse,"],
+            ["                if (token) {\n                    if (!currentFlight(ticket)) return;", "                if (token && (!ticket.pauseDrain || facts()?.paused === false)) {\n                    if (!currentFlight(ticket)) return;"],
+            ["const updated = facts(); if (!updated || !flush(updated) || phase === 'TERMINAL') return;",
+             "const updated = facts(); if (!updated || (!privateReplay||!updated.paused)&&!flush(updated) || phase === 'TERMINAL') return;"],
+            ["'PRE_BEGIN_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED'", "'PRE_BEGIN_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED','REPLAY_SETTLED_DISCARDED'"],
+            ["record.kind!=='INITIAL_ALIGNMENT_DISCARDED' || record.event.alignment.portCurrent()",
+             "record.kind==='REPLAY_SETTLED_DISCARDED' ? record.event.discarded.portCurrent() :\n             record.kind!=='INITIAL_ALIGNMENT_DISCARDED' || record.event.alignment.portCurrent()"],
+            ["        if (!complete&&!preBegin)", `        const discarded=privateReplay&&audit.discarded?.portCurrent()&&!ticket.accepted&&
+            !audit.observed&&!audit.trace&&!audit.parser&&origin===null ? audit.discarded : null;
+        if (!complete&&!preBegin&&!discarded)`],
+            ["alignment?'INITIAL_ALIGNMENT_DISCARDED':ticket.accepted","alignment?'INITIAL_ALIGNMENT_DISCARDED':discarded?'REPLAY_SETTLED_DISCARDED':ticket.accepted"],
+            ["preBegin?'RETIREMENT_ONLY':complete","discarded?'SETTLED_WITHOUT_PARSER':preBegin?'RETIREMENT_ONLY':complete"],
+            ["...(preBegin?{preBegin}:alignment?{alignment}:{})", "...(preBegin?{preBegin}:alignment?{alignment}:discarded?{discarded}:{})"],
+            ["preBegin||alignment?outcome","preBegin||alignment||discarded?outcome"],
+            ["if((preBegin||alignment)&&activity", "if((preBegin||alignment||discarded)&&activity"],
+            ["else if(preBegin||alignment)", "else if(preBegin||alignment||discarded)"],
+            ["(preBegin||alignment||complete", "(preBegin||alignment||discarded||complete"]
+        ]);
+        edit('occurrence-provenance', [
+            ["                if(kind==='audit'&&receipt.kind==='INITIAL_ALIGNMENT_DISCARDED'){", `                if(kind==='audit'&&receipt.kind==='REPLAY_SETTLED_DISCARDED'){
+                    const e=receipt.event,p=e.discarded;
+                    if(e.owner!==owner||e.document!==document||e.binding!==binding||binding.mode!=='replay'||
+                       p?.owner!==owner||p.binding!==binding||p.ticket!==e.ticket||preBeginTickets.has(e.ticket)||
+                       acceptedTickets.has(e.ticket)||e.acceptedOrigin!==null||e.parserObserved!==false||
+                       e.parser!==null||e.occurrences!==null||e.coverage!=='SETTLED_WITHOUT_PARSER'||
+                       e.outcome!==receipt.kind||!['SEEK_STARTED','AD_ENTER','HIDDEN_ENTER','NAVIGATION'].includes(p.reason)||
+                       !/^[a-f0-9]{32}$/.test(p.epoch)||!p.operation.startsWith(p.epoch+':READ:'))
+                        return fail(null,'RETIREMENT_AUDIT_UNKNOWN');
+                    preBeginTickets.add(e.ticket);preBeginProofs.add(proof);consumed.add(proof);return true;
+                }
+                if(kind==='audit'&&receipt.kind==='INITIAL_ALIGNMENT_DISCARDED'){`]
+        ]);
+        edit('ten-stage-collector', [
+            ["'PRE_BEGIN_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED'",
+             "'PRE_BEGIN_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED','REPLAY_SETTLED_DISCARDED'"]
+        ]);
+    }
+
     return reader;
 }
 

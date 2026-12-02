@@ -123,7 +123,7 @@ async function navigateAfterRecovery(t, oldSequentialIndex) {
     t.snap('successor-moving');
 }
 
-async function interruption(shell,kind,window,seek=true,successor=false){
+async function interruption(shell,kind,window,seek=true,successor=false,cd2=false){
     const t=await scene(shell);
     await aligned(t,{seek,delay:window==='waiting'?10000:1000});
     if(window!=='idle'){
@@ -156,7 +156,7 @@ async function interruption(shell,kind,window,seek=true,successor=false){
         await t.answer(next,[pos,pos+500]);
         t.snap('resume-response');
     }
-    if(window==='dispatched'){
+    if(window==='dispatched'&&!cd2){
         await t.tick(40000,signals[1]);
         t.snap('after-cooldown');
     }
@@ -249,7 +249,7 @@ async function coverageHole(shell,progress){
     return t.reports;
 }
 
-async function postBegin(shell,partial){
+async function postBegin(shell,partial,cd2=false){
     const t=await scene(shell);
     if(partial){
         const stream=new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('{"continuationContents":'));}});
@@ -260,10 +260,11 @@ async function postBegin(shell,partial){
     if(!partial)await t.answer(0,[0]);
     await t.tick(40000);
     t.snap('after-settlement');
+    if(cd2&&!partial&&t.h.requests[1]){await t.answer(1,[0,500]);t.snap('successor-moving');}
     return t.reports;
 }
 
-async function run(shell,{corrected=false,cd1=false}={}){
+async function run(shell,{corrected=false,cd1=false,cd2=false}={}){
     const cases={
         alignmentAligned:()=>initialAlignment(shell,[30000,30500],true),
         alignmentOutside:()=>initialAlignment(shell,[0],true,corrected),
@@ -271,20 +272,21 @@ async function run(shell,{corrected=false,cd1=false}={}){
         alignmentNoAuthority:()=>initialAlignment(shell,[0],false),
         pauseIdle:()=>interruption(shell,'pause','idle'),
         pauseWait:()=>interruption(shell,'pause','waiting'),
-        pauseDispatch:()=>interruption(shell,'pause','dispatched'),
+        pauseDispatch:()=>interruption(shell,'pause','dispatched',true,false,cd2),
         seekIdle:()=>interruption(shell,'seek','idle'),
         seekWait:()=>interruption(shell,'seek','waiting',true,corrected),
-        seekDispatch:()=>interruption(shell,'seek','dispatched'),
+        seekDispatch:()=>interruption(shell,'seek','dispatched',true,false,cd2),
         seekNoAuthority:()=>interruption(shell,'seek','idle',false),
         adIdle:()=>interruption(shell,'ad','idle'),
         adWait:()=>interruption(shell,'ad','waiting',true,corrected),
-        adDispatch:()=>interruption(shell,'ad','dispatched'),
+        adDispatch:()=>interruption(shell,'ad','dispatched',true,false,cd2),
+        ...(cd2?{hiddenDispatch:()=>interruption(shell,'hidden','dispatched',true,false,true)}:{}),
         foregroundIdle:()=>interruption(shell,'hidden','idle'),
         ...(corrected?{hiddenWait:()=>interruption(shell,'hidden','waiting',true,true)}:{}),
         playbackRate:()=>playbackRate(shell),
         coverageProgress:()=>coverageHole(shell,true),
         coverageNoProgress:()=>coverageHole(shell,false),
-        postBeginLate:()=>postBegin(shell,false),
+        postBeginLate:()=>postBegin(shell,false,cd2),
         postBeginBody:()=>postBegin(shell,true)
     };
     const results={};
@@ -309,7 +311,7 @@ async function run(shell,{corrected=false,cd1=false}={}){
     assert.equal(last('pauseIdle').animationStarts,2);
     assert.equal(step('pauseIdle','interrupted').reads.length,1);
     if(cd1)assert.equal(step('pauseWait','interrupted').phase,'PAUSED','NO_DEBIT Pause preserves the Owner');
-    for(const name of cd1?['pauseDispatch']:['pauseWait','pauseDispatch']){
+    for(const name of cd2?[]:cd1?['pauseDispatch']:['pauseWait','pauseDispatch']){
         assert.equal(step(name,'interrupted').reason,'REPLAY_PAUSED_IN_FLIGHT');
         assert.equal(last(name).reads.length,step(name,'interrupted').reads.length);
         assert.equal(last(name).animationStarts,1);
@@ -324,7 +326,7 @@ async function run(shell,{corrected=false,cd1=false}={}){
     }
     assert.equal(last('seekNoAuthority').reason,'REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE');
     assert.equal(last('seekNoAuthority').reads.length,1);
-    for(const name of ['seekDispatch','adDispatch']){
+    for(const name of cd2?[]:['seekDispatch','adDispatch']){
         assert.ok(fault(name,'POST_BEGIN_UNKNOWN'));
         assert.equal(last(name).accepted,1);
         assert.equal(last(name).reads.length,2);
@@ -345,7 +347,7 @@ async function run(shell,{corrected=false,cd1=false}={}){
     assert.equal(last('coverageProgress').animationStarts,2);
     assert.equal(last('coverageNoProgress').animationStarts,1);
     assert.equal(last('coverageNoProgress').coverageSpent,true);
-    for(const name of ['postBeginLate','postBeginBody']){
+    for(const name of cd2?['postBeginBody']:['postBeginLate','postBeginBody']){
         assert.ok(fault(name,'POST_BEGIN_UNKNOWN'));
         assert.equal(last(name).accepted,0);
         assert.equal(last(name).animationStarts,0);
@@ -363,6 +365,26 @@ async function run(shell,{corrected=false,cd1=false}={}){
         results.delayedNoDebit=await delayedInterruption(shell,'NO_DEBIT');
         results.delayedReservation=await delayedInterruption(shell,'COMMITTED');
         results.unknownNoEmission=await delayedInterruption(shell,'COMMITTED',true);
+    }
+    if(cd2){
+        assert.equal(step('pauseDispatch','interrupted').phase,'PAUSED');
+        assert.equal(step('pauseDispatch','late-response').accepted,2,JSON.stringify(results.pauseDispatch));
+        assert.equal(step('pauseDispatch','late-response').animationStarts,1);
+        assert.equal(step('pauseDispatch','late-response').consumed,step('pauseDispatch','interrupted').consumed);
+        assert.equal(step('pauseDispatch','late-response').reads.length,2);
+        assert.ok(last('pauseDispatch').animationStarts>1);
+        for(const name of ['pauseDispatch','seekDispatch','adDispatch','hiddenDispatch','postBeginLate']){
+            assert.equal(fault(name,'AUDIT_RECEIPT_UNKNOWN'),false,JSON.stringify(results[name]));
+            assert.equal(fault(name,'POST_BEGIN_UNKNOWN'),false,name);
+        }
+        for(const [name,cause] of [['seekDispatch','SEEK'],['adDispatch','AD_EXIT'],['hiddenDispatch','FOREGROUND']]){
+            assert.equal(step(name,'late-response').accepted,1);
+            assert.equal(step(name,'late-response').animationStarts,1);
+            assert.equal(last(name).lastReanchor,cause);
+            assert.equal(last(name).animationStarts,2);
+        }
+        assert.ok(step('postBeginLate','successor-moving'),JSON.stringify(results.postBeginLate));
+        assert.equal(step('postBeginLate','successor-moving').animationStarts,1);
     }
     return results;
 }

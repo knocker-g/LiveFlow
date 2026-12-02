@@ -17,6 +17,7 @@ const d10a1r = process.argv.includes('--d10-a1-r');
 const d10b0 = process.argv.includes('--d10-b0');
 const d10b1ab = process.argv.includes('--d10-b1-ab');
 const cd1 = process.argv.includes('--d10-b1-cd1');
+const cd2 = process.argv.includes('--d10-b1-cd2');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
 const emitPlus = process.argv.includes('--emit-d9r-plus');
@@ -37,6 +38,7 @@ const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
+assert.ok(!cd2 || cd1, 'D10-B1-CD2 requires CD1');
 assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
@@ -70,7 +72,7 @@ assert.ok(!emitPlus || recovery && !process.argv.includes('--checkpoint-only'),
 assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('--checkpoint-only'),
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
-const d10Options = {...options, b1r, d10a1, d10a1r, d10b1ab, d10cd1:cd1};
+const d10Options = {...options, b1r, d10a1, d10a1r, d10b1ab, d10cd1:cd1,d10cd2:cd2};
 const baseReader = d10Reader ? d10Reader.createReader(d10Options, true) :
     require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
 const reader = d10Reader ? d10Reader.createReader(d10Options) :
@@ -182,15 +184,15 @@ if (d10a1) {
 }
 let retirementModuleDiff;
 if(d10a1r){
-    const a1Content=d10Reader.createReader({...d10Options,d10a1r:false,d10b1ab:false,d10cd1:false});
-    const a1Worker=d10Reader.createReader({...d10Options,d10a1r:false,d10b1ab:false,d10cd1:false},true);
+    const a1Content=d10Reader.createReader({...d10Options,d10a1r:false,d10b1ab:false,d10cd1:false,d10cd2:false});
+    const a1Worker=d10Reader.createReader({...d10Options,d10a1r:false,d10b1ab:false,d10cd1:false,d10cd2:false},true);
     const priorContent=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,a1Content));
     const priorWorker=bundle('src/worker-entry.js',id=>source(id,a1Worker));
     assert.equal(hash(priorContent.code),'74796487776b3b089836e3e219ecfa5866c09ce768b8651ab3da65f59051b576');
     assert.equal(hash(priorWorker.code),'32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
     assert.equal(targets.worker.code,priorWorker.code);
     retirementModuleDiff=Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==priorContent.sources[id]);
-    assert.deepEqual(retirementModuleDiff,['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client',
+    assert.deepEqual(retirementModuleDiff,['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client',...(cd2?['dev-d-reconcile']:[]),
         'occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'));
 }
 const inputManifest = JSON.parse(read('manifest.json'));
@@ -286,24 +288,34 @@ if (emitB1) {
 const runShell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
 if(d10b0){
-    const a1r = d10b1ab ? d10Reader.createReader({...d10Options,d10b1ab:false,d10cd1:false}) : reader;
+    const a1r = d10b1ab ? d10Reader.createReader({...d10Options,d10b1ab:false,d10cd1:false,d10cd2:false}) : reader;
     const stable = bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,a1r));
     const b1abDiff=Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==stable.sources[id]);
-    assert.deepEqual(b1abDiff,d10b1ab?['acquisition-owner','dev-d-accounting','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
+    if(!cd2)assert.deepEqual(b1abDiff,d10b1ab?['acquisition-owner','dev-d-accounting','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
     assert.equal(hash(stable.code),'9b2a8b0aea3eda680ff1b024e4367d2200211cebd5f5edbba69218849893a77b');
-    const ab = d10b1ab ? d10Reader.createReader({...d10Options,d10cd1:false}) : null;
+    const ab = d10b1ab ? d10Reader.createReader({...d10Options,d10cd1:false,d10cd2:false}) : null;
     const abStable = ab ? bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,ab)) : null;
     if(abStable)assert.equal(hash(abStable.code),'31a65408578adf95c1bb76b1a512a860001b2dc51014bdff2e0dfb86bdfc9415');
     const cd1Diff=cd1?Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==abStable.sources[id]):[];
-    assert.deepEqual(cd1Diff,cd1?['src/acquisition-owner.js','src/dev-d-accounting.js']:[]);
+    if(!cd2)assert.deepEqual(cd1Diff,cd1?['src/acquisition-owner.js','src/dev-d-accounting.js']:[]);
+    const priorCD1=cd2?d10Reader.createReader({...d10Options,d10cd2:false}):null;
+    const cd1Stable=priorCD1?bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,priorCD1)):null;
+    if(cd1Stable)assert.equal(hash(cd1Stable.code),'4e2cba2ebbfd5ce83ed9f755ce5bbfdd161389511760eacffab742bc7f5fcb80');
+    const cd2Diff=cd2?Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==cd1Stable.sources[id]):[];
+    assert.deepEqual(cd2Diff,cd2?['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client',
+        'dev-d-reconcile','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
     assert.equal(bundles.worker.sha256,'32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
     const fixture=require('./d10-b0-fixture.cjs');
-    const matrix=await fixture.run(runShell,{corrected:d10b1ab,cd1});
+    const matrix=await fixture.run(runShell,{corrected:d10b1ab,cd1,cd2});
     const negative=d10b1ab?await fixture.rejectInvalidAlignment(targets.content.code,contentCode=>
         adapter.exports({contentCode,workerCode:targets.worker.code,manifest})):null;
     const pause=cd1?await require('./d10-b1-cd1-fixture.cjs').run(runShell):null;
+    const cd2Fixture=cd2?require('./d10-b1-cd2-fixture.cjs'):null;
+    const drain=cd2Fixture?await cd2Fixture.run(runShell):null;
+    const drainNegative=cd2Fixture?await cd2Fixture.rejectDiscard(targets.content.code,contentCode=>
+        adapter.exports({contentCode,workerCode:targets.worker.code,manifest})):null;
     const browser = chromium ? await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
-        chromium, mode: cd1 ? 'target-d10-b1-cd1' : d10b1ab ? 'target-d10-b1-alignment' : 'target-d10-b0-rate',
+        chromium, mode: cd2 ? 'target-d10-b1-cd2' : cd1 ? 'target-d10-b1-cd1' : d10b1ab ? 'target-d10-b1-alignment' : 'target-d10-b0-rate',
         built: {content: targets.content.code, worker: targets.worker.code, manifest}
     }) : null;
     for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
@@ -312,7 +324,7 @@ if(d10b0){
     for(const [name,artifact] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,d9rIdentity:identityArtifact,
         sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
         assert.equal(verifyArtifact(artifact,artifact.artifactSha256),preserved[name]);
-    console.log(JSON.stringify({bundles,preserved,matrix,negative,pause,browser,b1abDiff,cd1Diff,artifactWritten:false,baselineB1RByteIdentical:true}));
+    console.log(JSON.stringify({bundles,preserved,matrix,negative,pause,drain,drainNegative,browser,b1abDiff,cd1Diff,cd2Diff,artifactWritten:false,baselineB1RByteIdentical:true}));
     process.exit(0);
 }
 const observedShells = [];
