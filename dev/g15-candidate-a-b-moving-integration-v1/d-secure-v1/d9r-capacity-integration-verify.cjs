@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -93,7 +93,8 @@ function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
     const rateCase = mode === 'target-d10-b0-rate';
     const alignmentCase = mode === 'target-d10-b1-alignment';
-    const archive = alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
+    const pauseCase = mode === 'target-d10-b1-cd1';
+    const archive = pauseCase || alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -108,13 +109,14 @@ function setup(manifest, mode, createDiagnostics) {
     let target = 'AAAAAAAAAAA';
     const url = () => target === null ? 'https://www.youtube.com/' : 'https://www.youtube.com/watch?v=' + target;
     let mediaReady = 4, lagResultSentAt;
-    let mediaPosition = alignmentCase ? 30 : 1, mediaRate = 1;
+    let mediaPosition = alignmentCase ? 30 : 1, mediaRate = 1, mediaPaused = false;
     const successorOperations = [];
     // This is a synthetic value in the local document. The browser never navigates to it.
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
         Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
             if ((alignmentCase || rateCase) && name === 'currentTime') return mediaPosition;
+            if (pauseCase && name === 'paused') return mediaPaused;
             return name === 'readyState' ? mediaReady : value;
         }});
     }
@@ -141,6 +143,14 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.rateAnimations = [];
     }
     if (alignmentCase) fixture.alignmentReads = [];
+    if (pauseCase) {
+        fixture.pauseOperations = [];
+        fixture.pauseAnimations = [];
+        fixture.setPaused = value => {
+            mediaPaused = value;
+            video.dispatchEvent(new Event(value?'pause':'playing',{bubbles:true}));
+        };
+    }
     if (mode === 'effect-throw') {
         const injectedError = Error('Synthetic effect then throw');
         window.addEventListener('error', event => {
@@ -177,8 +187,10 @@ function setup(manifest, mode, createDiagnostics) {
             let open = true;
             const disconnect = () => { if (open) { open = false; toContent.fire(); toWorker.fire(); } };
             const deliver = (receiver, packet) => queueMicrotask(() => { if (open) receiver.fire(structuredClone(packet)); });
+            if(pauseCase)fixture.readWake=()=>deliver(fromWorker,{kind:'D_BUDGET_WAKE',budget:'READ'});
             const workerSide = {name, sender, onMessage: fromContent, onDisconnect: toWorker, disconnect,
                 postMessage(packet) {
+                    if(pauseCase&&packet.kind==='D_ACCOUNT_RESULT'&&packet.status==='NO_DEBIT')fixture.noDebit=true;
                     if (targetCase && successorOperations.length && packet.kind === 'D_RESULT' &&
                         packet.operationId === successorOperations[0] && packet.disposition === 'PREDECESSOR_TARGET_LAG') {
                         fixture.lagDisposition = true;
@@ -205,6 +217,7 @@ function setup(manifest, mode, createDiagnostics) {
             queueMicrotask(() => connected.fire(workerSide));
             return {onMessage: fromWorker, onDisconnect: toContent, disconnect,
                 postMessage(packet) {
+                    if(pauseCase&&packet.kind==='D_ACCOUNT')fixture.pauseOperations.push({action:packet.action,operation:packet.operation});
                     if (targetCase && target === 'BBBBBBBBBBB') {
                         if (packet.kind === 'D_DATA') {
                             fixture.successorRequests = (fixture.successorRequests ?? 0) + 1;
@@ -312,7 +325,7 @@ function setup(manifest, mode, createDiagnostics) {
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
-        const count = target === 'BBBBBBBBBBB' ? 1 : targetCase ? (fixture.reads === 1 ? 1 : 0) : fixture.wait ? 0 : 28;
+        const count = target === 'BBBBBBBBBBB' ? 1 : targetCase ? (fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
                 id: 'msg-' + fixture.reads + '-' + i, message: {runs: [{text: 'Hi ' + (i % 10)}]}
@@ -340,14 +353,14 @@ function setup(manifest, mode, createDiagnostics) {
         }
         if (archive) {
             const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:'1000',actions:[action]}}));
-            if (actions.length&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:rateCase ? '3000' : '20000',actions:[
+            if (actions.length&&!pauseCase&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:rateCase ? '3000' : '20000',actions:[
                 {addChatItemAction:{item:{liveChatTextMessageRenderer:{
                     id:'fixture-future-'+fixture.reads,message:{runs:[{text:'future fixture'}]}
                 }}}}
             ]}});
             return new Response(JSON.stringify({continuationContents:{liveChatContinuation:{
                 actions:replayActions,
-                continuations:[{liveChatReplayContinuationData:{continuation:'next-'+fixture.reads,timeUntilLastMessageMsec:9500}}]
+                continuations:[{liveChatReplayContinuationData:{continuation:'next-'+fixture.reads,timeUntilLastMessageMsec:pauseCase?5000:9500}}]
             }}}));
         }
         return new Response(JSON.stringify({continuationContents: {liveChatContinuation: {actions,
@@ -361,6 +374,7 @@ function setup(manifest, mode, createDiagnostics) {
         const animation = attempt.record && renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
         if (result.status === 'rendered' && animation instanceof Animation) {
             if (rateCase) fixture.rateAnimations.push(animation);
+            if (pauseCase) fixture.pauseAnimations.push(animation);
             if (renderer === fixture.oldRenderer) fixture.oldEffects++;
             else if (target === 'BBBBBBBBBBB') {
                 fixture.successorAnimations++;
@@ -436,6 +450,28 @@ async function scenario() {
                 await sleep(40);
             }
         };
+        if(f.mode==='target-d10-b1-cd1'){
+            await until(()=>f.noDebit&&f.pauseAnimations.length===1,6500,'Replay NO_DEBIT wait absent');
+            const operation=f.pauseOperations.findLast(row=>row.action==='CLAIM').operation;
+            const before=f.pauseOperations.length;
+            f.setPaused(true);
+            f.readWake();
+            await sleep(5500);
+            f.readWake();
+            await sleep(130);
+            const pauseOperations=f.pauseOperations.length-before,pauseReads=f.reads-1,pauseAnimations=f.pauseAnimations.length-1;
+            f.setPaused(false);
+            await until(()=>f.pauseAnimations.length===2,3000,'Replay Moving did not resume');
+            const animation=f.pauseAnimations[1],node=animation.effect.target;
+            const at=animation.currentTime,transform=getComputedStyle(node).transform;
+            await until(()=>node.isConnected&&animation.currentTime>at&&
+                getComputedStyle(node).transform!==transform,750,'Replay resumed animation did not progress');
+            const sameOperation=f.pauseOperations.findLast(row=>row.action==='BEGIN').operation===operation;
+            document.body.dataset.summary=JSON.stringify({pauseOperations,pauseReads,pauseAnimations,sameOperation,
+                moving:true,reads:f.reads,extracts:f.extracts,firstFaultCount:f.diagnostics.snapshot().firstFaultCount});
+            document.body.dataset.result='PASS';
+            return;
+        }
         if (f.mode === 'target-d10-b1-alignment') {
             await until(() => f.predecessorAnimation, 8000, 'Aligned Replay animation absent');
             const animation=f.predecessorAnimation,node=animation.effect.target;
@@ -606,6 +642,11 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if(mode==='target-d10-b1-cd1'){
+        assert.deepEqual(result,{pauseOperations:0,pauseReads:0,pauseAnimations:0,sameOperation:true,
+            moving:true,reads:2,extracts:1,firstFaultCount:0});
+        return result;
+    }
     if(mode==='target-d10-b1-alignment'){
         assert.deepEqual(result,{moving:true,staleStarts:0,firstReads:['ORDINARY','REANCHOR','ORDINARY'],
             extracts:1,firstFaultCount:0});

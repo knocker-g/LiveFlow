@@ -439,6 +439,58 @@ function createReader(options = {}, worker = false) {
             ["acceptedResponses: responses, outerActions,", "acceptedResponses: responses, alignmentExcluded, outerActions,"]
         ]);
     }
+    if (options.d10cd1 === true) {
+        if (options.d10b1ab !== true) throw Error('D10-B1-CD1 requires D10-B1-AB');
+        edit('dev-d-accounting', [
+            ['row.status=await store.claim({key:row.key,now:now()});', `row.retirement.noteClaim('PENDING');
+    row.status=await store.claim({key:row.key,now:now()});
+    row.retirement.noteClaim(row.status);`],
+            ['   if(row.retirement.retired()||!row.current()){', `   // An exact NO_DEBIT row holds no global slot. Keep only its local wait.
+   if(row.status==='NO_DEBIT'&&row.retirement.pauseWait())return;
+   if(row.retirement.retired()||!row.current()){
+    if(row.status==='COMMITTED')row.retirement.rejectPausedReservation();`],
+            ['  if(attempted.has(key)||retirement.register(key,epoch)!==true)', '  if(attempted.has(key)||retirement.register(key,epoch,portCurrent)!==true)'],
+            ["     await cancelReplayReservation({key,epoch,retirement,portCurrent,status:'COMMITTED'});",
+             "     retirement.rejectPausedReservation();\n     await cancelReplayReservation({key,epoch,retirement,portCurrent,status:'COMMITTED'});"]
+        ]);
+        edit('acquisition-owner', [
+            ['    function createRetirementBinding(ticket) {', `    function pausedSequential(ticket,f) {
+        const audit=parserAudits.get(ticket);
+        return ticket?.kind==='SEQUENTIAL'&&flight===ticket&&ticket.valid&&!ticket.accepted&&
+            !ticket.controller.signal.aborted&&!revoked&&phase!=='TERMINAL'&&audit?.claimPortCurrent?.()===true&&
+            f?.paused===true&&eligible(f)&&f.ended===false;
+    }
+    function canPauseSequential(ticket,f) {
+        const status=parserAudits.get(ticket)?.claimStatus;
+        return (status==='PENDING'||status==='NO_DEBIT')&&pausedSequential(ticket,f);
+    }
+    function createRetirementBinding(ticket) {`],
+            ['            register(operation,epoch){', '            register(operation,epoch,portCurrent){'],
+            ['key=operation; audit.preBeginRegistered=true; return true;',
+             'key=operation; audit.preBeginRegistered=true; audit.claimPortCurrent=portCurrent; return true;'],
+            ['            retired,\n            confirmSettlement', `            retired,
+            noteClaim(status){
+                if(key!==null&&flight===ticket&&parserAudits.get(ticket)===audit) audit.claimStatus=status;
+            },
+            pauseWait:()=>canPauseSequential(ticket,facts()),
+            rejectPausedReservation(){
+                if(pausedSequential(ticket,facts()))terminal('REPLAY_PAUSED_IN_FLIGHT');
+            },
+            confirmSettlement`],
+            ["                if (flight && !flight.accepted) { terminal('REPLAY_PAUSED_IN_FLIGHT'); return false; }", `                if (flight && !flight.accepted) {
+                    if (privateReplay && canPauseSequential(flight,f)) {
+                        // The authorized CP flight stays READING. No promotion or new grant
+                        // is possible while paused, and resume uses the same accounting row.
+                        phase='PAUSED';
+                    } else terminal('REPLAY_PAUSED_IN_FLIGHT');
+                    return false;
+                }`],
+            ["return !revoked && phase !== 'TERMINAL' && eligible(f) && association.scope === pendingScope &&",
+             "return !revoked && phase !== 'TERMINAL' && eligible(f) && (!privateReplay || f.paused===false) && association.scope === pendingScope &&"],
+            ["            const selection = start !== null ? flush(f) : null;",
+             "            if(privateReplay&&flight&&phase==='PAUSED')phase='READING';\n            const selection = start !== null ? flush(f) : null;"]
+        ]);
+    }
     return reader;
 }
 

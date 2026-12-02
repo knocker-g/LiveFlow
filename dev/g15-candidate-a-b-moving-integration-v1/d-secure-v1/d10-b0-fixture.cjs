@@ -12,9 +12,10 @@ function replayPayload(index,offsets, {delay=1000,seek=true}={}){
     return body;
 }
 
-async function scene(shell,{position=0,editContent,editWorker}={}){
+async function scene(shell,{position=0,editContent,editWorker,configure}={}){
     let owner,auditPort,target=TARGET_A;
     const t=await setup(shell,{source:()=>target,editContent,editWorker,configure({h,realm}){
+        configure?.(h);
         h.f.value(h.r.video).position=position;
         realm.captureFixtureOwner=(kind,value)=>{if(kind==="owner")owner=value;else auditPort=value;};
         // Capture the first returned Owner interface. Native facts, timers,
@@ -262,7 +263,7 @@ async function postBegin(shell,partial){
     return t.reports;
 }
 
-async function run(shell,{corrected=false}={}){
+async function run(shell,{corrected=false,cd1=false}={}){
     const cases={
         alignmentAligned:()=>initialAlignment(shell,[30000,30500],true),
         alignmentOutside:()=>initialAlignment(shell,[0],true,corrected),
@@ -307,7 +308,8 @@ async function run(shell,{corrected=false}={}){
     assert.equal(reanchors('alignmentNoAuthority'),0);
     assert.equal(last('pauseIdle').animationStarts,2);
     assert.equal(step('pauseIdle','interrupted').reads.length,1);
-    for(const name of ['pauseWait','pauseDispatch']){
+    if(cd1)assert.equal(step('pauseWait','interrupted').phase,'PAUSED','NO_DEBIT Pause preserves the Owner');
+    for(const name of cd1?['pauseDispatch']:['pauseWait','pauseDispatch']){
         assert.equal(step(name,'interrupted').reason,'REPLAY_PAUSED_IN_FLIGHT');
         assert.equal(last(name).reads.length,step(name,'interrupted').reads.length);
         assert.equal(last(name).animationStarts,1);
@@ -392,4 +394,4 @@ async function rejectInvalidAlignment(contentCode, makeShell) {
     }
     return results;
 }
-module.exports={run,rejectInvalidAlignment};
+module.exports={run,rejectInvalidAlignment,scene,aligned};
