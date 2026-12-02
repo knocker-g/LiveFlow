@@ -150,6 +150,8 @@ async function pauseRace(shell, outcome, begin = false) {
         if(outcome==='COMMITTED'&&!begin){
             assert.equal(count(t,'NO_EMISSION'),1);
             assert.ok(t.accountingRows().some(row=>row.classification==='NO_EMISSION_PROVEN'));
+            assert.equal(t.localRead().counts.READ_ROOT,0);
+            assert.equal(t.localRead().counts.AUDIT_FINALIZER,0);
         }
     }
     return {phase:t.reports.at(-1).phase,oldDispatches:1,resumeMoving:success};

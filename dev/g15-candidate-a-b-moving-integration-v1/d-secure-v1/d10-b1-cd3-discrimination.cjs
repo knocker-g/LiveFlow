@@ -327,4 +327,4 @@ async function run(shell) {
     };
 }
 
-module.exports={run,extractPeer,peerProgress,readRow,staleWake};
+module.exports={run,extractPeer,peerProgress,readRow,staleWake,compound};

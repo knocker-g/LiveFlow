@@ -7,6 +7,7 @@ function createReader(options = {}, worker = false) {
         throw Error('D10-A1 requires the qualified isolated B1-R profile');
     if(options.d10cd3ab&&!options.d10cd2)throw Error('CD3-AB requires CD2');
     if(options.d10cd3abr&&!options.d10cd3ab)throw Error('CD3-AB-R requires CD3-AB');
+    if(options.d10cd3p&&!options.d10cd3abr)throw Error('CD3-P requires CD3-AB-R');
     const reader = (worker ? workerBase : lifecycle)(options);
     function edit(name, patches) {
         const id = 'src/' + (name.endsWith('.cjs')?name:name+'.js');
@@ -665,6 +666,44 @@ function createReader(options = {}, worker = false) {
 
     if(options.d10cd3ab)require('./d10-b1-cd3-ab-overlay.cjs').applyContent(edit);
     if(options.d10cd3abr)require('./d10-b1-cd3-ab-overlay.cjs').applyIndependentReadback(edit,false);
+
+    if(options.d10cd3p){
+        edit('acquisition-owner', [
+            ["if(ticket.kind==='BOOTSTRAP'&&flight===ticket&&ticket.valid", "if(['BOOTSTRAP','SEQUENTIAL'].includes(ticket.kind)&&flight===ticket&&ticket.valid"],
+            ["let pendingOrigins = [], replaySeekEvidence = false;", "let pendingOrigins = [], replaySeekEvidence = false, seekAuthorityToken = null;"],
+            ["invalidate(seekAuthority); seekAuthority = make('REANCHOR', token);",
+             "invalidate(seekAuthority); seekAuthority = make('REANCHOR', token);\n                    seekAuthorityToken = seekAuthority ? token : null;"],
+            ['grant = null; registry = null;', 'grant = null; registry = null; seekAuthorityToken = null;'],
+            ["        async function executeReplay() {", `        function retainPausedSeek(ticket, token, next, response) {
+            if(!privateReplay||!ticket.pauseDrain||ticket.kind!=='SEQUENTIAL'||!ticket.accepted||
+               !token||token===next||registry.has(token)||seekAuthority&&seekAuthorityToken===token)return;
+            const continuations=response.continuationContents.liveChatContinuation.continuations;
+            if(continuations.filter(entry=>Object.hasOwn(entry??{},'playerSeekContinuationData')).length!==1)return;
+            const {utf8Bytes}=require('./bootstrap-contract.js');
+            const {B2_POLICY}=require('./dev-d-body-guard.js');
+            const bytes=utf8Bytes(token);
+            if(bytes===null||bytes>B2_POLICY.continuation)return;
+            const settlement=parserAudits.get(ticket)?.settlement;
+            if(settlement?.ticket!==ticket||settlement.owner!==originOwner||settlement.binding!==binding||
+               !settlement.portCurrent()||!pausedResponse(ticket,facts())||!currentFlight(ticket))return;
+
+            const previousEvidence=replaySeekEvidence;
+            replaySeekEvidence=true;
+            const candidate=make('REANCHOR',token);
+            if(!candidate||!available(candidate,'REANCHOR')||!currentFlight(ticket)){
+                replaySeekEvidence=previousEvidence;
+                invalidate(candidate);
+                return;
+            }
+            invalidate(seekAuthority);
+            seekAuthority=candidate;
+            seekAuthorityToken=token;
+        }
+        async function executeReplay() {`],
+            ["                const updated = facts(); if (!updated || (!privateReplay||!updated.paused)&&!flush(updated)",
+             "                retainPausedSeek(ticket,token,next,payload);\n                const updated = facts(); if (!updated || (!privateReplay||!updated.paused)&&!flush(updated)"]
+        ]);
+    }
     return reader;
 }
 

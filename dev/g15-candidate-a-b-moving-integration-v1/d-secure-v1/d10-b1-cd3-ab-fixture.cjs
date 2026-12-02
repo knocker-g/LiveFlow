@@ -185,6 +185,10 @@ async function withheldBegin(shell, transition, options = {}) {
             assert.equal(t.h.requests.length,1);
             t.video.paused=false;await t.tick(3000,'playing');
             assert.equal(animations(t),1);
+            t.snap('excluded-paused');
+            assert.equal(t.reports.at(-1).phase,'TERMINAL');
+            assert.equal(t.localRead().counts.READ_ROOT,0);
+            assert.equal(t.localRead().counts.AUDIT_FINALIZER,0);
         }
         assert.equal(await noise(t,begin,'EXCLUDED_FETCH',9901),'UNKNOWN_DENY');
     }else{

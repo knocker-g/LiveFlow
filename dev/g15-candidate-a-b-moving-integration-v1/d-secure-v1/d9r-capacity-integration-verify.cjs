@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -93,7 +93,8 @@ function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
     const rateCase = mode === 'target-d10-b0-rate';
     const alignmentCase = mode === 'target-d10-b1-alignment';
-    const independentReadback = mode === 'target-d10-b1-cd3-ab-r';
+    const seekContinuity = mode === 'target-d10-b1-cd3-p';
+    const independentReadback = seekContinuity || mode === 'target-d10-b1-cd3-ab-r';
     const readbackCase = independentReadback || mode === 'target-d10-b1-cd3-ab';
     const drainCase = readbackCase || mode === 'target-d10-b1-cd2';
     const pauseCase = drainCase || mode === 'target-d10-b1-cd1';
@@ -112,13 +113,14 @@ function setup(manifest, mode, createDiagnostics) {
     let target = 'AAAAAAAAAAA';
     const url = () => target === null ? 'https://www.youtube.com/' : 'https://www.youtube.com/watch?v=' + target;
     let mediaReady = 4, lagResultSentAt;
-    let mediaPosition = alignmentCase ? 30 : 1, mediaRate = 1, mediaPaused = false;
+    let mediaPosition = alignmentCase ? 30 : 1, mediaRate = 1, mediaPaused = false, mediaSeeking = false;
     const successorOperations = [];
     // This is a synthetic value in the local document. The browser never navigates to it.
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
         Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
-            if ((alignmentCase || rateCase) && name === 'currentTime') return mediaPosition;
+            if ((alignmentCase || rateCase || seekContinuity) && name === 'currentTime') return mediaPosition;
+            if(seekContinuity&&name==='seeking')return mediaSeeking;
             if (pauseCase && name === 'paused') return mediaPaused;
             return name === 'readyState' ? mediaReady : value;
         }});
@@ -152,6 +154,19 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.setPaused = value => {
             mediaPaused = value;
             video.dispatchEvent(new Event(value?'pause':'playing',{bubbles:true}));
+        };
+    }
+    if(seekContinuity){
+        fixture.reanchors=0;
+        fixture.beginSeek=()=>{
+            mediaSeeking=true;
+            mediaPaused=false;
+            video.dispatchEvent(new Event('seeking',{bubbles:true}));
+        };
+        fixture.finishSeek=()=>{
+            mediaPosition=10;
+            mediaSeeking=false;
+            video.dispatchEvent(new Event('seeked',{bubbles:true}));
         };
     }
     if (mode === 'effect-throw') {
@@ -193,7 +208,8 @@ function setup(manifest, mode, createDiagnostics) {
             if(pauseCase)fixture.readWake=()=>deliver(fromWorker,{kind:'D_BUDGET_WAKE',budget:'READ'});
             const workerSide = {name, sender, onMessage: fromContent, onDisconnect: toWorker, disconnect,
                 postMessage(packet) {
-                    if(independentReadback&&packet.kind==='D_BUDGET_WAKE'&&packet.budget==='READ')return;
+                    if(independentReadback&&!fixture.restoreReadBudgetWake&&
+                        packet.kind==='D_BUDGET_WAKE'&&packet.budget==='READ')return;
                     if(readbackCase&&packet.kind==='D_ACCOUNT_RESULT'){
                         if(packet.requestId===fixture.withholdSettle){
                             fixture.droppedSettle=packet.status==='COMMITTED';
@@ -337,6 +353,16 @@ function setup(manifest, mode, createDiagnostics) {
         if (url !== endpoint ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
+        let reanchor=false;
+        if(seekContinuity){
+            const body=JSON.parse(init.body);
+            reanchor=Object.hasOwn(body,'currentPlayerState');
+            if(reanchor){
+                fixture.reanchors++;
+                fixture.exactHeldSeek=body.continuation==='paused-seek'&&body.currentPlayerState.playerOffsetMs===10000;
+                fixture.firstReanchorAt=fixture.reads;
+            }
+        }
         if(drainCase&&fixture.reads===2){
             await new Promise((resolve,reject)=>{
                 fixture.completeDispatched=resolve;
@@ -345,7 +371,7 @@ function setup(manifest, mode, createDiagnostics) {
             });
         }
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
-        const count = target === 'BBBBBBBBBBB' ? 1 : targetCase ? (fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
+        const count = target === 'BBBBBBBBBBB' ? 1 : targetCase ? (reanchor || fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
                 id: 'msg-' + fixture.reads + '-' + i, message: {runs: [{text: 'Hi ' + (i % 10)}]}
@@ -372,7 +398,7 @@ function setup(manifest, mode, createDiagnostics) {
             }}}));
         }
         if (archive) {
-            const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:'1000',actions:[action]}}));
+            const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:reanchor?'10000':'1000',actions:[action]}}));
             if (actions.length&&!pauseCase&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:rateCase ? '3000' : '20000',actions:[
                 {addChatItemAction:{item:{liveChatTextMessageRenderer:{
                     id:'fixture-future-'+fixture.reads,message:{runs:[{text:'future fixture'}]}
@@ -380,7 +406,8 @@ function setup(manifest, mode, createDiagnostics) {
             ]}});
             return new Response(JSON.stringify({continuationContents:{liveChatContinuation:{
                 actions:replayActions,
-                continuations:[{liveChatReplayContinuationData:{continuation:'next-'+fixture.reads,timeUntilLastMessageMsec:pauseCase?5000:9500}}]
+                continuations:[{liveChatReplayContinuationData:{continuation:'next-'+fixture.reads,timeUntilLastMessageMsec:seekContinuity?1000:pauseCase?5000:9500}},
+                    ...(seekContinuity&&fixture.reads===2?[{playerSeekContinuationData:{continuation:'paused-seek'}}]:[])]
             }}}));
         }
         return new Response(JSON.stringify({continuationContents: {liveChatContinuation: {actions,
@@ -470,26 +497,40 @@ async function scenario() {
                 await sleep(40);
             }
         };
-        if(f.mode==='target-d10-b1-cd2'||f.mode.startsWith('target-d10-b1-cd3-ab')){
+        if(f.mode==='target-d10-b1-cd2'||f.mode.startsWith('target-d10-b1-cd3-ab')||f.mode==='target-d10-b1-cd3-p'){
             await until(()=>f.completeDispatched&&f.pauseAnimations.length===1,9500,'Sequential dispatch absent');
             const before=f.pauseOperations.length;
             f.setPaused(true);
             await sleep(100);
             f.completeDispatched();
             await until(()=>f.pauseOperations.slice(before).some(row=>row.action==='SETTLE'),1500,'Old READ did not settle');
-            if(f.mode.startsWith('target-d10-b1-cd3-ab'))
-                await until(()=>f.droppedSettle&&f.receiptDelay===5000,7500,'Terminal readback absent');
+            const seekContinuity=f.mode==='target-d10-b1-cd3-p';
+            if(seekContinuity||f.mode.startsWith('target-d10-b1-cd3-ab'))
+                await until(()=>f.droppedSettle&&f.receiptDelay===(seekContinuity?1000:5000),7500,'Terminal readback absent');
             await sleep(160);
             const pauseOperations=f.pauseOperations.slice(before).map(row=>row.action);
             const pauseAnimations=f.pauseAnimations.length-1;
-            f.setPaused(false);
-            await until(()=>f.pauseAnimations.length===2,2500,'Replay animation did not resume');
+            if(seekContinuity){
+                f.restoreReadBudgetWake=true;
+                f.beginSeek();await sleep(100);f.finishSeek();
+            }
+            else f.setPaused(false);
+            try {
+                await until(()=>f.pauseAnimations.length>=2,seekContinuity?4500:2500,
+                    'Replay animation did not resume');
+            } catch (error) {
+                if(!seekContinuity)throw error;
+                const reasons=[...new Set(f.diagnostics.logs.filter(row=>row[2]!=='PASS'&&row[2]!=='STARTED')
+                    .map(row=>row[3]))].join(',');
+                throw Error(`Replay animation did not resume (READ=${f.reads}, REANCHOR=${f.reanchors}, START=${f.pauseAnimations.length}; ${reasons})`);
+            }
             const animation=f.pauseAnimations[1],node=animation.effect.target;
             const at=animation.currentTime,transform=getComputedStyle(node).transform;
             await until(()=>node.isConnected&&animation.currentTime>at&&
                 getComputedStyle(node).transform!==transform,750,'Replay resumed animation did not progress');
             document.body.dataset.summary=JSON.stringify({pauseOperations,pauseAnimations,moving:true,
-                reads:f.reads,extracts:f.extracts,firstFaultCount:f.diagnostics.snapshot().firstFaultCount});
+                reads:f.reads,extracts:f.extracts,firstFaultCount:f.diagnostics.snapshot().firstFaultCount,
+                ...(seekContinuity?{reanchors:f.reanchors,exactHeldSeek:f.exactHeldSeek,firstReanchorAt:f.firstReanchorAt}:{})});
             document.body.dataset.result='PASS';
             return;
         }
@@ -685,6 +726,17 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if(mode==='target-d10-b1-cd3-p'){
+        assert.deepEqual(result.pauseOperations,['SETTLE','READBACK']);
+        assert.equal(result.pauseAnimations,0);
+        assert.equal(result.moving,true);
+        assert.equal(result.reanchors,1);
+        assert.equal(result.exactHeldSeek,true);
+        assert.equal(result.firstReanchorAt,3);
+        assert.equal(result.extracts,1);
+        assert.equal(result.firstFaultCount,0);
+        return result;
+    }
     if(mode.startsWith('target-d10-b1-cd3-ab')){
         assert.deepEqual(result,{pauseOperations:['SETTLE','READBACK'],pauseAnimations:0,moving:true,
             reads:2,extracts:1,firstFaultCount:0});
