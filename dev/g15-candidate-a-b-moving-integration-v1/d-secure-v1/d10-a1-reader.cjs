@@ -5,9 +5,10 @@ const {createReader: workerBase} = require('./d9r-plus-reader.cjs');
 function createReader(options = {}, worker = false) {
     if (!options.d10a1 || !options.b1 || !options.b1r || !options.b2 || !options.diagnostics)
         throw Error('D10-A1 requires the qualified isolated B1-R profile');
+    if(options.d10cd3ab&&!options.d10cd2)throw Error('CD3-AB requires CD2');
     const reader = (worker ? workerBase : lifecycle)(options);
     function edit(name, patches) {
-        const id = 'src/' + name + '.js';
+        const id = 'src/' + (name.endsWith('.cjs')?name:name+'.js');
         let source = reader.read(id).replaceAll('\r\n', '\n');
         for (const [before, after] of patches) {
             if (source.split(before).length !== 2) throw Error('D10-A1 composition anchor: ' + name + ': ' + before);
@@ -27,6 +28,7 @@ function createReader(options = {}, worker = false) {
     ];
     if (worker) {
         edit('dev-b-authority', workerPatches);
+        if(options.d10cd3ab)require('./d10-b1-cd3-ab-overlay.cjs').applyWorker(edit);
         return reader;
     }
     edit('native-facts', [
@@ -659,6 +661,7 @@ function createReader(options = {}, worker = false) {
         ]);
     }
 
+    if(options.d10cd3ab)require('./d10-b1-cd3-ab-overlay.cjs').applyContent(edit);
     return reader;
 }
 

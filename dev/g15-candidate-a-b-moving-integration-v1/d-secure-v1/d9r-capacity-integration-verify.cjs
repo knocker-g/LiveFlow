@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -93,7 +93,8 @@ function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
     const rateCase = mode === 'target-d10-b0-rate';
     const alignmentCase = mode === 'target-d10-b1-alignment';
-    const drainCase = mode === 'target-d10-b1-cd2';
+    const readbackCase = mode === 'target-d10-b1-cd3-ab';
+    const drainCase = readbackCase || mode === 'target-d10-b1-cd2';
     const pauseCase = drainCase || mode === 'target-d10-b1-cd1';
     const archive = pauseCase || alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
     const diagnostics = createDiagnostics();
@@ -191,6 +192,13 @@ function setup(manifest, mode, createDiagnostics) {
             if(pauseCase)fixture.readWake=()=>deliver(fromWorker,{kind:'D_BUDGET_WAKE',budget:'READ'});
             const workerSide = {name, sender, onMessage: fromContent, onDisconnect: toWorker, disconnect,
                 postMessage(packet) {
+                    if(readbackCase&&packet.kind==='D_ACCOUNT_RESULT'){
+                        if(packet.requestId===fixture.withholdSettle){
+                            fixture.droppedSettle=packet.status==='COMMITTED';
+                            return;
+                        }
+                        if(packet.status?.kind==='TERMINAL_SETTLED')fixture.receiptDelay=packet.status.delay;
+                    }
                     if(pauseCase&&packet.kind==='D_ACCOUNT_RESULT'&&packet.status==='NO_DEBIT')fixture.noDebit=true;
                     if (targetCase && successorOperations.length && packet.kind === 'D_RESULT' &&
                         packet.operationId === successorOperations[0] && packet.disposition === 'PREDECESSOR_TARGET_LAG') {
@@ -218,6 +226,8 @@ function setup(manifest, mode, createDiagnostics) {
             queueMicrotask(() => connected.fire(workerSide));
             return {onMessage: fromWorker, onDisconnect: toContent, disconnect,
                 postMessage(packet) {
+                    if(readbackCase&&fixture.reads===2&&packet.kind==='D_ACCOUNT'&&packet.action==='SETTLE')
+                        fixture.withholdSettle=packet.requestId;
                     if(pauseCase&&packet.kind==='D_ACCOUNT')fixture.pauseOperations.push({action:packet.action,operation:packet.operation});
                     if (targetCase && target === 'BBBBBBBBBBB') {
                         if (packet.kind === 'D_DATA') {
@@ -458,13 +468,15 @@ async function scenario() {
                 await sleep(40);
             }
         };
-        if(f.mode==='target-d10-b1-cd2'){
+        if(f.mode==='target-d10-b1-cd2'||f.mode==='target-d10-b1-cd3-ab'){
             await until(()=>f.completeDispatched&&f.pauseAnimations.length===1,9500,'Sequential dispatch absent');
             const before=f.pauseOperations.length;
             f.setPaused(true);
             await sleep(100);
             f.completeDispatched();
             await until(()=>f.pauseOperations.slice(before).some(row=>row.action==='SETTLE'),1500,'Old READ did not settle');
+            if(f.mode==='target-d10-b1-cd3-ab')
+                await until(()=>f.droppedSettle&&f.receiptDelay===5000,7500,'Terminal readback absent');
             await sleep(160);
             const pauseOperations=f.pauseOperations.slice(before).map(row=>row.action);
             const pauseAnimations=f.pauseAnimations.length-1;
@@ -671,6 +683,11 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if(mode==='target-d10-b1-cd3-ab'){
+        assert.deepEqual(result,{pauseOperations:['SETTLE','READBACK'],pauseAnimations:0,moving:true,
+            reads:2,extracts:1,firstFaultCount:0});
+        return result;
+    }
     if(mode==='target-d10-b1-cd2'){
         assert.deepEqual(result,{pauseOperations:['SETTLE'],pauseAnimations:0,moving:true,
             reads:2,extracts:1,firstFaultCount:0});

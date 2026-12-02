@@ -12,12 +12,12 @@ async function navigationBody(shell, kind) {
     const account=new Map();
     const t=await scene(shell,{
         editContent(packet){
-            if(packet.kind==='D_ACCOUNT')account.set(packet.requestId,packet.action);
+            if(packet.kind==='D_ACCOUNT')account.set(packet.requestId,packet);
             return packet;
         },
         editWorker(packet){
-            if(['ambiguous','ackTimeout'].includes(kind)&&packet.kind==='D_ACCOUNT_RESULT'&&account.get(packet.requestId)==='SETTLE'
-                &&packet.requestId>3)return kind==='ackTimeout'?null:{...packet,status:'UNKNOWN_DENY'};
+            if(['ambiguous','ackTimeout'].includes(kind)&&packet.kind==='D_ACCOUNT_RESULT'&&account.get(packet.requestId)?.action==='SETTLE'
+                &&account.get(packet.requestId).operation.endsWith(':READ:2'))return kind==='ackTimeout'?null:{...packet,status:'UNKNOWN_DENY'};
             return packet;
         }
     });
