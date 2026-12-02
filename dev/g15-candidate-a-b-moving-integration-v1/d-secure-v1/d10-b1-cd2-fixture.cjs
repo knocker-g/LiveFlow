@@ -161,9 +161,9 @@ async function rejectDiscard(contentCode, makeShell) {
     return checked;
 }
 
-async function run(shell){
+async function run(shell,{cd3abr=false}={}){
     const out={};
-    for(const kind of ['valid','seekThenNavigation','timeout','utf8','json','streamError','limit','ambiguous','ackTimeout','disconnect','restart'])
+    for(const kind of ['valid','seekThenNavigation','timeout','utf8','json','streamError','limit','ambiguous',...(cd3abr?[]:['ackTimeout']),'disconnect','restart'])
         out[kind]=await navigationBody(shell,kind);
     out.peer=await peerAfterSettlement(shell);
     const ordinary=await scene(shell);

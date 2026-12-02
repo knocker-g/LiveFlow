@@ -122,12 +122,13 @@ async function withheldSettle(shell, kind) {
 }
 
 async function withheldBegin(shell, transition, options = {}) {
-    let begin, ack;
+    let begin, ack, releaseBegin;
     const t=await scene(shell,{
         configure:extractPeer,
         editContent(p){
             if(p.kind==='D_ACCOUNT'&&p.action==='BEGIN'&&p.operation.endsWith(':READ:2')){
                 begin=p;
+                if(options.pendingBegin)releaseBegin=pauseNextDbOpen(t.db);
                 if(options.undelivered)return null;
             }
             return p;
@@ -139,12 +140,19 @@ async function withheldBegin(shell, transition, options = {}) {
     });
     await aligned(t);await t.tick(1000);
     assert.ok(begin);
-    assert.equal(ack?.status,options.undelivered?undefined:'COMMITTED');
+    assert.equal(ack?.status,options.undelivered||options.pendingBegin?undefined:'COMMITTED');
     assert.equal(t.h.requests.length,1);
-    assert.equal(readRow(t,begin).stage,options.undelivered?'RESERVED':'DISPATCHING');
+    assert.equal(readRow(t,begin).stage,options.undelivered||options.pendingBegin?'RESERVED':'DISPATCHING');
     if(transition==='spa'){t.go();await t.tick(1100);}
     else {t.video.paused=true;await t.tick(1100,'pause');}
     assert.equal(t.h.injections.length,1);
+    if(options.pendingBegin){
+        assert.equal(await noise(t,begin,'EXCLUDED_FETCH',9900),'UNKNOWN_DENY');
+        assert.equal(readRow(t,begin).stage,'RESERVED');
+        releaseBegin();await t.flush();
+        assert.equal(ack?.status,'COMMITTED');
+        assert.equal(readRow(t,begin).stage,'DISPATCHING');
+    }
     if(options.ambiguous||options.undelivered)t.pairs[0].client.disconnect();
     await staleWake(t,ack);
     await staleWake(t,ack);
@@ -153,13 +161,13 @@ async function withheldBegin(shell, transition, options = {}) {
     const row=readRow(t,begin);
     assert.equal(row.stage,closed?'CLOSED':options.undelivered?'RESERVED':'DISPATCHING');
     assert.equal(row.active,!closed);
-    assert.equal(account(t).filter(p=>p.action==='EXCLUDED_FETCH').length,closed?1:0);
+    assert.equal(account(t).filter(p=>p.action==='EXCLUDED_FETCH').length,Number(closed)+Number(!!options.pendingBegin));
     assert.equal(account(t).filter(p=>p.action==='INVOCATION'&&p.operation===begin.operation).length,0);
     if(closed){
         assert.equal(row.classification,'NO_EMISSION_PROVEN');
         if(options.proofFault)assert.ok(t.diagnostics.some(z=>z[3]==='DUPLICATE_PROOF'));
         else assert.equal(noAuditFault(t),true);
-        const close=account(t).find(p=>p.action==='EXCLUDED_FETCH');
+        const close=account(t).findLast(p=>p.action==='EXCLUDED_FETCH');
         assert.equal(close.operation,begin.operation);
         assert.equal(t.pairs[0].replies.find(p=>p.requestId===close.requestId)?.status,'COMMITTED');
         if(options.proofFault){
@@ -191,7 +199,14 @@ async function fetchInvoked(shell, throws=false) {
     const t=await scene(shell);
     await aligned(t);
     let threw=0;
-    if(throws)t.realm.fetch=()=>{threw++;throw Error('fixture synchronous fetch failure');};
+    const fetch=t.realm.fetch;
+    t.realm.fetch=(...args)=>{
+        const sequence=account(t).map(p=>p.action);
+        assert.equal(sequence.at(-1),'INVOCATION','marker must be sent before actual fetch');
+        assert.ok(sequence.lastIndexOf('BEGIN')<sequence.lastIndexOf('INVOCATION'));
+        if(throws){threw++;throw Error('fixture synchronous fetch failure');}
+        return fetch(...args);
+    };
     await t.tick(1000);
     const original=account(t).findLast(p=>p.action==='BEGIN');
     assert.equal(account(t).filter(p=>p.action==='INVOCATION'&&p.operation===original.operation).length,1);
@@ -199,6 +214,7 @@ async function fetchInvoked(shell, throws=false) {
     assert.equal(threw,throws?1:0);
     assert.equal(await noise(t,original,'EXCLUDED_FETCH',9903),'UNKNOWN_DENY');
     assert.equal(await noise(t,original,'READBACK',9906),'UNKNOWN_DENY');
+    assert.equal(await noise(t,{...original,operation:original.generation+':READ:99'},'READBACK',9907),'UNKNOWN_DENY');
     const other=t.h.api.runtime.connect({name:'lf-d-secure-data-v1'});
     const pair=t.pairs.at(-1);
     await t.flush();
@@ -219,8 +235,208 @@ async function fetchInvoked(shell, throws=false) {
     return {active:true,actualInvocation:1,forbiddenClose:true};
 }
 
-async function run(shell){
+
+function pauseNextDbOpen(db) {
+    const open = db.open;
+    let resume;
+    db.open = (...args) => {
+        db.open = open;
+        const request = open(...args);
+        const held = {};
+        request.onsuccess = event => {
+            held.result = request.result;
+            resume = () => held.onsuccess(event);
+        };
+        request.onerror = event => held.onerror(event);
+        return held;
+    };
+    return () => {
+        assert.equal(typeof resume, 'function', 'SETTLE did not open the expected transaction');
+        resume();
+    };
+}
+
+async function independentSettlement(shell, kind, priorProfile=false) {
+    const delay = kind === 'long' ? 20000 : 1000;
+    let settle, ack, readback, receipt, release;
+    let forwardReadback = false;
+    let droppedWakes = 0;
+    const attempts=[];
+    const t = await scene(shell, {
+        configure: extractPeer,
+        editContent(packet) {
+            if (packet.kind !== 'D_ACCOUNT' || !packet.operation.endsWith(':READ:2')) return packet;
+            attempts.push(packet);
+            if (packet.action === 'SETTLE') {
+                settle = packet;
+                if (kind === 'uncommitted') return null;
+                if (['long','abort','deadline','portLoss'].includes(kind)) release = pauseNextDbOpen(t.db);
+            }
+            if (packet.action === 'READBACK') {
+                readback = packet;
+                if (['peer','legacy'].includes(kind) && !forwardReadback) return null;
+            }
+            return packet;
+        },
+        editWorker(packet) {
+            if (packet.kind === 'D_BUDGET_WAKE' && packet.budget === 'READ') {
+                droppedWakes++;
+                return null;
+            }
+            if (packet.kind !== 'D_ACCOUNT_RESULT') return packet;
+            if (packet.requestId === settle?.requestId) {
+                ack = packet;
+                return kind === 'ackFirst' || kind === 'abort' ? packet : null;
+            }
+            if (packet.requestId === readback?.requestId) {
+                receipt = packet;
+                if (kind === 'ackFirst' || kind === 'lateReceipt') return null;
+            }
+            return packet;
+        }
+    });
+    await aligned(t);
+    await t.tick(1000);
+    if(kind==='spa'){t.go();await t.tick(1100);}
+    else {t.video.paused=true;await t.tick(1100,'pause');}
+    assert.equal(t.h.requests.length,2);
+    await t.answer(1,[0,500],{delay});
+    assert.ok(settle);
+    if(priorProfile){
+        assert.equal(readback,undefined);
+        assert.equal(readRow(t,settle).stage,'DISPATCHING');
+        release();
+        await t.flush();
+        assert.equal(ack?.status,'COMMITTED');
+        await t.tick(16000,'pause');
+        await staleWake(t);
+        t.video.paused=false;
+        await t.tick(17000,'playing');
+        assert.equal(readback,undefined);
+        assert.equal(t.h.requests.length,2);
+        assert.equal(animations(t),1);
+        return {committed:true,readbacks:0,moving:false};
+    }
+    assert.ok(readback,'independent READBACK must be sent before any READ budget wake');
+    assert.equal(readback.operation,settle.operation);
+    assert.equal(readback.generation,settle.generation);
+    assert.ok(attempts.indexOf(settle)<attempts.indexOf(readback),kind);
+    assert.equal(attempts.filter(p=>p.action==='READBACK').length,1,kind);
+    assert.equal(animations(t),1);
+
+    const key=originalKey(t,settle);
+    if (release) {
+        assert.equal(ack,undefined);
+        assert.equal(receipt,undefined,'READBACK answered before the original transaction finished');
+        assert.equal(readRow(t,settle).stage,'DISPATCHING');
+        if(kind==='abort')t.db.failNext();
+        if(kind==='deadline')await t.tick(16000);
+        if(kind==='portLoss')t.pairs[0].client.disconnect();
+        release();
+        await t.flush();
+    }
+    if (['peer','legacy'].includes(kind)) {
+        const original=t.db.rows.get(key);
+        assert.ok(original?.terminal);
+        if(kind==='legacy'){
+            const {terminal, ...oldRow}=original;
+            t.db.rows.set(key,oldRow);
+        }else{
+            await t.tick(2200);
+            assert.equal(await peerProgress(t,'COMMITTED'),'COMMITTED');
+            assert.notEqual(t.db.rows.get('@global').schedule.id,key);
+            assert.deepEqual(t.db.rows.get(key),original);
+        }
+        forwardReadback=true;
+        t.pairs[0].client.postMessage(readback);
+        await t.flush();
+    }
+    if(kind==='portLoss'){
+        const fresh=await setup(shell,{existingDB:t.db,configure({worker}){
+            worker.crypto={...worker.crypto,randomUUID:()=> 'independent-readback-replacement'};
+        }});
+        assert.equal(await noise(fresh,settle,'READBACK',9910),'UNKNOWN_DENY');
+    }
+
+    if(kind==='lateReceipt')assert.equal(receipt?.status?.kind,'TERMINAL_SETTLED');
+    const successful=['readbackFirst','ackFirst','long','peer','spa'].includes(kind);
+    if(successful){
+        assert.equal(ack?.status,'COMMITTED');
+        assert.equal(receipt?.status?.kind,'TERMINAL_SETTLED');
+        assert.equal(receipt.status.delay,delay);
+        assert.equal(t.db.rows.get(key).terminal?.delay,delay);
+        assert.equal(readRow(t,settle).stage,'CLOSED');
+        assert.equal(t.localRead().counts.READ_ROOT,0,'the first valid reply completed the original READ');
+        await staleWake(t,ack);
+        await staleWake(t,receipt);
+        assert.equal(noAuditFault(t),true);
+        if(kind==='spa'){
+            assert.ok(retired(t));
+            assert.equal(t.h.injections.length,2);
+            await t.tick(2500,'playing');
+            assert.equal(t.h.requests.length,3);
+            await t.answer(2,[0,500]);
+        }else{
+            t.video.paused=false;
+            await t.tick(kind==='peer'?2400:1200,'playing');
+            assert.equal(t.h.requests.length,2);
+        }
+        assert.equal(animations(t),2);
+        assert.equal(account(t).filter(p=>p.action==='SETTLE'&&p.operation===settle.operation).length,1);
+        const attempts=account(t).filter(p=>p.action==='READBACK'&&p.operation===settle.operation).length;
+        assert.equal(attempts,1); // Intercepted packets count only on delivery to the Worker.
+        return {moving:true,sameTimeline:kind!=='spa',readbacks:1,cadence:delay,
+            blockedBeforeCommit:kind==='long',globalScheduleMoved:kind==='peer',droppedWakes};
+    }
+
+    await t.tick(30000);
+    if(ack)await staleWake(t,ack);
+    if(receipt)await staleWake(t,receipt);
+    t.video.paused=false;
+    t.go();
+    await t.tick(30500);
+    assert.equal(t.h.requests.length,2);
+    assert.equal(t.h.injections.length,1);
+    assert.equal(animations(t),1);
+    assert.equal(retired(t),false);
+    if(['uncommitted','abort'].includes(kind)){
+        assert.equal(receipt?.status,'UNKNOWN_DENY');
+        assert.equal(readRow(t,settle).active,true);
+    }
+    if(kind==='legacy')assert.equal(receipt?.status,'UNKNOWN_DENY');
+    return {moving:false,readbacks:1,successorData:0};
+}
+
+async function markerFailure(shell){
+    let failed=0;
+    const t=await scene(shell,{editContent(packet){
+        if(packet.kind==='D_ACCOUNT'&&packet.action==='INVOCATION'&&packet.operation.endsWith(':READ:2')){
+            failed++;
+            throw Error('fixture invocation marker send failure');
+        }
+        return packet;
+    }});
+    await aligned(t);
+    await t.tick(1000);
+    assert.equal(failed,1);
+    assert.equal(t.h.requests.length,1);
+    const begun=account(t).findLast(p=>p.action==='BEGIN');
+    const row=readRow(t,begun);
+    assert.equal(row.active,true);
+    assert.equal(row.stage,'UNKNOWN');
+    assert.equal(await noise(t,begun,'EXCLUDED_FETCH',9908),'UNKNOWN_DENY');
+    assert.equal(account(t).filter(p=>p.action==='READBACK'&&p.operation===begun.operation).length,0);
+    return {fetch:0,active:true,unknown:true};
+}
+
+async function run(shell,{cd3abr=false}={}){
     const cases={};
+    if(cd3abr){
+        for(const kind of ['readbackFirst','ackFirst','long','peer','spa','uncommitted','abort','legacy','deadline','lateReceipt','portLoss'])
+            cases['independent_'+kind]=await independentSettlement(shell,kind);
+        cases.markerFailure=await markerFailure(shell);
+        cases.beginCloseOrdering=await withheldBegin(shell,'spa',{pendingBegin:true});
+    }else
     for(const kind of ['retire','peer','race','uncommitted','missing','late','disconnected'])
         cases['readback_'+kind]=await withheldSettle(shell,kind);
     cases.beginSpa=await withheldBegin(shell,'spa');
@@ -238,4 +454,4 @@ async function duplicateProof(contentCode,makeShell){
         'if(preBegin?.outcome==="POST_BEGIN_NO_FETCH")audit.receive(event,proof);return audit.receive(event,proof);});');
     return withheldBegin(makeShell(changed),'spa',{proofFault:true});
 }
-module.exports={run,duplicateProof};
+module.exports={run,duplicateProof,priorLateWake:shell=>independentSettlement(shell,'long',true)};

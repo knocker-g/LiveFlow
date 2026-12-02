@@ -191,4 +191,57 @@ function applyContent(edit) {
     ]);
 }
 
-module.exports = {applyWorker, applyContent};
+
+function applyIndependentReadback(edit, worker) {
+    if(worker){
+        edit('dev-b-authority', [
+            ["recovery.invoking&&recovery.settleInvoked&&!recovery.readback", "recovery.invoking&&recovery.settlement&&!recovery.readback"],
+            ["        status=await bound.terminalReceipt(request.operation);", `        const committed=await recovery.settlement;
+        if(committed==='COMMITTED'&&!closed&&generation.recovery===recovery)
+         status=await bound.terminalReceipt(request.operation);`],
+            ["      status=await methods[request.action]();", `      const retainedSettle=track&&exact&&recovery.invoking&&request.action==='SETTLE'&&request.retainTerminal===true;
+      if(!retainedSettle||!recovery.settlement){
+       const completion=methods[request.action]();
+       // Register before yielding so an adjacent READBACK sees this exact SETTLE.
+       if(retainedSettle)recovery.settlement=completion;
+       status=await completion;
+      }`]
+        ]);
+        return;
+    }
+    edit('dev-b-authority', [
+        ["function account(generation,action,operation,delay,signal,retainTerminal=false){",
+         "function account(generation,action,operation,delay,signal,retainTerminal=false,onSent){"],
+        ["...(action==='SETTLE'?{delay,...(retainTerminal?{retainTerminal:true}:{})}:{})});}catch{",
+         "...(action==='SETTLE'?{delay,...(retainTerminal?{retainTerminal:true}:{})}:{})});onSent?.();}catch{"],
+        [`   let requested=false;
+   let wake;
+   const readback=new Promise(resolve=>{
+    wake=budget=>{
+     if(budget!=='READ'||requested||cancellation.signal.aborted||!permit())return;
+     requested=true;
+     void account(generation,'READBACK',operation,undefined,cancellation.signal).then(receipt=>{
+      if(receipt?.kind==='TERMINAL_SETTLED'&&Number.isFinite(receipt.at)&&receipt.at>=0&&
+         receipt.delay===delay&&permit())resolve('COMMITTED');
+     }).catch(()=>{});
+    };
+   });
+   wakeListeners.add(wake);
+   const settlement=account(generation,'SETTLE',operation,delay,cancellation.signal,true);
+   return Promise.race([settlement,readback]).finally(()=>{
+    wakeListeners.delete(wake);`,
+         `   let sent=false;
+   const settlement=account(generation,'SETTLE',operation,delay,cancellation.signal,true,()=>{sent=true;});
+   const results=[settlement];
+   if(sent&&!cancellation.signal.aborted&&permit()){
+    results.push(new Promise(resolve=>{
+     void account(generation,'READBACK',operation,undefined,cancellation.signal).then(receipt=>{
+      if(receipt?.kind==='TERMINAL_SETTLED'&&Number.isFinite(receipt.at)&&receipt.at>=0&&
+         receipt.delay===delay&&permit())resolve('COMMITTED');
+     }).catch(()=>{});
+    }));
+   }
+   return Promise.race(results).finally(()=>{`]
+    ]);
+}
+module.exports = {applyWorker, applyContent, applyIndependentReadback};
