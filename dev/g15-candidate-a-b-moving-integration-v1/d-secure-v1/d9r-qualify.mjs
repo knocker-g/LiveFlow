@@ -43,6 +43,9 @@ const emitB1R = process.argv.includes('--emit-d9r-b1r');
 const verifyExistingB1 = process.argv.includes('--verify-existing-b1');
 const verifyExistingB1R = process.argv.includes('--verify-existing-b1r');
 const verifyExisting = verifyExistingB1 || verifyExistingB1R;
+const emitD10 = process.argv.includes('--emit-d10-integrated');
+const verifyD10 = process.argv.includes('--verify-existing-d10-integrated');
+const qualifyD10 = emitD10 || verifyD10;
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
@@ -62,11 +65,13 @@ assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R].filter(Boolean).length <= 1,
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
 const chromium = process.env.LIVEFLOW_ISOLATED_CHROMIUM;
+assert.ok(!qualifyD10 || modeTransition && chromium && fs.statSync(chromium).isFile(),
+    'D10 artifact qualification requires --d10-c and the isolated Chromium executable');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -400,6 +405,64 @@ if(d10b0){
                 }));
                 assert.deepEqual(qualified.content.diff,['src/dev-b-authority.js','src/dev-d-client.js','src/dev-d-reconcile.js']);
                 assert.deepEqual(qualified.worker.diff,['src/dev-b-authority.js']);
+                if (qualifyD10) {
+                    const priorManifest=JSON.parse(readArtifact(b1rArtifact.out+'/manifest.json'));
+                    assert.deepEqual({...priorManifest,name:inputManifest.name},productionManifest(inputManifest));
+                    const pinned=Object.fromEntries(Object.entries(qualified).map(([kind,{modules,sha256}])=>[kind,{modules,sha256}]));
+                    const artifact=require('./d9r-plus-artifact.cjs').emit({
+                        root,artifactRoot,targets:output,bundles:pinned,manifest:priorManifest,previousFiles:b1rArtifact.files,
+                        preserved,d10:true,verifyExisting:verifyD10
+                    });
+                    const {contentCode,workerCode,manifest:diskManifest}=artifact.built;
+                    const diskEndpoints=[...new Set([contentCode,workerCode].flatMap(code=>
+                        [...code.matchAll(/\/youtubei\/v1\/[a-z_/]+\?prettyPrint=false/g)].map(match=>match[0])))].sort();
+                    assert.deepEqual(diskEndpoints,endpoints);
+                    assert.equal(contentCode.match(/D_REMOTE_IMAGES_DISABLED/g)?.length,3);
+                    assert.match(contentCode,/devDenyImages:\s*privateBridge\?\.devIsSuccessor === true/);
+                    const tested=[];
+                    const diskShell=adapter.exports(artifact.built);
+                    async function checkedShell(options){
+                        const faults=[];
+                        const run=await diskShell({...options,consoleFor(actor){
+                            const sink=options.consoleFor?.(actor);
+                            return Object.fromEntries(['log','info','warn','error'].map(level=>[level,(...entry)=>{
+                                if(entry[0]==='LF_D1'&&typeof entry[2]==='string'&&entry[2].endsWith('_FIRST_FAULT'))
+                                    faults.push(entry[2]);
+                                sink?.[level]?.(...entry);
+                            }]));
+                        }});
+                        tested.push({run,faults});
+                        return run;
+                    }
+                    const modeFixture=require('./d10-c2-c3-fixture.cjs');
+                    const transition=await modeFixture.positive(checkedShell);
+                    const episodes=await require('./d10-b2-r2-fixture.cjs').checkEpisodes(checkedShell);
+                    const spa=await modeFixture.spa(checkedShell);
+                    const top=await require('./d9r-renderer-test.cjs').naturalSpa(checkedShell,true);
+                    for(const {run,faults} of tested){
+                        assert.deepEqual(faults,[]);
+                        assert.equal(run.publications.length,0);
+                        for(const {url,init} of run.h.requests){
+                            assert.ok(diskEndpoints.includes(url));
+                            assert.equal(init.method,'POST');
+                            assert.equal(init.credentials,'omit');
+                        }
+                    }
+                    const browser=await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
+                        chromium,mode:'target-d10-c',built:{content:contentCode,worker:workerCode,manifest:diskManifest}
+                    });
+                    artifact.readback();
+                    for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
+                        assert.equal(verifyArtifact(require('./'+name+'-build-evidence.json'),expected),preserved[name]);
+                    assert.equal(verifyArtifact({out:runtime.build.out,files:runtime.files},runtime.build.artifactSha256),preserved.d9);
+                    for(const [name,prior] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,
+                        d9rIdentity:identityArtifact,sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
+                        assert.equal(verifyArtifact(prior,prior.artifactSha256),preserved[name]);
+                    console.log(JSON.stringify({bundles:pinned,preserved,artifact:artifact.evidence,endpoints:diskEndpoints,
+                        transition,episodes,spa,top:{data:top.h.injections.length,read:top.h.requests.length,animations:top.animations.length},
+                        publicMainPublications:0,firstFaultCount:0,browser,artifactWritten:emitD10,verifiedExistingArtifact:verifyD10}));
+                    process.exit(0);
+                }
                 const shell=adapter.exports({contentCode:content.code,workerCode:worker.code,manifest});
                 const outcome=await require('./d10-c2-c3-fixture.cjs').run(shell,runShell);
                 const regression=await fixture.run(shell,{corrected:true});

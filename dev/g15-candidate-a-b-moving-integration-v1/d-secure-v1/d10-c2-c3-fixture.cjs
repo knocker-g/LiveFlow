@@ -256,4 +256,4 @@ async function run(shell,prior){
     denied.spaWhileData=await spaWithPendingData(shell);
     return {red,green,denied,spa:await spa(shell)};
 }
-module.exports={run};
+module.exports={run,positive,spa};
