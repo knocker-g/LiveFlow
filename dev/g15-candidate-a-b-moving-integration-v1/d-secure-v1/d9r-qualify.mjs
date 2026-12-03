@@ -22,6 +22,7 @@ const cd3ab = process.argv.includes('--d10-b1-cd3-ab');
 const cd3abr = process.argv.includes('--d10-b1-cd3-ab-r');
 const cd3p = process.argv.includes('--d10-b1-cd3-p');
 const cd3p2 = process.argv.includes('--d10-b1-cd3-p2');
+const b2Cadence = process.argv.includes('--d10-b2-cadence');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -45,6 +46,8 @@ assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLif
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
 assert.ok(!cd3p || cd3abr, 'CD3-P requires CD3-AB-R');
 assert.ok(!cd3p2 || cd3p, 'CD3-P2 requires CD3-P');
+assert.ok(!b2Cadence || cd3p2 && !process.env.LIVEFLOW_ISOLATED_CHROMIUM,
+    'Cadence discrimination requires CD3-P2 and is fixture-only');
 assert.ok(!cd3abr || cd3ab, 'CD3-AB-R requires CD3-AB');
 assert.ok(!cd3ab || cd2&&!cd3Discrimination, 'CD3-AB requires CD2');
 assert.ok(!cd3Discrimination || cd2, 'CD3 discrimination requires CD2');
@@ -364,6 +367,12 @@ if(d10b0){
             ['src/acquisition-owner.js','src/dev-d-accounting.js']);
         assert.equal(bundles.worker.sha256,'a5f524b8e48276a6ea651b7a7061ea7bda9600b52103d3cd88ecd608a0d8d9f6');
         priorPauseShell=adapter.exports({contentCode:old.code,workerCode:targets.worker.code,manifest});
+        if(b2Cadence){
+            assert.equal(bundles.content.sha256,'14df9be23ccacd3914e8122f1d35f1e7fb3ad42c8fc18f3e7a79a128f79b9d7d');
+            const observations=await require('./d10-b2-cadence-fixture.cjs').run(runShell);
+            console.log(JSON.stringify({bundles,preserved,observations,artifactWritten:false}));
+            process.exit(0);
+        }
         const p2Fixture=require('./d10-b1-cd3-p2-fixture.cjs');
         noEmissionPause=await p2Fixture.run(runShell,priorPauseShell);
         noEmissionPause.proofNegative=await p2Fixture.rejectProof(targets.content.code,contentCode=>
