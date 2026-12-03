@@ -11,6 +11,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10cd3p2&&!options.d10cd3p)throw Error('CD3-P2 requires CD3-P');
     if(options.d10b2r&&!options.d10cd3p2)throw Error('D10-B2-R requires CD3-P2');
     if(options.d10b2r2&&!options.d10b2r)throw Error('D10-B2-R2 requires D10-B2-R');
+    if(options.d10c&&!options.d10b2r2)throw Error('D10-C requires D10-B2-R2');
     const reader = (worker ? workerBase : lifecycle)(options);
     function edit(name, patches) {
         const id = 'src/' + (name.endsWith('.cjs')?name:name+'.js');
@@ -37,6 +38,7 @@ function createReader(options = {}, worker = false) {
         if(options.d10cd3abr)require('./d10-b1-cd3-ab-overlay.cjs').applyIndependentReadback(edit,true);
         if(options.d10b2r)require('./d10-b2-r-overlay.cjs').applyWorker(edit);
         if(options.d10b2r2)require('./d10-b2-r2-overlay.cjs').applyWorker(edit);
+        if(options.d10c)require('./d10-c2-c3-overlay.cjs').applyWorker(edit);
         return reader;
     }
     edit('native-facts', [
@@ -712,6 +714,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10cd3p2)require('./d10-b1-cd3-p2-overlay.cjs').applyPauseNoEmission(edit);
     if(options.d10b2r)require('./d10-b2-r-overlay.cjs').applyContent(edit);
     if(options.d10b2r2)require('./d10-b2-r2-overlay.cjs').applyContent(edit);
+    if(options.d10c)require('./d10-c2-c3-overlay.cjs').applyContent(edit);
     return reader;
 }
 

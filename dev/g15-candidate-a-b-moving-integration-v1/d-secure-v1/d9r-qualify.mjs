@@ -25,6 +25,7 @@ const cd3p2 = process.argv.includes('--d10-b1-cd3-p2');
 const b2Cadence = process.argv.includes('--d10-b2-cadence');
 const b2Correction = process.argv.includes('--d10-b2-r');
 const b2Episodes = process.argv.includes('--d10-b2-r2');
+const modeTransition = process.argv.includes('--d10-c');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -48,10 +49,11 @@ assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLif
 assert.ok(!d10a1r || d10a1, 'D10-A1-R requires --d10-a1');
 assert.ok(!cd3p || cd3abr, 'CD3-P requires CD3-AB-R');
 assert.ok(!cd3p2 || cd3p, 'CD3-P2 requires CD3-P');
-assert.ok(!b2Cadence || cd3p2 && !process.env.LIVEFLOW_ISOLATED_CHROMIUM,
+assert.ok(!b2Cadence || cd3p2 && (!process.env.LIVEFLOW_ISOLATED_CHROMIUM||modeTransition),
     'Cadence discrimination requires CD3-P2 and is fixture-only');
 assert.ok(!b2Correction || b2Cadence, 'Cadence correction uses the fixture-only qualification');
 assert.ok(!b2Episodes || b2Correction, 'Cadence episodes require D10-B2-R');
+assert.ok(!modeTransition || b2Episodes, 'Mode transition requires D10-B2-R2');
 assert.ok(!cd3abr || cd3ab, 'CD3-AB-R requires CD3-AB');
 assert.ok(!cd3ab || cd2&&!cd3Discrimination, 'CD3-AB requires CD2');
 assert.ok(!cd3Discrimination || cd2, 'CD3 discrimination requires CD2');
@@ -381,6 +383,36 @@ if(d10b0){
         if(b2Cadence){
             assert.equal(hash(p2Targets.content.code),'14df9be23ccacd3914e8122f1d35f1e7fb3ad42c8fc18f3e7a79a128f79b9d7d');
             const fixture=require('./d10-b2-cadence-fixture.cjs');
+            if(modeTransition){
+                assert.equal(bundles.content.sha256,'a8f1fd41fb6c6ba6b40c46fc006e878d60beb42cdca2e5736f1d990291b3f57f');
+                assert.equal(bundles.worker.sha256,'4656446dd4b8736699ad64ac62cf1b2b0cbe766a3a70742d23ec4faa64e10961');
+                const options={...d10Options,d10cd3p2:true,d10b2r:true,d10b2r2:true,d10c:true};
+                const contentReader=d10Reader.createReader(options),workerReader=d10Reader.createReader(options,true);
+                const content=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,contentReader));
+                const worker=bundle('src/worker-entry.js',id=>source(id,workerReader));
+                const output={content,worker};
+                const qualified=Object.fromEntries(Object.entries(output).map(([kind,compiled])=>{
+                    assert.deepEqual(Object.keys(compiled.sources),Object.keys(targets[kind].sources));
+                    const links=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                    assert.deepEqual(links(compiled.code),links(targets[kind].code));
+                    return [kind,{modules:Object.keys(compiled.sources).length,sha256:hash(compiled.code),
+                        diff:Object.keys(compiled.sources).filter(id=>compiled.sources[id]!==targets[kind].sources[id])}];
+                }));
+                assert.deepEqual(qualified.content.diff,['src/dev-b-authority.js','src/dev-d-client.js','src/dev-d-reconcile.js']);
+                assert.deepEqual(qualified.worker.diff,['src/dev-b-authority.js']);
+                const shell=adapter.exports({contentCode:content.code,workerCode:worker.code,manifest});
+                const outcome=await require('./d10-c2-c3-fixture.cjs').run(shell,runShell);
+                const regression=await fixture.run(shell,{corrected:true});
+                const episodes=await require('./d10-b2-r2-fixture.cjs').checkEpisodes(shell);
+                const top=await require('./d9r-renderer-test.cjs').naturalSpa(shell,true);
+                assert.equal(top.h.injections.length,2);
+                const browser=chromium?await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
+                    chromium,mode:'target-d10-c',built:{content:content.code,worker:worker.code,manifest}
+                }):null;
+                console.log(JSON.stringify({bundles:qualified,preserved,outcome,regression,
+                    episodes,top:{data:top.h.injections.length,read:top.h.requests.length},browser,artifactWritten:false}));
+                process.exit(0);
+            }
             const baselineShell=adapter.exports({contentCode:p2Targets.content.code,workerCode:p2Targets.worker.code,manifest});
             const observations=await fixture.run(baselineShell);
             let correction=null;

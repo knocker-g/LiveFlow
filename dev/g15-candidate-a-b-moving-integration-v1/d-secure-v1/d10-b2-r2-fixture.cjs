@@ -204,4 +204,4 @@ async function schedulerNegative(code,makeShell){
     return results;
 }
 
-module.exports={run,schedulerNegative};
+module.exports={run,schedulerNegative,checkEpisodes:shell=>episodes(shell,true)};

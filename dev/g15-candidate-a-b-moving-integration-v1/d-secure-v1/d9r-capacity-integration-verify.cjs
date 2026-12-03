@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p','target-d10-b1-cd3-p2'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p','target-d10-b1-cd3-p2','target-d10-c'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -91,6 +91,7 @@ function createDiagnostics() {
 
 function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
+    const modeTransition = mode === 'target-d10-c';
     const rateCase = mode === 'target-d10-b0-rate';
     const alignmentCase = mode === 'target-d10-b1-alignment';
     const seekContinuity = mode === 'target-d10-b1-cd3-p';
@@ -99,7 +100,7 @@ function setup(manifest, mode, createDiagnostics) {
     const readbackCase = independentReadback || mode === 'target-d10-b1-cd3-ab';
     const drainCase = readbackCase || mode === 'target-d10-b1-cd2';
     const pauseCase = drainCase || excludedPause || mode === 'target-d10-b1-cd1';
-    const archive = pauseCase || alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
+    let archive = pauseCase || alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -114,6 +115,7 @@ function setup(manifest, mode, createDiagnostics) {
     let target = 'AAAAAAAAAAA';
     const url = () => target === null ? 'https://www.youtube.com/' : 'https://www.youtube.com/watch?v=' + target;
     let mediaReady = 4, lagResultSentAt;
+    let mediaEnded = false;
     let mediaPosition = alignmentCase ? 30 : 1, mediaRate = 1, mediaPaused = false, mediaSeeking = false;
     const successorOperations = [];
     // This is a synthetic value in the local document. The browser never navigates to it.
@@ -122,11 +124,12 @@ function setup(manifest, mode, createDiagnostics) {
         Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
             if ((alignmentCase || rateCase || seekContinuity) && name === 'currentTime') return mediaPosition;
             if(seekContinuity&&name==='seeking')return mediaSeeking;
+            if(modeTransition&&name==='ended')return mediaEnded;
             if (pauseCase && name === 'paused') return mediaPaused;
             return name === 'readyState' ? mediaReady : value;
         }});
     }
-    if (archive) Object.defineProperty(HTMLMediaElement.prototype,'duration',{configurable:true,get(){return 600;}});
+    if (archive||modeTransition) Object.defineProperty(HTMLMediaElement.prototype,'duration',{configurable:true,get(){return 600;}});
     const source = document.createElement('ytd-watch-flexy');
     const player = source.appendChild(document.createElement('div'));
     player.id = 'movie_player';
@@ -255,6 +258,15 @@ function setup(manifest, mode, createDiagnostics) {
             queueMicrotask(() => connected.fire(workerSide));
             return {onMessage: fromWorker, onDisconnect: toContent, disconnect,
                 postMessage(packet) {
+                    if(modeTransition&&packet.kind==='D_DATA'){
+                        if(packet.transitionFrom===undefined)fixture.initialData??=packet;
+                        else {
+                            fixture.transitionIds.add(packet.operationId);
+                            fixture.sameTarget=packet.targetId===fixture.initialData?.targetId&&
+                                packet.transitionFrom===fixture.initialData?.operationId;
+                        }
+                    }
+                    if(modeTransition&&packet.kind==='D_SOURCE_ADMITTED')fixture.admitted.push(packet.mode);
                     if(excludedPause&&packet.kind==='D_ACCOUNT'){
                         if(packet.action==='BEGIN'&&packet.operation.endsWith(':READ:2'))
                             fixture.withholdBegin=packet.requestId;
@@ -282,6 +294,8 @@ function setup(manifest, mode, createDiagnostics) {
         scripting: {
             async executeScript(request) {
                 fixture.extracts++;
+                if(modeTransition&&fixture.extracts===2)
+                    fixture.successorAfterRetirement=diagnostics.snapshot().reasons.includes('RETIREMENT_COMPLETED');
                 if (target === 'BBBBBBBBBBB') {
                     fixture.successorData++;
                     if (mode.startsWith('target-b1r') && fixture.successorData === 2)
@@ -304,12 +318,24 @@ function setup(manifest, mode, createDiagnostics) {
         source.data = {
             currentVideoEndpoint: {watchEndpoint: {videoId: id}},
             contents: {twoColumnWatchNextResults: {conversationBar: {liveChatRenderer: {
-                ...(archive ? {isReplay:true} : targetCase ? {} : {isReplay:false}),
+                ...(archive ? {isReplay:true} : targetCase&&!modeTransition ? {} : {isReplay:false}),
                 continuations: [{reloadContinuationData: {continuation: 'fixture-initial'}}]
             }}}}
         };
     }
     hydrateSource(target);
+    if(modeTransition){
+        fixture.transitionIds=new Set();
+        fixture.admitted=[];
+        fixture.modeAnimations=[];
+        fixture.readModes=[];
+        fixture.ended=()=>{mediaEnded=true;video.dispatchEvent(new Event('ended',{bubbles:true}));};
+        fixture.cue=()=>window.dispatchEvent(new Event('yt-page-data-updated'));
+        fixture.activateReplay=()=>{
+            archive=true;hydrateSource(target);mediaEnded=false;
+            video.dispatchEvent(new Event('canplay',{bubbles:true}));
+        };
+    }
     fixture.navigate = async () => {
         fixture.oldRenderer = fixture.renderer;
         fixture.oldPendingBeforeNavigation = fixture.oldQueue?.snapshot().length;
@@ -369,6 +395,7 @@ function setup(manifest, mode, createDiagnostics) {
         if (url !== endpoint ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
+        if(modeTransition)fixture.readModes.push(archive?'REPLAY':'LIVE');
         let reanchor=false;
         if(seekContinuity||excludedPause){
             const body=JSON.parse(init.body);
@@ -389,7 +416,7 @@ function setup(manifest, mode, createDiagnostics) {
             });
         }
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
-        const count = target === 'BBBBBBBBBBB' ? 1 : targetCase ? (reanchor || fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
+        const count = modeTransition||target === 'BBBBBBBBBBB' ? 1 : targetCase ? (reanchor || fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
                 id: 'msg-' + fixture.reads + '-' + i, message: {runs: [{text: 'Hi ' + (i % 10)}]}
@@ -439,6 +466,7 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.selected++;
         const animation = attempt.record && renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
         if (result.status === 'rendered' && animation instanceof Animation) {
+            if(modeTransition)fixture.modeAnimations.push({animation,renderer});
             if (rateCase) fixture.rateAnimations.push(animation);
             if (pauseCase) fixture.pauseAnimations.push(animation);
             if (renderer === fixture.oldRenderer) fixture.oldEffects++;
@@ -516,6 +544,33 @@ async function scenario() {
                 await sleep(40);
             }
         };
+        if(f.mode==='target-d10-c'){
+            async function progressing({animation}){
+                const node=animation.effect.target;
+                const before=animation.currentTime,transform=getComputedStyle(node).transform;
+                await until(()=>node.isConnected&&animation.currentTime>before&&
+                    getComputedStyle(node).transform!==transform,750,'WAAPI did not move');
+            }
+            await until(()=>f.modeAnimations.length===1,3500,'Live animation absent');
+            const live=f.modeAnimations[0],oldNode=live.animation.effect.target;
+            await progressing(live);
+            const oldAnimationActive=oldNode.isConnected&&live.animation.playState==='running';
+            f.ended();await sleep(75);
+            const endedOnly=f.extracts===1;
+            f.cue();await sleep(75);
+            const waitedUntilReady=f.extracts===1;
+            f.activateReplay();f.cue();
+            await until(()=>f.modeAnimations.length===2,4500,'Replay animation absent');
+            const replay=f.modeAnimations[1];
+            await progressing(replay);
+            document.body.dataset.summary=JSON.stringify({endedOnly,waitedUntilReady,moving:true,
+                readModes:f.readModes,extracts:f.extracts,admitted:f.admitted,sameTarget:f.sameTarget===true,
+                transitionOperations:f.transitionIds.size,retiredFirst:f.successorAfterRetirement,
+                separateRenderer:live.renderer!==replay.renderer,oldAnimationActive,oldNodeDetached:!oldNode.isConnected,
+                firstFaultCount:f.diagnostics.snapshot().firstFaultCount});
+            document.body.dataset.result='PASS';
+            return;
+        }
         if(f.mode==='target-d10-b1-cd3-p2'){
             await until(()=>f.beginHeld&&f.pauseAnimations.length===1,6500,'Confirmed BEGIN not held');
             const before=f.pauseOperations.length;
@@ -766,6 +821,13 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if(mode==='target-d10-c'){
+        assert.deepEqual(result,{endedOnly:true,waitedUntilReady:true,moving:true,
+            readModes:['LIVE','REPLAY'],extracts:2,admitted:['live','replay'],sameTarget:true,
+            transitionOperations:1,retiredFirst:true,separateRenderer:true,oldAnimationActive:true,
+            oldNodeDetached:true,firstFaultCount:0});
+        return result;
+    }
     if(mode==='target-d10-b1-cd3-p2'){
         assert.deepEqual(result.pauseOperations,['EXCLUDED_FETCH']);
         assert.equal(result.pauseReads,0);
