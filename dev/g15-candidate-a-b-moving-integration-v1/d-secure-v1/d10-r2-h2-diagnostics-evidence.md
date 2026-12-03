@@ -1,0 +1,87 @@
+# D10-R2-H2 diagnostic-only qualification
+
+Source baseline `cb70e87e85f54d81490bd43badde5433fe66e0df`. H2 composes over the two pinned final D10-R2 bundles. The previous integrated R2 artifact remains `fb9181bff0297647eb6ad715ac5abe278d3cddd0a2ad5db2bf6afd01212dc6dd`. H1-A first stopped during Content result qualification after Full-L1. H2 was qualified offline. The H1-A Host cause remains unknown.
+
+## Diagnostic vocabulary and branches
+
+All H2 output uses the existing LF_D1 reporter and its stage, result and reason allowlists. The complete fixed vocabulary is in `d10-r2-h2-overlay.cjs`, with the Worker guards in `applyWorker`, receipt guards in `applyContent`, and Replay guards in `applySeek`. Existing recovery, storage, endpoint, extraction, accounting, Full-L1 and renderer predicates remain authoritative.
+
+| Stage | Branch observed |
+| --- | --- |
+| H2_TARGET_RELATION | H2_CURRENT on requested-target match, H2_PREVIOUS_RETIRED on match to the same Worker's same-Port explicitly revoked last admission, H2_OTHER for remaining valid targets, H2_TARGET_UNKNOWN for an unavailable valid target. |
+| H2_DATA_QUALIFICATION | Existing qualified result distinguishes H2_CURRENT_LIVE, H2_CURRENT_REPLAY and H2_RECOVERED_REPLAY. Denial distinguishes H2_INVALID_RESULT, H2_TARGET_MISMATCH and H2_UNQUALIFIED. H2_RECOVERY_DENIED records existing recovery reservation denial or failure of the existing exact recovered-Replay reply gate. Existing DATA_SETTLEMENT_UNKNOWN records failed or unconfirmed DATA settlement. |
+| H2_REPLY | Actual send completion reports H2_REPLAY_PROOF_SENT or H2_NO_REPLAY_PROOF_SENT. The direct Replay branch now reports existing RESULT_GENERATED and RESULT_SENT at the same original send boundary. |
+| H2_RECEIPT | Existing envelope schema and route qualify or reject. Replay qualification observes proof, packet key count and target in their existing order. A failed early guard leaves later predicates unevaluated. The separate recovery disposition branch records valid disposition, invalid disposition, rejected key count or route. H2_RECEIPT_QUALIFIED follows creation of the existing private receipt. |
+| H2_SEEK | Native Seek observation and completion, then existing intent queued or replaced. No new cue, timer or grant. |
+| H2_SEEK_AUTHORITY | Existing eligible/no-authority decision, actual successful grant consumption, absent/consumed/alias/ambiguous/bounded/phase/currentness/settlement candidate fences, same candidate retained, and accepted replacement. A rejected replacement does not claim the old authority is eligible. The later selection reports its real eligibility. |
+| H2_REANCHOR and H2_INTERRUPTED_READ | Existing selection/block, NO_DEBIT, committed CLAIM and BEGIN, invocation confirmation, headers received, proven no-emission, local settlement, retained terminal receipt readback, and UNKNOWN. The interrupted stage describes the old READ affected by the Seek. H2_MOVING_HANDOFF records the existing due-batch handoff call for the observed REANCHOR; animation is measured separately. |
+| H2_REPLAY_ALIGNMENT | REPLAY_RESPONSE_INVALID at validator rejection. The existing relation yields H2_ALIGNMENT_EMPTY, H2_ALIGNMENT_BEFORE, H2_ALIGNMENT_CURRENT or H2_ALIGNMENT_UNKNOWN, without parsing again. EMPTY means the analyzer observed no timestamped actions in a valid response. |
+| H2_REPLAY_TERMINAL | The exact existing allowlisted reason at terminal entry, including unavailable authority, response and alignment errors, alignment HOLD, timeout, pause in flight and navigation drain. Unlisted values yield H2_TERMINAL_UNKNOWN. Existing normal wait diagnostics remain separate. |
+
+DATA/reply/receipt use their existing local scopes. Each observed Seek episode has an ephemeral local object. The selected REANCHOR's scope is associated with its Ticket in a WeakMap. The interrupted READ can share a local Seek ordinal while retaining a distinct stage. Dedup remains one record per stage/result/reason/scope. Worker and Content ordinals always carry CROSS_CONTEXT_UNKNOWN. The repeated-Seek case produced two distinct ordinals with matching per-episode starts and completions and one REANCHOR after the latest queued intent.
+
+The printed fields are the LF_D1 marker, fixed actor/stage/result/reason, existing local ordinal or UNKNOWN, and CROSS_CONTEXT_UNKNOWN. The fixture checks that allowlisted fields are the only fields. No video ID, URL, continuation, context, message, payload, offset, playback position, operation or Port identity, error object or stack is sent to the console. No new storage, timer, polling, network, retry, MAIN extraction, public MAIN publication, permission, endpoint or browser channel was added.
+
+## Focused results
+
+- `current` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH.
+- `previous` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_NO_REPLAY_PROOF_SENT, H2_PREVIOUS_RETIRED, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_ABSENT, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH, H2_TARGET_MISMATCH.
+- `other` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_NO_REPLAY_PROOF_SENT, H2_OTHER, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_ABSENT, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH, H2_TARGET_MISMATCH.
+- `missingProof` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_ABSENT, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH.
+- `schema` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH, RESULT_SCHEMA_INVALID.
+- `route` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH, RESULT_ROUTE_MISMATCH.
+- `keys` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_INVALID, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH.
+- `packetTarget` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH, H2_TARGET_MISMATCH.
+- `disposition` matched fixed R2. H2 reasons: CURRENTNESS_INVALID, H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_REPLAY, H2_DISPOSITION_INVALID, H2_KEYS_VALID, H2_RECEIPT_QUALIFIED, H2_RECEIPT_REJECTED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH.
+- `validDisposition` matched fixed R2. H2 reasons: H2_CANDIDATE_ABSENT, H2_CURRENT, H2_CURRENT_LIVE, H2_DISPOSITION_VALID, H2_KEYS_VALID, H2_NO_REPLAY_PROOF_SENT, H2_PREVIOUS_RETIRED, H2_RECEIPT_QUALIFIED, H2_RECOVERED_REPLAY, H2_RECOVERY_DENIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_TARGET_MATCH, H2_TARGET_MISMATCH.
+- `live` matched fixed R2. H2 reasons: H2_CURRENT, H2_CURRENT_LIVE, H2_NO_REPLAY_PROOF_SENT, H2_RECEIPT_QUALIFIED, H2_ROUTE_MATCH, H2_SCHEMA_VALID.
+- `seek` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_CURRENT, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CANDIDATE_ABSENT, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_MOVING_HANDOFF, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH.
+- `noAuthority` matched fixed R2. H2 reasons: H2_CANDIDATE_ABSENT, H2_CANDIDATE_ALIAS, H2_CURRENT, H2_CURRENT_REPLAY, H2_KEYS_VALID, H2_NO_AUTHORITY, H2_REANCHOR_BLOCKED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE.
+- `consumed` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_CURRENT, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CANDIDATE_ABSENT, H2_CANDIDATE_CONSUMED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_MOVING_HANDOFF, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH.
+- `empty` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_EMPTY, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, REPLAY_ALIGNMENT_INVALID.
+- `before` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_BEFORE, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, REPLAY_ALIGNMENT_INVALID.
+- `invalid` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, REPLAY_RESPONSE_INVALID.
+- `noDebit` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_CURRENT, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CANDIDATE_ABSENT, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_MOVING_HANDOFF, H2_NO_EMISSION_PROVEN, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, NO_DEBIT.
+- `unknown` matched fixed R2. H2 reasons: H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CURRENT, H2_CURRENT_REPLAY, H2_INTENT_QUEUED, H2_KEYS_VALID, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, NO_DEBIT, POST_BEGIN_UNKNOWN.
+- `noEmission` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_CURRENT, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_MOVING_HANDOFF, H2_NO_EMISSION_PROVEN, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH.
+- `readback` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_CURRENT, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_MOVING_HANDOFF, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_RECEIPT_READBACK, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH, NO_DEBIT.
+- `repeated` matched fixed R2. H2 reasons: BEGIN_COMMITTED, H2_ALIGNMENT_CURRENT, H2_AUTHORITY_CONSUMED, H2_AUTHORITY_ELIGIBLE, H2_AUTHORITY_REPLACED, H2_CLAIM_COMMITTED, H2_CURRENT, H2_CURRENT_REPLAY, H2_HEADERS_RECEIVED, H2_INTENT_QUEUED, H2_INTENT_REPLACED, H2_INVOCATION_CONFIRMED, H2_KEYS_VALID, H2_LOCAL_SETTLED, H2_MOVING_HANDOFF, H2_REANCHOR_SELECTED, H2_RECEIPT_QUALIFIED, H2_REPLAY_PROOF_PRESENT, H2_REPLAY_PROOF_SENT, H2_ROUTE_MATCH, H2_SCHEMA_VALID, H2_SEEK_COMPLETED, H2_SEEK_STARTED, H2_TARGET_MATCH.
+
+All 22 cases matched fixed R2 for fixture outcome, ordered private Port packet shapes, DATA/MAIN/READ, available admission and authority counts, durable accounting, retirement, animation/publication, and terminal state where applicable. The throwing-console control produced actual exceptions and matched the diagnostic Seek case for observed outcomes and traffic.
+
+All H2-composed module hashes outside the diagnostic patch set matched R2. Module graph and links matched. Reversing the H2 patches restored R2 source byte-for-byte in the five changed Content modules and two changed Worker modules. Reversible source patches are provenance evidence. The focused tests establish equivalence for the observed scenarios. Receipt and candidate short-circuit branches were made explicit to record their first actual stop without reevaluating a guard. The local readback callback reports the existing successful receipt and never modifies a packet.
+
+## Emitted artifact and preservation
+
+- Artifact `build/d-secure-v1-d10-r2-h2-diagnostics-20261203/`. Manifest name is `LiveFlow D-SECURE-V1 D10-R2-H2 (Diagnostic only)`.
+- Content 42 modules, Worker 8. Only both diagnostic bundles and the manifest name differ from fixed R2. The ten remaining files match by byte comparison.
+- Aggregate SHA256 `25ca9830b3ebf1c074cf08ded79aaa88b5ac5ac9104c02a3447e3ff1daeeb8e5` is the hash of compact sorted path-to-SHA256 JSON.
+- The original artifact and all 17 earlier artifacts passed per-file and aggregate verification before and after. Total 19 artifacts and 247 output files after emission.
+- Exclusive emission and read-only qualification both ran. Final focus used the disk-readback bytes. Chromium and YouTube Host were outside this run.
+
+| File | SHA256 |
+| --- | --- |
+| `_locales/en/messages.json` | `adfe0aee70b18b9686dbc1fa2326c86616816204c7e7d172c54530f7b16ea5d3` |
+| `_locales/ja/messages.json` | `ff149027911375b618b75cf3c9756932455b5f8b7848ee828e4826ae743bab85` |
+| `dist/content.js` | `a4ccad990659a29e3ebafd7c6f97795227d5b741ad248de8647583255b7d979f` |
+| `dist/worker.js` | `73d3b6e4e6c4deced789b0400653bfc746e8e6629b4813f7bdfc0a950c84d0ab` |
+| `icons/icon128.png` | `db5396a52537cea39e9bf30a104b9f32823c0a8b27a43c909cb5713d81782269` |
+| `icons/icon16.png` | `f485b9ff27d48b5586c01e554c0ef87857c26199779b66113b2eb334e87e2da7` |
+| `icons/icon32.png` | `3e290a9a5545065533cdfb307f38a023f2a4de3388387fa2ba97ed1c69029b66` |
+| `icons/icon48.png` | `903c7b461029cb8e1147fc1c5d94a5f251c78c884c5b5e139928ace91160ceb3` |
+| `manifest.json` | `c246aa89379ec33dd01b1de88f9aa3bac45d538257d581d83410d28843493e2c` |
+| `popup/popup.css` | `ca7ae82d504250be4be03f8cadea5b62414bef1f91a51564fd09cea513384955` |
+| `popup/popup.html` | `11661130529ae7db52a868f98ffdb6bbf9166087f3ffc9631b99c5c554e53786` |
+| `popup/popup.js` | `bc621a102baffd06ce6e710bca223b8eebd20d30cb1c9afdb1e734f0414f51e9` |
+| `src/settings-core.js` | `f91ecf53575ece372053b249a9400968d43c58203774819b34f789d7a9117a48` |
+
+From the review worktree, use the following command. Replace the last flag with `--verify-existing-d10-r2-h2` for the existing Artifact. The profile refuses overwrite.
+
+```powershell
+$env:LIVEFLOW_PRIOR_ARTIFACT_ROOT='C:/Users/obser/Workspace/LiveFlow'
+node 'dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d9r-qualify.mjs' --recovery --renderer --identity --proof-lifecycle --source-lifecycle --b1 --b1r --d10-a1 --d10-a1-r --d10-b0 --d10-b1-ab --d10-b1-cd1 --d10-b1-cd2 --d10-b1-cd3-ab --d10-b1-cd3-ab-r --d10-b1-cd3-p --d10-b1-cd3-p2 --d10-b2-cadence --d10-b2-r --d10-b2-r2 --d10-c --d10-r-discriminate --d10-r1 --d10-r2 --d10-r2-h2 --emit-d10-r2-h2
+```
+
+## Host observation limits
+
+A predecessor match is evidence about the same Port's retired record and provides no authority. A failed early guard hides the state of later short-circuited predicates. Distinct local ordinals across Content and Worker do not identify a common operation. Handoff does not establish visual motion. H1-A cause, Host Seek success rate and field timing remain unverified. Existing E2/E3, old Archive rejection and genuine UNKNOWN HOLD remain.

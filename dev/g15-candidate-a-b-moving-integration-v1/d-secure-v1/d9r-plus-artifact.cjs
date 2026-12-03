@@ -40,12 +40,20 @@ const d10r2Profile = Object.freeze({
     worker: Object.freeze({modules: 8, sha256: '59d66bdf172f3b4597272f4865aec20bc490419dec3d83c26a4f5822dcbc137c'}),
     priorAggregate: '737796fc8c4c4700f94ca113c69faa7581654d7823275999c1f47ab9d094dcc4'
 });
+const h2Profile = Object.freeze({
+    out: 'build/d-secure-v1-d10-r2-h2-diagnostics-20261203',
+    name: 'LiveFlow D-SECURE-V1 D10-R2-H2 (Diagnostic only)',
+    baseline: 'cb70e87e85f54d81490bd43badde5433fe66e0df',
+    content: Object.freeze({"modules":42,"sha256":"a4ccad990659a29e3ebafd7c6f97795227d5b741ad248de8647583255b7d979f"}),
+    worker: Object.freeze({"modules":8,"sha256":"73d3b6e4e6c4deced789b0400653bfc746e8e6629b4813f7bdfc0a950c84d0ab"}),
+    priorAggregate: 'fb9181bff0297647eb6ad715ac5abe278d3cddd0a2ad5db2bf6afd01212dc6dd'
+});
 
 function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
     renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false, b1r = false, d10 = false,
-    d10r2 = false, verifyExisting = false}) {
-    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r, d10, d10r2].filter(Boolean).length <= 1);
-    const profile = d10r2 ? d10r2Profile : d10 ? d10Profile : b1r ? b1rProfile : b1 ? b1Profile : null;
+    d10r2 = false, d10h2 = false, verifyExisting = false}) {
+    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r, d10, d10r2, d10h2].filter(Boolean).length <= 1);
+    const profile = d10h2 ? h2Profile : d10r2 ? d10r2Profile : d10 ? d10Profile : b1r ? b1rProfile : b1 ? b1Profile : null;
     assert.ok(!verifyExisting || profile, 'Existing output requires a pinned profile');
     const variant = capacityWait ? 'capacity-wait' : sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
     const out = profile?.out ?? ('build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129'));
@@ -58,7 +66,7 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     const expected = profile ? {content: profile.content, worker: profile.worker} :
         {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    const priorCount = d10r2 ? 221 : d10 ? 208 : b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
+    const priorCount = d10h2 ? 234 : d10r2 ? 221 : d10 ? 208 : b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), priorCount);
     const outputRoot = fs.realpathSync(artifactRoot);
     const destination = path.join(outputRoot, out);
@@ -105,9 +113,9 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
         assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]),
             ['dist/content.js', 'dist/worker.js', 'manifest.json']);
     }
-    if (d10r2) {
-        assert.equal(hash(JSON.stringify(previousFiles)), d10r2Profile.priorAggregate);
-        const previousDir = path.join(outputRoot, d10Profile.out);
+    if (d10r2 || d10h2) {
+        assert.equal(hash(JSON.stringify(previousFiles)), profile.priorAggregate);
+        const previousDir = path.join(outputRoot, (d10h2 ? d10r2Profile : d10Profile).out);
         assert.deepEqual(JSON.parse(fs.readFileSync(path.join(previousDir, 'manifest.json'))), manifest);
         assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]),
             ['dist/content.js', 'dist/worker.js', 'manifest.json']);
@@ -163,4 +171,4 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     };
 }
 
-module.exports = {emit, b1Profile, b1rProfile, d10r2Profile};
+module.exports = {emit, b1Profile, b1rProfile, d10r2Profile, h2Profile};

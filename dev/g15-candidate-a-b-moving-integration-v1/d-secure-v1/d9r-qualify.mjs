@@ -29,6 +29,7 @@ const modeTransition = process.argv.includes('--d10-c');
 const hostDiscrimination = process.argv.includes('--d10-r-discriminate');
 const r1 = process.argv.includes('--d10-r1');
 const r2 = process.argv.includes('--d10-r2');
+const h2 = process.argv.includes('--d10-r2-h2');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -52,6 +53,9 @@ const qualifyD10 = emitD10 || verifyD10;
 const emitD10R2 = process.argv.includes('--emit-d10-r2-integrated');
 const verifyD10R2 = process.argv.includes('--verify-existing-d10-r2-integrated');
 const qualifyD10R2 = emitD10R2 || verifyD10R2;
+const emitH2=process.argv.includes('--emit-d10-r2-h2');
+const verifyH2=process.argv.includes('--verify-existing-d10-r2-h2');
+const qualifyH2=emitH2||verifyH2;
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
@@ -71,7 +75,7 @@ assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2].filter(Boolean).length <= 1,
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
@@ -84,6 +88,8 @@ assert.ok(!qualifyD10R2 || r2 && chromium && fs.statSync(chromium).isFile(),
     'R2 packaging requires the final R2 composition and the isolated Chromium executable');
 assert.ok(!r1 || hostDiscrimination, 'D10-R1 requires fixture-only D10-R qualification');
 assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
+assert.ok(!h2||r2&&!qualifyD10R2&&!chromium,'H2 requires R2 and uses diagnostic fixtures only');
+assert.ok(!qualifyH2||h2,'H2 emission requires the H2 profile');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -454,6 +460,65 @@ if(d10b0){
                             'src/dev-d-reconcile.js','src/occurrence-provenance.js','src/ten-stage-collector.js'
                         ]:['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-reconcile.js']);
                         assert.deepEqual(correction.worker.diff,['src/dev-b-authority.js']);
+                        if(h2){
+                            const emitter=require('./d9r-plus-artifact.cjs');
+                            const sourceProof={},h2Options={...fixedOptions,d10r2:true,d10h2:true};
+                            assert.deepEqual(Object.fromEntries(Object.entries(correction).map(([kind,{modules,sha256}])=>[kind,{modules,sha256}])),{
+                                content:emitter.d10r2Profile.content,worker:emitter.d10r2Profile.worker
+                            });
+                            const build=compose(h2Options);
+                            const overlay=require('./d10-r2-h2-overlay.cjs');
+                            const pins={};
+                            for(const kind of ['content','worker']){
+                                const prior=fixed[kind],current=build[kind],patches=new Map();
+                                const priorVirtual=d10Reader.createReader({...fixedOptions,d10r2:true},kind==='worker');
+                                const currentVirtual=d10Reader.createReader(h2Options,kind==='worker');
+                                overlay[kind==='worker'?'applyWorker':'applyContent']((name,changes)=>patches.set('src/'+name+'.js',changes));
+                                assert.deepEqual(Object.keys(current.sources),Object.keys(prior.sources));
+                                const links=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                                assert.deepEqual(links(current.code),links(prior.code));
+                                assert.deepEqual(Object.keys(current.sources).filter(name=>current.sources[name]!==prior.sources[name]).sort(),[...patches.keys()].sort());
+                                for(const [name,changes] of patches){
+                                    let stripped=currentVirtual.read(name);
+                                    for(const [from,to] of changes.slice().reverse()){
+                                        assert.equal(stripped.split(to).length,2,name);
+                                        stripped=stripped.replace(to,()=>from);
+                                    }
+                                    assert.equal(stripped,priorVirtual.read(name),name);
+                                }
+                                sourceProof[kind]=[...patches.keys()];
+                                pins[kind]={modules:Object.keys(current.sources).length,sha256:hash(current.code)};
+                            }
+                            const previousH2={out:emitter.d10r2Profile.out,files:Object.fromEntries([
+                                ...read('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d10-r2-integrated-build-evidence.md')
+                                    .toString().matchAll(/^\| `([^`]+)` \| `([0-9a-f]{64})` \|$/gm)
+                            ].map(([,name,digest])=>[name,digest]))};
+                            const r2Aggregate='fb9181bff0297647eb6ad715ac5abe278d3cddd0a2ad5db2bf6afd01212dc6dd';
+                            assert.equal(verifyArtifact(previousH2,r2Aggregate),13);
+                            const priorManifest=JSON.parse(readArtifact(previousH2.out+'/manifest.json'));
+                            const artifact=qualifyH2?emitter.emit({root,artifactRoot,targets:build,bundles:pins,
+                                manifest:priorManifest,previousFiles:previousH2.files,preserved:{...preserved,d10:count,d10r2:13},
+                                d10h2:true,verifyExisting:verifyH2}):null;
+                            const disk=artifact?.built??{contentCode:build.content.code,workerCode:build.worker.code,manifest:priorManifest};
+                            const actual=[...new Set([disk.contentCode,disk.workerCode].flatMap(code=>
+                                [...code.matchAll(/\/youtubei\/v1\/[a-z_/]+\?prettyPrint=false/g)].map(match=>match[0])))].sort();
+                            assert.deepEqual(actual,endpoints);
+                            assert.equal(disk.contentCode.match(/D_REMOTE_IMAGES_DISABLED/g)?.length,3);
+                            assert.match(disk.contentCode,/devDenyImages:\s*privateBridge\?\.devIsSuccessor === true/);
+                            const reporter=d10Reader.createReader(h2Options).read('src/d1-console.js');
+                            const vocabulary=reporter.match(/new Set\(\(([\s\S]*?)\)\.split\(' '\)\)/g);
+                            assert.equal(vocabulary.length,2);
+                            const sets=vocabulary.map(binding=>new Set([...binding.matchAll(/'([^']*)'/g)].slice(0,-1).map(match=>match[1]).join('').split(' ')));
+                            const observation=await require('./d10-r2-h2-fixture.cjs').verify(
+                                adapter.exports({contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest:priorManifest}),
+                                adapter.exports(disk),sets);
+                            verifyPreserved();
+                            assert.equal(verifyArtifact(previousH2,r2Aggregate),13);
+                            artifact?.readback();
+                            console.log(JSON.stringify({pins,sourceProof,artifact:artifact?.evidence,observation,
+                                preserved:{...preserved,d10:count,d10r2:13}}));
+                            process.exit(0);
+                        }
                         if(qualifyD10R2){
                             const priorManifest=JSON.parse(readArtifact(integratedD10.out+'/manifest.json'));
                             assert.deepEqual({...priorManifest,name:inputManifest.name},productionManifest(inputManifest));

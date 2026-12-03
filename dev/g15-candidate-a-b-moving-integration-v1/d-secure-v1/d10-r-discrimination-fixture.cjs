@@ -360,16 +360,18 @@ async function alignment(shell,kind){
     return {relation,...replayStatus(t,'alignment')};
 }
 
-async function seekAccounting(shell,kind){
-    let pending,ack;
+async function seekAccounting(shell,kind,{dropSettle=false}={}){
+    let pending,ack,dropped;
     const hold={reserved:'CLAIM',begin:'BEGIN'}[kind];
     const t=await scene(shell,{
         editContent(packet){
             if(hold&&packet.action===hold&&packet.operation.endsWith(':READ:2'))pending=packet;
+            if(dropSettle&&packet.action==='SETTLE'&&packet.operation.endsWith(':READ:2'))dropped=packet;
             return packet;
         },
         editWorker(packet){
             if(packet.kind==='D_ACCOUNT_RESULT'&&packet.requestId===pending?.requestId){ack=packet;return null;}
+            if(packet.kind==='D_ACCOUNT_RESULT'&&packet.requestId===dropped?.requestId)return null;
             return packet;
         }
     });
@@ -504,4 +506,4 @@ async function run(shell,{corrected=false,liveRetirement=false}={}){
     return {spa,seekTokens,seekSequence,seekAlignment,accounting,controls,
         cadence:{fetchCount:cadence.fetchTimes.length,episodeCount:cadence.episodeCount,animation:cadence.animationStarts}};
 }
-module.exports={run,crossTarget};
+module.exports={run,crossTarget,replacement,alignment,seekAccounting,consecutive};
