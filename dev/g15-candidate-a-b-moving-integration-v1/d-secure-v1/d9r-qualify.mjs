@@ -26,6 +26,7 @@ const b2Cadence = process.argv.includes('--d10-b2-cadence');
 const b2Correction = process.argv.includes('--d10-b2-r');
 const b2Episodes = process.argv.includes('--d10-b2-r2');
 const modeTransition = process.argv.includes('--d10-c');
+const hostDiscrimination = process.argv.includes('--d10-r-discriminate');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -72,6 +73,8 @@ assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !e
 const chromium = process.env.LIVEFLOW_ISOLATED_CHROMIUM;
 assert.ok(!qualifyD10 || modeTransition && chromium && fs.statSync(chromium).isFile(),
     'D10 artifact qualification requires --d10-c and the isolated Chromium executable');
+assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && !chromium,
+    'D10-R discrimination requires the unmodified D10-C profile and no emission or browser');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -405,6 +408,27 @@ if(d10b0){
                 }));
                 assert.deepEqual(qualified.content.diff,['src/dev-b-authority.js','src/dev-d-client.js','src/dev-d-reconcile.js']);
                 assert.deepEqual(qualified.worker.diff,['src/dev-b-authority.js']);
+                if(hostDiscrimination){
+                    assert.equal(qualified.content.sha256,'4ccb8c92993d12cde6879c0407703e2a86f66e08ca56228404b2646544434881');
+                    assert.equal(qualified.worker.sha256,'de9d513c97cb8b045efffaec10a2a6a7e5d2de72e26736fc9e841560f776ca41');
+                    const files=Object.fromEntries([...read('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d10-integrated-build-evidence.md')
+                        .toString().matchAll(/^\| `([^`]+)` \| `([0-9a-f]{64})` \|$/gm)].map(([,name,digest])=>[name,digest]));
+                    const integratedD10={out:'build/d-secure-v1-d10-integrated-20261203',files};
+                    const pin='737796fc8c4c4700f94ca113c69faa7581654d7823275999c1f47ab9d094dcc4';
+                    const count=verifyArtifact(integratedD10,pin);
+                    assert.equal(count,13);
+                    const shell=adapter.exports({contentCode:content.code,workerCode:worker.code,manifest});
+                    const observations=await require('./d10-r-discrimination-fixture.cjs').run(shell);
+                    for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
+                        assert.equal(verifyArtifact(require('./'+name+'-build-evidence.json'),expected),preserved[name]);
+                    assert.equal(verifyArtifact({out:runtime.build.out,files:runtime.files},runtime.build.artifactSha256),preserved.d9);
+                    for(const [name,prior] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,
+                        d9rIdentity:identityArtifact,sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
+                        assert.equal(verifyArtifact(prior,prior.artifactSha256),preserved[name]);
+                    assert.equal(verifyArtifact(integratedD10,pin),count);
+                    console.log(JSON.stringify({bundles:qualified,preserved:{...preserved,d10:count},observations}));
+                    process.exit(0);
+                }
                 if (qualifyD10) {
                     const priorManifest=JSON.parse(readArtifact(b1rArtifact.out+'/manifest.json'));
                     assert.deepEqual({...priorManifest,name:inputManifest.name},productionManifest(inputManifest));
