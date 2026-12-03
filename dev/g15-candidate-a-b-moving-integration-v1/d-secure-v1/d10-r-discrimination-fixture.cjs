@@ -1,11 +1,13 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {setup,payload}=require('./d10-a1-test.cjs');
+const {inject}=require('./d5-test.cjs');
 const {scene,aligned}=require('./d10-b0-fixture.cjs');
 const {sequential}=require('./d10-b1-cd3-p-fixture.cjs');
 const core=require('../../../src/chat-read-core.js');
 
 const B='BBBBBBBBBBB';
+const C='CCCCCCCCCCC';
 const starts=t=>t.launches.filter(n=>n==='liveflow-danmaku').length;
 const reanchors=t=>t.h.requests.map((r,i)=>Object.hasOwn(JSON.parse(r.init.body),'currentPlayerState')?i:-1).filter(i=>i>=0);
 const diag=(t,reason)=>t.diagnostics.some(row=>row[3]===reason);
@@ -15,21 +17,42 @@ async function cue(t,name){for(const listener of [...t.listeners.get(name)||[]])
 async function clock(t,now){t.h.advanceClock(now);await t.flush();}
 async function answer(t,index,replay){await t.h.answer(index,replay?payload('archive-fixture-next',[0,500]):t.h.livePayload('live-fixture-next'));await t.flush();}
 
-async function crossTarget(shell,kind){
-    const fromReplay=kind==='archiveToLive',toReplay=!fromReplay&&kind!=='waitLive';
+async function crossTarget(shell,kind,corrected=false,control=null){
+    const fromReplay=kind==='archiveToLive',toReplay=!fromReplay&&!['waitLive','lagLive'].includes(kind);
+    const lag=kind.startsWith('lag'),wait=kind.startsWith('wait');
     let mode=fromReplay,target='target';
-    const t=await setup(shell,{mode:()=>mode,source:()=>target,closedChat:true});
+    const t=await setup(shell,{mode:()=>mode,source:()=>target,closedChat:true,
+        media:()=>control==='invalidTiming'?NaN:600,
+        editContent(packet){
+            if(!control)return packet;
+            if(control==='nonRevoked'&&packet.kind==='D_SOURCE_REVOKED')return null;
+            if(control==='foreignParent'&&packet.kind==='D_DATA'&&packet.sourceId!==packet.operationId)
+                return {...packet,sourceId:'f'.repeat(32)};
+            return packet;
+        },
+        editWorker(packet){
+            if(control==='missingReady'&&packet.kind==='D_RESULT'&&packet.replayReady===true){
+                const {replayReady,...rest}=packet;
+                return rest;
+            }
+            return packet;
+        }
+    });
     await answer(t,0,fromReplay);
     assert.equal(starts(t),1);
     if(['lateValid','unknown'].includes(kind)){await clock(t,1000);assert.equal(t.h.requests.length,2);}
     const pre=t.h.requests.length;
-    if(kind!=='lag'){mode=toReplay;target=B;}
+    if(!lag){mode=toReplay;target=B;}
+    if(control==='generic')inject(t.h,({root,chat,watch})=>{
+        if(target==='target')root.data=null;
+        else{chat.isReplay=mode;watch.currentVideoEndpoint.watchEndpoint.videoId=target;}
+    });
     let release;
-    if(kind.startsWith('wait')){
+    if(wait||control==='cancelled'){
         const execute=t.h.api.scripting.executeScript;
         t.h.api.scripting.executeScript=async request=>{
             const result=await execute(request);
-            if(t.h.injections.length===2)await new Promise(resolve=>{release=resolve;});
+            if(t.h.injections.length===(wait?2:3))await new Promise(resolve=>{release=resolve;});
             return result;
         };
     }
@@ -51,27 +74,107 @@ async function crossTarget(shell,kind){
             parserAuditUnknown:diag(t,'AUDIT_RECEIPT_UNKNOWN')};
     }
     assert.ok(diag(t,'RETIREMENT_COMPLETED'));
-    if(kind==='lag'){
-        assert.ok(diag(t,'PREDECESSOR_TARGET_LAG'));
-        mode=true;target=B;
+    if(lag){
+        if(control==='nonRevoked'){
+            assert.equal(diag(t,'PREDECESSOR_TARGET_LAG'),false);
+            assert.equal(t.h.injections.length,2);
+            assert.equal(t.h.requests.length,1);
+            return {main:2,successorRead:0};
+        }
+        assert.ok(diag(t,control==='generic'?'SOURCE_NOT_READY':'PREDECESSOR_TARGET_LAG'));
+        mode=toReplay;target=control==='wrongTarget'?C:B;
+        if(control==='foreignPort'||control==='replacementWorker'){
+            const parent=t.messages('D_DATA').at(-1);
+            const request={kind:'D_DATA',sourceId:parent.sourceId,operationId:'f'.repeat(32),targetId:B};
+            if(control==='foreignPort'){
+                const peer=t.h.api.runtime.connect({name:t.pairs[0].worker.name});
+                await t.flush();
+                peer.postMessage(request);
+                await t.flush();
+                assert.equal(t.h.injections.length,2);
+                assert.equal(t.h.requests.length,1);
+            }else{
+                const peer=await setup(shell,{existingDB:t.db,source:()=>B,
+                    editContent:packet=>packet.kind==='D_DATA'&&packet.sourceId===packet.operationId?null:packet,
+                    configure({worker}){worker.crypto={...worker.crypto,randomUUID:()=> 'replacement-r1-worker'};}
+                });
+                peer.pairs[0].client.postMessage(request);
+                await clock(peer,4000);
+                assert.equal(peer.h.injections.length,0);
+                assert.equal(peer.h.requests.length,0);
+            }
+            assert.equal(accountRows(t).some(row=>row.generation===request.operationId),false);
+            return {main:0,successorRead:0};
+        }
         await clock(t,300);await cue(t,'yt-page-data-updated');
-        await clock(t,2199);
-        assert.equal(t.h.injections.length,2);
+        if(control!=='generic'){
+            await clock(t,2199);
+            assert.equal(t.h.injections.length,2);
+        }
         await clock(t,2400);
-        assert.equal(t.h.injections.length,3);
-        assert.ok(diag(t,'B1R_WAIT_ELAPSED'));
+        assert.equal(t.h.injections.length,control==='foreignParent'?2:3);
+        if(control!=='generic')assert.ok(diag(t,'B1R_WAIT_ELAPSED'));
+        if(control==='cancelled'){
+            assert.equal(typeof release,'function');
+            const child=t.messages('D_DATA').at(-1);
+            t.pairs[0].client.postMessage({kind:'D_DATA_CANCEL',operationId:child.operationId});
+            await t.flush();
+            release();await t.flush();
+        }
+        if(control){
+            assert.equal(t.h.requests.length,1);
+            assert.equal(starts(t),1);
+            assert.equal(t.messages('D_SOURCE_ADMITTED').length,1);
+            assert.equal(t.pairs.flatMap(pair=>pair.replies).some(packet=>packet.replayReady===true),false);
+            return {main:t.h.injections.length,successorRead:0};
+        }
     }
-    if(kind.startsWith('wait')){
+    if(wait){
         assert.equal(typeof release,'function');
         t.video.readyState=1;
         await cue(t,'canplay');release();await t.flush();
         assert.equal(t.h.requests.length,1);
+        assert.equal(t.messages('D_SOURCE_ADMITTED').length,1);
+        assert.equal(starts(t),1);
+        if(control){
+            const pair=t.pairs[0],packet=pair.replies.filter(p=>p.kind==='D_RESULT').at(-1);
+            if(control==='expired'){
+                pair.late(packet);await t.flush();
+                await clock(t,300201);
+                assert.ok(diag(t,'DATA_HELD_EXPIRED'));
+            }
+            if(control==='port')pair.client.disconnect();
+            if(control==='identity'){
+                const queries=t.h.f.value(t.h.f.watch).queries,selector='#movie_player, .html5-video-player';
+                const previous=queries[selector];
+                queries[selector]=[{}];await cue(t,'canplay');queries[selector]=previous;
+                assert.ok(diag(t,'DATA_HELD_INVALIDATED'));
+            }
+            if(control==='target'||control==='aba'){
+                await cue(t,'yt-navigate-start');t.show(C);
+                await cue(t,'yt-page-data-updated');await cue(t,'yt-navigate-finish');
+                if(control==='aba'){
+                    await cue(t,'yt-navigate-start');t.show(B);
+                    await cue(t,'yt-page-data-updated');await cue(t,'yt-navigate-finish');
+                }
+                assert.ok(diag(t,'DATA_HELD_INVALIDATED'));
+                target='target';
+            }
+            if(control==='duplicate')pair.late(packet);
+        }
         t.video.readyState=4;await cue(t,'canplay');
+        if(control&&control!=='duplicate'){
+            await clock(t,control==='expired'?301000:1200);
+            assert.equal(t.h.requests.length,1,control);
+            assert.equal(starts(t),1,control);
+            assert.equal(t.messages('D_SOURCE_ADMITTED').length,1,control);
+            return {main:t.h.injections.length,successorRead:0};
+        }
     }
-    await clock(t,kind==='lag'?3500:1200);
+    await clock(t,lag?3500:1200);
     const replies=t.pairs.flatMap(p=>p.replies).filter(p=>p.kind==='D_RESULT');
     const last=replies.at(-1),rows=accountRows(t),op=rows.at(-1);
-    if(kind==='lag'||kind==='waitReplay'){
+    if(!corrected&&(kind==='lag'||kind==='waitReplay')){
         assert.equal(t.h.requests.length,1);
         assert.equal(starts(t),1);
         assert.equal(op?.state,'SPENT');
@@ -94,7 +197,34 @@ async function crossTarget(shell,kind){
     if(toReplay)assert.equal(last.replayReady,true);
     await answer(t,1,toReplay);
     assert.equal(starts(t),2);
-    if(kind==='waitLive')assert.ok(diag(t,'DATA_HELD_ADMITTED'));
+    assert.equal(t.diagnostics.filter(row=>String(row[1]).endsWith('FIRST_FAULT')).length,0);
+    if(wait)assert.ok(diag(t,'DATA_HELD_ADMITTED'));
+    if(lag||kind==='waitReplay'){
+        const sent=t.pairs[0].sent;
+        const retired=t.diagnostics.findIndex(row=>row[3]==='RETIREMENT_COMPLETED');
+        const successor=t.diagnostics.findLastIndex(row=>row[3]==='DATA_SENT');
+        assert.ok(retired>=0&&successor>retired);
+        const firstAdmitted=t.messages('D_SOURCE_ADMITTED')[0];
+        const revoked=sent.findIndex(p=>p.kind==='D_SOURCE_REVOKED'&&p.generation===firstAdmitted.generation);
+        const firstSuccessor=sent.findIndex(p=>p.kind==='D_DATA'&&p.targetId===B);
+        assert.ok(revoked>=0&&firstSuccessor>revoked);
+        assert.equal(op.result,'READY');
+        await cue(t,'yt-page-data-updated');
+        const expected=lag?3:2;
+        assert.equal(accountRows(t).length,expected);
+        assert.equal(t.h.injections.length,expected);
+        if(lag){
+            const child=t.messages('D_DATA').at(-1);
+            const repeated={...child,operationId:'e'.repeat(32)};
+            t.pairs[0].client.postMessage(repeated);await t.flush();await clock(t,3600);
+            assert.equal(t.h.injections.length,3);
+        }
+        if(control==='duplicate'){
+            t.pairs[0].late(last);await t.flush();
+            assert.equal(t.messages('D_SOURCE_ADMITTED').length,2);
+            assert.equal(starts(t),2);
+        }
+    }
     return {classification:'PASS',data:rows.length,main:t.h.injections.length,read:2,animation:2,
         replayReady:last.replayReady===true,retired:true,held:diag(t,'DATA_HELD_ADMITTED')};
 }
@@ -112,9 +242,9 @@ function replayStatus(t,label){
         bodyGuard:t.diagnostics.some(row=>row[1]==='BODY_GUARD'&&row[3]==='CONTINUATION')};
 }
 
-async function replacement(shell,kind){
+async function replacement(shell,kind,{previous=true}={}){
     const t=await scene(shell);
-    await aligned(t);
+    await aligned(t,{seek:previous});
     await t.tick(1000);
     assert.equal(t.h.requests.length,2);
     const body=sequential(({fresh:'fresh',consumed:'consumed',alias:'alias',ambiguous:'ambiguous',oversized:'oversized',absent:'absent',same:'duplicate'})[kind]);
@@ -125,6 +255,38 @@ async function replacement(shell,kind){
     if(i!==undefined)await t.answer(i,[15000,15500],{seek:false});
     const status=replayStatus(t,'after-seek');
     return {choice,...status};
+}
+
+async function rejectedReplacement(shell,kind){
+    const t=await scene(shell,{editContent(packet){
+        if(kind==='uncommitted'&&packet.kind==='D_ACCOUNT'&&packet.action==='SETTLE'&&
+            packet.operation.endsWith(':READ:2'))return null;
+        return packet;
+    }});
+    await aligned(t);
+    await t.tick(1000);
+    assert.equal(t.h.requests.length,2);
+    if(kind==='stale'){
+        t.video.seeking=true;
+        await t.tick(1200,'seeking');
+    }
+    if(kind==='foreignPort'){
+        const peer=t.h.api.runtime.connect({name:t.pairs[0].worker.name});
+        await t.flush();
+        const old=t.messages('D_ACCOUNT').findLast(p=>p.action==='BEGIN');
+        peer.postMessage({...old,action:'SETTLE',delay:0});
+        await t.flush();
+        const reply=t.pairs.at(-1).replies.find(p=>p.kind==='D_ACCOUNT_RESULT');
+        assert.ok(reply);
+        assert.notEqual(reply.status,'COMMITTED');
+        t.pairs[0].client.disconnect();
+    }
+    await t.h.answer(1,sequential('fresh'));await t.flush();
+    t.snap('rejected-replacement');
+    assert.equal(t.reports.at(-1).accepted,1);
+    assert.equal(starts(t),1);
+    assert.equal(reanchors(t).length,0);
+    return {accepted:0,candidateFetch:0};
 }
 
 async function consecutive(shell,kind){
@@ -246,10 +408,10 @@ async function seekAccounting(shell,kind){
         oldAuditFault:settled.proofFault,waited,extraRead:t.h.requests.length-pendingAt,...status};
 }
 
-async function run(shell){
+async function run(shell,{corrected=false}={}){
     const spa={};
     for(const kind of ['initial','lag','waitLive','waitReplay','lateValid','unknown','archiveToLive'])
-        spa[kind]=await crossTarget(shell,kind);
+        spa[kind]=await crossTarget(shell,kind,corrected);
     const seekTokens={},seekSequence={},seekAlignment={};
     for(const kind of ['fresh','consumed','alias','ambiguous','oversized','absent','same'])
         seekTokens[kind]=await replacement(shell,kind);
@@ -262,10 +424,23 @@ async function run(shell){
         accounting[kind]=await seekAccounting(shell,kind);
     const cadence=await require('./d10-b2-r2-fixture.cjs').checkEpisodes(shell);
     for(const kind of ['fresh','absent','same'])assert.equal(seekTokens[kind].reanchors,1);
-    for(const kind of ['alias','ambiguous'])assert.equal(seekTokens[kind].choice,'REPLACEMENT');
-    assert.equal(seekTokens.consumed.reason,'REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE');
-    assert.equal(seekTokens.oversized.bodyGuard,true);
-    assert.equal(seekTokens.oversized.reanchors,0);
+    if(corrected){
+        assert.equal(seekTokens.fresh.choice,'REPLACEMENT');
+        assert.equal(seekTokens.absent.choice,'PREVIOUS');
+        assert.equal(seekTokens.same.choice,'PREVIOUS');
+        for(const kind of ['consumed','alias','ambiguous','oversized']){
+            assert.equal(seekTokens[kind].choice,'PREVIOUS',kind);
+            assert.equal(seekTokens[kind].reanchors,1,kind);
+            assert.equal(seekTokens[kind].animations,3,kind);
+            assert.equal(seekTokens[kind].bodyGuard,false,kind);
+            assert.equal(seekTokens[kind].proofFault,false,kind);
+        }
+    }else{
+        for(const kind of ['alias','ambiguous'])assert.equal(seekTokens[kind].choice,'REPLACEMENT');
+        assert.equal(seekTokens.consumed.reason,'REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE');
+        assert.equal(seekTokens.oversized.bodyGuard,true);
+        assert.equal(seekTokens.oversized.reanchors,0);
+    }
     for(const kind of ['preFetch','inFlight','noFresh'])
         assert.equal(seekSequence[kind].reason,'REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE');
     assert.equal(seekSequence.fresh.reanchors,2);
@@ -291,6 +466,8 @@ async function run(shell){
         alias:['SOURCE_DEFECT_REPRODUCED','ALIAS_REPLACES_AUTHORITY'],ambiguous:['SOURCE_DEFECT_REPRODUCED','FIRST_SEEK_ENTRY_REPLACES_AUTHORITY'],
         oversized:['SOURCE_DEFECT_REPRODUCED','BODY_GUARD_CONTINUATION']
     });
+    if(corrected)for(const kind of ['consumed','alias','ambiguous','oversized'])
+        Object.assign(seekTokens[kind],{classification:'PASS',boundary:'OLD_AUTHORITY_PRESERVED'});
     classify(seekSequence,{
         single:['PASS','REANCHOR_SUCCEEDED'],fresh:['PASS','FRESH_AUTHORITY_RECOVERY'],unconsumed:['PASS','LATEST_SEEK_BEFORE_CONSUMPTION'],
         noFresh:['CONTINUITY_LIMIT','REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE'],
@@ -305,7 +482,24 @@ async function run(shell){
         begin:['PASS','NO_EMISSION_PROVEN'],validBody:['PASS','DISCARDED_SETTLEMENT_COMMITTED'],
         unknown:['GENUINE_UNKNOWN','SHARED_ACTIVE_RESERVATION']
     });
-    return {spa,seekTokens,seekSequence,seekAlignment,accounting,
+    let controls;
+    if(corrected){
+        const noPrevious=await replacement(shell,'alias',{previous:false});
+        assert.equal(noPrevious.reason,'REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE');
+        assert.equal(noPrevious.reanchors,0);
+        const seek={};
+        for(const name of ['stale','uncommitted','foreignPort'])
+            seek[name]=await rejectedReplacement(shell,name);
+        const recovery={};
+        for(const name of ['foreignParent','nonRevoked','wrongTarget','generic','cancelled','missingReady','foreignPort','replacementWorker'])
+            recovery[name]=await crossTarget(shell,'lag',true,name);
+        recovery.live=await crossTarget(shell,'lagLive',true);
+        const held={};
+        for(const name of ['expired','target','aba','identity','port','duplicate','invalidTiming','missingReady'])
+            held[name]=await crossTarget(shell,'waitReplay',true,name);
+        controls={noPrevious,seek,recovery,held};
+    }
+    return {spa,seekTokens,seekSequence,seekAlignment,accounting,controls,
         cadence:{fetchCount:cadence.fetchTimes.length,episodeCount:cadence.episodeCount,animation:cadence.animationStarts}};
 }
 module.exports={run};

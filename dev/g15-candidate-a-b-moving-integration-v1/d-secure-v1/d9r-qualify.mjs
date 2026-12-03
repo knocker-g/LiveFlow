@@ -27,6 +27,7 @@ const b2Correction = process.argv.includes('--d10-b2-r');
 const b2Episodes = process.argv.includes('--d10-b2-r2');
 const modeTransition = process.argv.includes('--d10-c');
 const hostDiscrimination = process.argv.includes('--d10-r-discriminate');
+const r1 = process.argv.includes('--d10-r1');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -75,6 +76,7 @@ assert.ok(!qualifyD10 || modeTransition && chromium && fs.statSync(chromium).isF
     'D10 artifact qualification requires --d10-c and the isolated Chromium executable');
 assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && !chromium,
     'D10-R discrimination requires the unmodified D10-C profile and no emission or browser');
+assert.ok(!r1 || hostDiscrimination, 'D10-R1 requires fixture-only D10-R qualification');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -417,8 +419,62 @@ if(d10b0){
                     const pin='737796fc8c4c4700f94ca113c69faa7581654d7823275999c1f47ab9d094dcc4';
                     const count=verifyArtifact(integratedD10,pin);
                     assert.equal(count,13);
-                    const shell=adapter.exports({contentCode:content.code,workerCode:worker.code,manifest});
-                    const observations=await require('./d10-r-discrimination-fixture.cjs').run(shell);
+                    const fixture=require('./d10-r-discrimination-fixture.cjs');
+                    let observations, correction;
+                    if(r1){
+                        const fixedOptions={...options,d10r1:true};
+                        const fixedContent=d10Reader.createReader(fixedOptions);
+                        const fixedWorker=d10Reader.createReader(fixedOptions,true);
+                        const fixed={
+                            content:bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,fixedContent)),
+                            worker:bundle('src/worker-entry.js',id=>source(id,fixedWorker))
+                        };
+                        correction=Object.fromEntries(Object.entries(fixed).map(([kind,compiled])=>{
+                            const before=output[kind];
+                            const graph=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                            assert.deepEqual(Object.keys(compiled.sources),Object.keys(before.sources));
+                            assert.deepEqual(graph(compiled.code),graph(before.code));
+                            return [kind,{modules:Object.keys(compiled.sources).length,sha256:hash(compiled.code),
+                                diff:Object.keys(compiled.sources).filter(id=>compiled.sources[id]!==before.sources[id])}];
+                        }));
+                        assert.deepEqual(correction.content.diff.sort(),['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-reconcile.js']);
+                        assert.deepEqual(correction.worker.diff,['src/dev-b-authority.js']);
+                        const shell=adapter.exports({contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest});
+                        const positiveRuns=[];
+                        const checkedShell=async config=>{
+                            const faults=[];
+                            const run=await shell({...config,consoleFor(actor){
+                                const sink=config.consoleFor?.(actor);
+                                return Object.fromEntries(['log','info','warn','error'].map(level=>[level,(...entry)=>{
+                                    if(entry[0]==='LF_D1'&&typeof entry[2]==='string'&&entry[2].endsWith('_FIRST_FAULT'))
+                                        faults.push(entry[2]);
+                                    sink?.[level]?.(...entry);
+                                }]));
+                            }});
+                            positiveRuns.push({run,faults});
+                            return run;
+                        };
+                        observations=await fixture.run(shell,{corrected:true});
+                        const transition=require('./d10-c2-c3-fixture.cjs');
+                        const pause=require('./d10-b1-cd3-p-fixture.cjs');
+                        observations.sameId=await transition.positive(checkedShell);
+                        observations.spaABA=await transition.spa(checkedShell);
+                        const top=await require('./d9r-renderer-test.cjs').naturalSpa(checkedShell,true);
+                        observations.top={data:top.h.injections.length,read:top.h.requests.length,animation:top.animations.length};
+                        observations.pause=await pause.run(shell);
+                        for(const {run,faults} of positiveRuns){
+                            assert.deepEqual(faults,[]);
+                            assert.equal(run.publications.length,0);
+                            for(const {url,init} of run.h.requests){
+                                assert.ok(endpoints.includes(url));
+                                assert.equal(init.method,'POST');
+                                assert.equal(init.credentials,'omit');
+                            }
+                        }
+                    }else{
+                        const shell=adapter.exports({contentCode:content.code,workerCode:worker.code,manifest});
+                        observations=await fixture.run(shell);
+                    }
                     for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
                         assert.equal(verifyArtifact(require('./'+name+'-build-evidence.json'),expected),preserved[name]);
                     assert.equal(verifyArtifact({out:runtime.build.out,files:runtime.files},runtime.build.artifactSha256),preserved.d9);
@@ -426,7 +482,7 @@ if(d10b0){
                         d9rIdentity:identityArtifact,sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
                         assert.equal(verifyArtifact(prior,prior.artifactSha256),preserved[name]);
                     assert.equal(verifyArtifact(integratedD10,pin),count);
-                    console.log(JSON.stringify({bundles:qualified,preserved:{...preserved,d10:count},observations}));
+                    console.log(JSON.stringify({bundles:qualified,correction,preserved:{...preserved,d10:count},observations}));
                     process.exit(0);
                 }
                 if (qualifyD10) {
