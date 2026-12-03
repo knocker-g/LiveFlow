@@ -24,6 +24,7 @@ const cd3p = process.argv.includes('--d10-b1-cd3-p');
 const cd3p2 = process.argv.includes('--d10-b1-cd3-p2');
 const b2Cadence = process.argv.includes('--d10-b2-cadence');
 const b2Correction = process.argv.includes('--d10-b2-r');
+const b2Episodes = process.argv.includes('--d10-b2-r2');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -50,6 +51,7 @@ assert.ok(!cd3p2 || cd3p, 'CD3-P2 requires CD3-P');
 assert.ok(!b2Cadence || cd3p2 && !process.env.LIVEFLOW_ISOLATED_CHROMIUM,
     'Cadence discrimination requires CD3-P2 and is fixture-only');
 assert.ok(!b2Correction || b2Cadence, 'Cadence correction uses the fixture-only qualification');
+assert.ok(!b2Episodes || b2Correction, 'Cadence episodes require D10-B2-R');
 assert.ok(!cd3abr || cd3ab, 'CD3-AB-R requires CD3-AB');
 assert.ok(!cd3ab || cd2&&!cd3Discrimination, 'CD3-AB requires CD2');
 assert.ok(!cd3Discrimination || cd2, 'CD3 discrimination requires CD2');
@@ -88,9 +90,9 @@ assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('-
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
 const d10Options = {...options, b1r, d10a1, d10a1r, d10b1ab, d10cd1:cd1,d10cd2:cd2,d10cd3ab:cd3ab,d10cd3abr:cd3abr,d10cd3p:cd3p};
-const baseReader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2,d10b2r:b2Correction}, true) :
+const baseReader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2,d10b2r:b2Correction,d10b2r2:b2Episodes}, true) :
     require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2,d10b2r:b2Correction}) :
+const reader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2,d10b2r:b2Correction,d10b2r2:b2Episodes}) :
     sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader({...options, b1r}) :
     proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
     identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
@@ -387,8 +389,24 @@ if(d10b0){
                     .filter(id=>targets[kind].sources[id]!==p2Targets[kind].sources[id])]));
                 assert.deepEqual(diff,{content:['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-accounting.js'],
                     worker:['src/dev-b-authority.js','src/persistent-store.js']});
-                correction=await require('./d10-b2-r-fixture.cjs').run({runShell,priorPauseShell});
+                const rFixture=require('./d10-b2-r-fixture.cjs');
+                correction=await rFixture.run({runShell,priorPauseShell,episodes:b2Episodes});
                 correction.diff=diff;
+                if(b2Episodes){
+                    const rOptions={...d10Options,d10cd3p2:true,d10b2r:true};
+                    const content=d10Reader.createReader(rOptions),worker=d10Reader.createReader(rOptions,true);
+                    const oldContent=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,content));
+                    const oldWorker=bundle('src/worker-entry.js',id=>source(id,worker));
+                    assert.equal(hash(oldContent.code),'b16e64043e300ca985843f38e97993005cf8fcd13768d00aabd34d7f3863e36c');
+                    assert.equal(hash(oldWorker.code),'e0794236bc830cb6106c374614b73656500a45fd8863bf8f0c29df8d6e35cca0');
+                    for(const [kind,old] of Object.entries({content:oldContent,worker:oldWorker}))
+                        assert.deepEqual(Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==old.sources[id]),diff[kind]);
+                    const prior=adapter.exports({contentCode:oldContent.code,workerCode:oldWorker.code,manifest});
+                    const episodeFixture=require('./d10-b2-r2-fixture.cjs');
+                    correction.episodes=await episodeFixture.run(runShell,prior);
+                    correction.episodes.schedulerNegative=await episodeFixture.schedulerNegative(targets.content.code,
+                        contentCode=>adapter.exports({contentCode,workerCode:targets.worker.code,manifest}));
+                }
             }
             console.log(JSON.stringify({bundles,preserved,observations,correction,artifactWritten:false}));
             process.exit(0);

@@ -219,12 +219,12 @@ async function initialAlignment(shell){
     return {discardedBootstrap:false===Boolean(t.reports[0].accepted),earlyReanchor:true,moving:true};
 }
 
-async function run({runShell,priorPauseShell}){
+async function run({runShell,priorPauseShell,episodes=false}){
     const observations=await cadence.run(runShell,{corrected:true});
     const safety={
         empty:await protectedCadence(runShell,'empty'),
         longer:await protectedCadence(runShell,'longer'),
-        reDepleted:await protectedCadence(runShell,'re-depleted'),
+        ...(!episodes?{reDepleted:await protectedCadence(runShell,'re-depleted')}:{}),
         unknown:await unknown(runShell),
         replacement:await replacement(runShell),
         foreignSchedule:await foreignSchedule(runShell),
@@ -237,4 +237,4 @@ async function run({runShell,priorPauseShell}){
     return {observations,safety,pause,readback};
 }
 
-module.exports={run};
+module.exports={run,peer,claim,settlePeer};
