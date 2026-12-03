@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p','target-d10-b1-cd3-p2','target-d10-c'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p','target-d10-b1-cd3-p2','target-d10-c','target-d10-r2-integrated'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -31,6 +31,11 @@ assert.ok(!mode.startsWith('target-b1') || built || approved, 'B1 requires B1 bu
 const worker = built?.worker ?? pinned(artifact, 'worker', approved?.worker.sha256 ?? 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
 let content = built?.content ?? pinned(artifact, 'content', approved?.content.sha256 ?? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
 const artifactInput = {content: digest(content), worker: digest(worker)};
+if(mode==='target-d10-r2-integrated'){
+    const pinned=require('./d9r-plus-artifact.cjs').d10r2Profile;
+    assert.deepEqual(artifactInput,{content:pinned.content.sha256,worker:pinned.worker.sha256});
+    assert.equal(built.manifest.name,pinned.name);
+}
 function watch(from, to) {
     assert.equal(content.split(from).length, 2, 'Pinned source anchor changed');
     content = content.replace(from, () => to);
@@ -92,6 +97,7 @@ function createDiagnostics() {
 function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
     const modeTransition = mode === 'target-d10-c';
+    const integratedR2 = mode === 'target-d10-r2-integrated';
     const rateCase = mode === 'target-d10-b0-rate';
     const alignmentCase = mode === 'target-d10-b1-alignment';
     const seekContinuity = mode === 'target-d10-b1-cd3-p';
@@ -122,14 +128,14 @@ function setup(manifest, mode, createDiagnostics) {
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
         Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
-            if ((alignmentCase || rateCase || seekContinuity) && name === 'currentTime') return mediaPosition;
-            if(seekContinuity&&name==='seeking')return mediaSeeking;
+            if ((alignmentCase || rateCase || seekContinuity || integratedR2) && name === 'currentTime') return mediaPosition;
+            if((seekContinuity||integratedR2)&&name==='seeking')return mediaSeeking;
             if(modeTransition&&name==='ended')return mediaEnded;
             if (pauseCase && name === 'paused') return mediaPaused;
             return name === 'readyState' ? mediaReady : value;
         }});
     }
-    if (archive||modeTransition) Object.defineProperty(HTMLMediaElement.prototype,'duration',{configurable:true,get(){return 600;}});
+    if (archive||modeTransition||integratedR2) Object.defineProperty(HTMLMediaElement.prototype,'duration',{configurable:true,get(){return 600;}});
     const source = document.createElement('ytd-watch-flexy');
     const player = source.appendChild(document.createElement('div'));
     player.id = 'movie_player';
@@ -161,7 +167,7 @@ function setup(manifest, mode, createDiagnostics) {
             video.dispatchEvent(new Event(value?'pause':'playing',{bubbles:true}));
         };
     }
-    if(seekContinuity){
+    if(seekContinuity||integratedR2){
         fixture.reanchors=0;
         fixture.beginSeek=()=>{
             mediaSeeking=true;
@@ -266,7 +272,7 @@ function setup(manifest, mode, createDiagnostics) {
                                 packet.transitionFrom===fixture.initialData?.operationId;
                         }
                     }
-                    if(modeTransition&&packet.kind==='D_SOURCE_ADMITTED')fixture.admitted.push(packet.mode);
+                    if((modeTransition||integratedR2)&&packet.kind==='D_SOURCE_ADMITTED')fixture.admitted.push(packet.mode);
                     if(excludedPause&&packet.kind==='D_ACCOUNT'){
                         if(packet.action==='BEGIN'&&packet.operation.endsWith(':READ:2'))
                             fixture.withholdBegin=packet.requestId;
@@ -324,7 +330,7 @@ function setup(manifest, mode, createDiagnostics) {
         };
     }
     hydrateSource(target);
-    if(modeTransition){
+    if(modeTransition||integratedR2){
         fixture.transitionIds=new Set();
         fixture.admitted=[];
         fixture.modeAnimations=[];
@@ -349,6 +355,7 @@ function setup(manifest, mode, createDiagnostics) {
             fixture.topNoData = fixture.successorData === 0;
         }
         target = 'BBBBBBBBBBB';
+        if(integratedR2)archive=true;
         if (mode !== 'target-late' && !mode.startsWith('target-b1'))
             hydrateSource(mode === 'target-third' ? 'CCCCCCCCCCC' : target);
         if (mode === 'target-first') mediaReady = 1;
@@ -395,16 +402,16 @@ function setup(manifest, mode, createDiagnostics) {
         if (url !== endpoint ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
-        if(modeTransition)fixture.readModes.push(archive?'REPLAY':'LIVE');
+        if(modeTransition||integratedR2)fixture.readModes.push(archive?'REPLAY':'LIVE');
         let reanchor=false;
-        if(seekContinuity||excludedPause){
+        if(seekContinuity||excludedPause||integratedR2){
             const body=JSON.parse(init.body);
             reanchor=Object.hasOwn(body,'currentPlayerState');
             if(reanchor){
                 fixture.reanchors++;
                 fixture.exactHeldSeek=excludedPause
                     ?body.continuation==='existing-seek'&&body.currentPlayerState.playerOffsetMs===1000
-                    :body.continuation==='paused-seek'&&body.currentPlayerState.playerOffsetMs===10000;
+                    :body.continuation===(integratedR2?'integrated-seek':'paused-seek')&&body.currentPlayerState.playerOffsetMs===10000;
                 fixture.firstReanchorAt=fixture.reads;
             }
         }
@@ -416,7 +423,7 @@ function setup(manifest, mode, createDiagnostics) {
             });
         }
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
-        const count = modeTransition||target === 'BBBBBBBBBBB' ? 1 : targetCase ? (reanchor || fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
+        const count = modeTransition||integratedR2||target === 'BBBBBBBBBBB' ? 1 : targetCase ? (reanchor || fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
                 id: 'msg-' + fixture.reads + '-' + i, message: {runs: [{text: 'Hi ' + (i % 10)}]}
@@ -444,7 +451,7 @@ function setup(manifest, mode, createDiagnostics) {
         }
         if (archive) {
             const replayActions=actions.map(action=>({replayChatItemAction:{videoOffsetTimeMsec:reanchor&&!excludedPause?'10000':'1000',actions:[action]}}));
-            if (actions.length&&!pauseCase&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:rateCase ? '3000' : '20000',actions:[
+            if (actions.length&&!pauseCase&&!integratedR2&&(mode!=='target-d10-retire'||target==='BBBBBBBBBBB')) replayActions.push({replayChatItemAction:{videoOffsetTimeMsec:rateCase ? '3000' : '20000',actions:[
                 {addChatItemAction:{item:{liveChatTextMessageRenderer:{
                     id:'fixture-future-'+fixture.reads,message:{runs:[{text:'future fixture'}]}
                 }}}}
@@ -453,12 +460,21 @@ function setup(manifest, mode, createDiagnostics) {
                 actions:replayActions,
                 continuations:[{liveChatReplayContinuationData:{continuation:'next-'+fixture.reads,timeUntilLastMessageMsec:seekContinuity||excludedPause?1000:pauseCase?5000:9500}},
                     ...(seekContinuity&&fixture.reads===2?[{playerSeekContinuationData:{continuation:'paused-seek'}}]:[]),
+                    ...(integratedR2&&!reanchor&&fixture.successorReads===1?[{playerSeekContinuationData:{continuation:'integrated-seek'}}]:[]),
                     ...(excludedPause&&fixture.reads===1?[{playerSeekContinuationData:{continuation:'existing-seek'}}]:[])]
             }}}));
         }
-        return new Response(JSON.stringify({continuationContents: {liveChatContinuation: {actions,
+        const response=new Response(JSON.stringify({continuationContents: {liveChatContinuation: {actions,
             continuations: [{timedContinuationData: {continuation: 'next-' + fixture.reads, timeoutMs: 1000}}]
         }}}));
+        if(integratedR2&&fixture.reads===2){
+            await new Promise((resolve,reject)=>{
+                fixture.completeDispatched=resolve;
+                if(init.signal.aborted)reject(Error('ABORTED'));
+                else init.signal.addEventListener('abort',()=>reject(Error('ABORTED')),{once:true});
+            });
+        }
+        return response;
     };
     for (const key of ['log', 'info', 'warn', 'error']) console[key] = diagnostics.record;
     fixture.recordResult = (result, attempt, renderer) => {
@@ -466,7 +482,7 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.selected++;
         const animation = attempt.record && renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
         if (result.status === 'rendered' && animation instanceof Animation) {
-            if(modeTransition)fixture.modeAnimations.push({animation,renderer});
+            if(modeTransition||integratedR2)fixture.modeAnimations.push({animation,renderer});
             if (rateCase) fixture.rateAnimations.push(animation);
             if (pauseCase) fixture.pauseAnimations.push(animation);
             if (renderer === fixture.oldRenderer) fixture.oldEffects++;
@@ -544,13 +560,37 @@ async function scenario() {
                 await sleep(40);
             }
         };
-        if(f.mode==='target-d10-c'){
-            async function progressing({animation}){
+        async function progressing({animation}){
                 const node=animation.effect.target;
                 const before=animation.currentTime,transform=getComputedStyle(node).transform;
                 await until(()=>node.isConnected&&animation.currentTime>before&&
                     getComputedStyle(node).transform!==transform,750,'WAAPI did not move');
-            }
+        }
+        if(f.mode==='target-d10-r2-integrated'){
+            await until(()=>f.completeDispatched&&f.modeAnimations.length===1,5000,'Live animation or second READ absent');
+            const live=f.modeAnimations[0],oldNode=live.animation.effect.target;
+            await progressing(live);
+            await f.navigate();f.wake();
+            await sleep(120);
+            const dataHeld=f.successorData===0&&f.modeAnimations.length===1;
+            f.completeDispatched();
+            await until(()=>f.modeAnimations.length===2,5000,'Archive successor animation absent');
+            const archive=f.modeAnimations[1];
+            await progressing(archive);
+            f.beginSeek();
+            await sleep(40);
+            f.finishSeek();
+            await until(()=>f.modeAnimations.length===3,4000,'Archive Seek animation absent');
+            await progressing(f.modeAnimations[2]);
+            document.body.dataset.summary=JSON.stringify({spaMoving:true,seekMoving:true,dataHeld,
+                readModes:f.readModes,admitted:f.admitted,extracts:f.extracts,reanchors:f.reanchors,
+                exactSeek:f.exactHeldSeek,retiredFirst:f.successorAfterRetirement,
+                oldNodeDetached:!oldNode.isConnected,staleAnimations:f.oldEffects,
+                firstFaultCount:f.diagnostics.snapshot().firstFaultCount});
+            document.body.dataset.result='PASS';
+            return;
+        }
+        if(f.mode==='target-d10-c'){
             await until(()=>f.modeAnimations.length===1,3500,'Live animation absent');
             const live=f.modeAnimations[0],oldNode=live.animation.effect.target;
             await progressing(live);
@@ -821,6 +861,12 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if(mode==='target-d10-r2-integrated'){
+        assert.deepEqual(result,{spaMoving:true,seekMoving:true,dataHeld:true,readModes:['LIVE','LIVE','REPLAY','REPLAY'],
+            admitted:['live','replay'],extracts:2,reanchors:1,exactSeek:true,retiredFirst:true,
+            oldNodeDetached:true,staleAnimations:0,firstFaultCount:0});
+        return result;
+    }
     if(mode==='target-d10-c'){
         assert.deepEqual(result,{endedOnly:true,waitedUntilReady:true,moving:true,
             readModes:['LIVE','REPLAY'],extracts:2,admitted:['live','replay'],sameTarget:true,

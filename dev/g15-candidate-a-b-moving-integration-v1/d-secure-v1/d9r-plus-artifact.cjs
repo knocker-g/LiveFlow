@@ -32,12 +32,20 @@ const d10Profile = Object.freeze({
     worker: Object.freeze({modules: 8, sha256: 'de9d513c97cb8b045efffaec10a2a6a7e5d2de72e26736fc9e841560f776ca41'}),
     priorAggregate: 'f61890bc259194715c8ef31854b42c117b2987b7139024778225a47e19d7e3b3'
 });
+const d10r2Profile = Object.freeze({
+    out: 'build/d-secure-v1-d10-r2-integrated-20261203',
+    name: 'LiveFlow D-SECURE-V1 D10-R2 (Integrated Host verification)',
+    baseline: '8d419f553553519bf359ffe3fd5a03303f503710',
+    content: Object.freeze({modules: 42, sha256: '7940a5f119da83c7c2694e75c7da6b455579d2382d9eaeb9f58b0f91cad8603a'}),
+    worker: Object.freeze({modules: 8, sha256: '59d66bdf172f3b4597272f4865aec20bc490419dec3d83c26a4f5822dcbc137c'}),
+    priorAggregate: '737796fc8c4c4700f94ca113c69faa7581654d7823275999c1f47ab9d094dcc4'
+});
 
 function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
     renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false, b1r = false, d10 = false,
-    verifyExisting = false}) {
-    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r, d10].filter(Boolean).length <= 1);
-    const profile = d10 ? d10Profile : b1r ? b1rProfile : b1 ? b1Profile : null;
+    d10r2 = false, verifyExisting = false}) {
+    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r, d10, d10r2].filter(Boolean).length <= 1);
+    const profile = d10r2 ? d10r2Profile : d10 ? d10Profile : b1r ? b1rProfile : b1 ? b1Profile : null;
     assert.ok(!verifyExisting || profile, 'Existing output requires a pinned profile');
     const variant = capacityWait ? 'capacity-wait' : sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
     const out = profile?.out ?? ('build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129'));
@@ -50,7 +58,7 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     const expected = profile ? {content: profile.content, worker: profile.worker} :
         {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    const priorCount = d10 ? 208 : b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
+    const priorCount = d10r2 ? 221 : d10 ? 208 : b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), priorCount);
     const outputRoot = fs.realpathSync(artifactRoot);
     const destination = path.join(outputRoot, out);
@@ -96,6 +104,17 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
         assert.deepEqual(previousFiles, b1rPrior.files);
         assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]),
             ['dist/content.js', 'dist/worker.js', 'manifest.json']);
+    }
+    if (d10r2) {
+        assert.equal(hash(JSON.stringify(previousFiles)), d10r2Profile.priorAggregate);
+        const previousDir = path.join(outputRoot, d10Profile.out);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(previousDir, 'manifest.json'))), manifest);
+        assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]),
+            ['dist/content.js', 'dist/worker.js', 'manifest.json']);
+        for (const name of Object.keys(files)) {
+            if (!['dist/content.js', 'dist/worker.js', 'manifest.json'].includes(name))
+                assert.ok(files[name].equals(fs.readFileSync(path.join(previousDir, name))), name);
+        }
     }
     if (prior) {
         assert.ok(files['dist/worker.js'].equals(fs.readFileSync(path.join(outputRoot, prior.out, 'dist/worker.js'))));
@@ -144,4 +163,4 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     };
 }
 
-module.exports = {emit, b1Profile, b1rProfile};
+module.exports = {emit, b1Profile, b1rProfile, d10r2Profile};

@@ -49,6 +49,9 @@ const verifyExisting = verifyExistingB1 || verifyExistingB1R;
 const emitD10 = process.argv.includes('--emit-d10-integrated');
 const verifyD10 = process.argv.includes('--verify-existing-d10-integrated');
 const qualifyD10 = emitD10 || verifyD10;
+const emitD10R2 = process.argv.includes('--emit-d10-r2-integrated');
+const verifyD10R2 = process.argv.includes('--verify-existing-d10-r2-integrated');
+const qualifyD10R2 = emitD10R2 || verifyD10R2;
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
@@ -68,15 +71,17 @@ assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10].filter(Boolean).length <= 1,
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
 const chromium = process.env.LIVEFLOW_ISOLATED_CHROMIUM;
 assert.ok(!qualifyD10 || modeTransition && chromium && fs.statSync(chromium).isFile(),
     'D10 artifact qualification requires --d10-c and the isolated Chromium executable');
-assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && !chromium,
-    'D10-R discrimination requires the unmodified D10-C profile and no emission or browser');
+assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && (!chromium || qualifyD10R2),
+    'D10-R requires D10-C and only the pinned R2 packaging profile can launch Chromium');
+assert.ok(!qualifyD10R2 || r2 && chromium && fs.statSync(chromium).isFile(),
+    'R2 packaging requires the final R2 composition and the isolated Chromium executable');
 assert.ok(!r1 || hostDiscrimination, 'D10-R1 requires fixture-only D10-R qualification');
 assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
@@ -449,6 +454,31 @@ if(d10b0){
                             'src/dev-d-reconcile.js','src/occurrence-provenance.js','src/ten-stage-collector.js'
                         ]:['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-reconcile.js']);
                         assert.deepEqual(correction.worker.diff,['src/dev-b-authority.js']);
+                        if(qualifyD10R2){
+                            const priorManifest=JSON.parse(readArtifact(integratedD10.out+'/manifest.json'));
+                            assert.deepEqual({...priorManifest,name:inputManifest.name},productionManifest(inputManifest));
+                            const pinned=Object.fromEntries(Object.entries(correction).map(([kind,{modules,sha256}])=>[kind,{modules,sha256}]));
+                            const artifact=require('./d9r-plus-artifact.cjs').emit({
+                                root,artifactRoot,targets:fixed,bundles:pinned,manifest:priorManifest,previousFiles:files,
+                                preserved:{...preserved,d10:count},d10r2:true,verifyExisting:verifyD10R2
+                            });
+                            const smoke=await require('./d10-r2-disk-smoke.cjs').verify(artifact.built,adapter,endpoints);
+                            let browser,browserFailure;
+                            try{
+                                const {contentCode,workerCode,manifest}=artifact.built;
+                                const result=await require('./d9r-capacity-integration-verify.cjs').verifyChromium({chromium,mode:'target-d10-r2-integrated',
+                                    built:{content:contentCode,worker:workerCode,manifest}});
+                                assert.deepEqual(result.artifactInput,{content:pinned.content.sha256,worker:pinned.worker.sha256});
+                                browser=result;
+                            }catch(error){
+                                browserFailure=String(error.message).split('\n')[0].slice(0,250);
+                            }
+                            verifyPreserved();
+                            artifact.readback();
+                            console.log(JSON.stringify({artifact:artifact.evidence,bundles:pinned,smoke,browser,browserFailure,
+                                preserved:{...preserved,d10:count}}));
+                            process.exit(browserFailure?1:0);
+                        }
                         const shell=adapter.exports({contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest});
                         const positiveRuns=[];
                         const checkedShell=async config=>{
@@ -493,13 +523,16 @@ if(d10b0){
                         const shell=adapter.exports({contentCode:content.code,workerCode:worker.code,manifest});
                         observations=await fixture.run(shell);
                     }
-                    for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
-                        assert.equal(verifyArtifact(require('./'+name+'-build-evidence.json'),expected),preserved[name]);
-                    assert.equal(verifyArtifact({out:runtime.build.out,files:runtime.files},runtime.build.artifactSha256),preserved.d9);
-                    for(const [name,prior] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,
-                        d9rIdentity:identityArtifact,sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
-                        assert.equal(verifyArtifact(prior,prior.artifactSha256),preserved[name]);
-                    assert.equal(verifyArtifact(integratedD10,pin),count);
+                    function verifyPreserved(){
+                        for(const [name,expected] of Object.entries(d9.preservedArtifactHashes))
+                            assert.equal(verifyArtifact(require('./'+name+'-build-evidence.json'),expected),preserved[name]);
+                        assert.equal(verifyArtifact({out:runtime.build.out,files:runtime.files},runtime.build.artifactSha256),preserved.d9);
+                        for(const [name,prior] of Object.entries({d9rPlus:integrated,d9rRenderer:rendererArtifact,
+                            d9rIdentity:identityArtifact,sourceLifecycle:sourceLifecycleArtifact,capacityWait:capacityArtifact,b1:b1Artifact,b1r:b1rArtifact}))
+                            assert.equal(verifyArtifact(prior,prior.artifactSha256),preserved[name]);
+                        assert.equal(verifyArtifact(integratedD10,pin),count);
+                    }
+                    verifyPreserved();
                     console.log(JSON.stringify({bundles:qualified,correction,preserved:{...preserved,d10:count},observations}));
                     process.exit(0);
                 }

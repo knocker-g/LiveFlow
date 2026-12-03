@@ -261,4 +261,4 @@ async function baselineAlignmentAlias(shell){
     return {ineligibleReanchor:1};
 }
 
-module.exports={run,independentSeeks,baselineAlignmentAlias};
+module.exports={run,independentSeeks,baselineAlignmentAlias,bootstrap,liveRetirement};

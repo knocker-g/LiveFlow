@@ -504,4 +504,4 @@ async function run(shell,{corrected=false,liveRetirement=false}={}){
     return {spa,seekTokens,seekSequence,seekAlignment,accounting,controls,
         cadence:{fetchCount:cadence.fetchTimes.length,episodeCount:cadence.episodeCount,animation:cadence.animationStarts}};
 }
-module.exports={run};
+module.exports={run,crossTarget};
