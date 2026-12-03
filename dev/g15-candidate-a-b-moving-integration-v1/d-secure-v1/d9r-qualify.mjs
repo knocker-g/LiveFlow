@@ -23,6 +23,7 @@ const cd3abr = process.argv.includes('--d10-b1-cd3-ab-r');
 const cd3p = process.argv.includes('--d10-b1-cd3-p');
 const cd3p2 = process.argv.includes('--d10-b1-cd3-p2');
 const b2Cadence = process.argv.includes('--d10-b2-cadence');
+const b2Correction = process.argv.includes('--d10-b2-r');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -48,6 +49,7 @@ assert.ok(!cd3p || cd3abr, 'CD3-P requires CD3-AB-R');
 assert.ok(!cd3p2 || cd3p, 'CD3-P2 requires CD3-P');
 assert.ok(!b2Cadence || cd3p2 && !process.env.LIVEFLOW_ISOLATED_CHROMIUM,
     'Cadence discrimination requires CD3-P2 and is fixture-only');
+assert.ok(!b2Correction || b2Cadence, 'Cadence correction uses the fixture-only qualification');
 assert.ok(!cd3abr || cd3ab, 'CD3-AB-R requires CD3-AB');
 assert.ok(!cd3ab || cd2&&!cd3Discrimination, 'CD3-AB requires CD2');
 assert.ok(!cd3Discrimination || cd2, 'CD3 discrimination requires CD2');
@@ -86,9 +88,9 @@ assert.ok(!emitRenderer || recovery && rendererMode && !process.argv.includes('-
     'Renderer emission requires --recovery, --renderer and all prior local artifacts');
 const d10Reader = d10a1 ? require('./d10-a1-reader.cjs') : null;
 const d10Options = {...options, b1r, d10a1, d10a1r, d10b1ab, d10cd1:cd1,d10cd2:cd2,d10cd3ab:cd3ab,d10cd3abr:cd3abr,d10cd3p:cd3p};
-const baseReader = d10Reader ? d10Reader.createReader(d10Options, true) :
+const baseReader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2,d10b2r:b2Correction}, true) :
     require(recovery ? './d9r-plus-reader.cjs' : './d9r-reader.cjs').createReader(options);
-const reader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2}) :
+const reader = d10Reader ? d10Reader.createReader({...d10Options,d10cd3p2:cd3p2,d10b2r:b2Correction}) :
     sourceLifecycle ? require('./d9r-source-lifecycle-reader.cjs').createReader({...options, b1r}) :
     proofLifecycle ? require('./d9r-proof-lifecycle-reader.cjs').createReader(options) :
     identityMode ? require('./d9r-identity-reader.cjs').createReader(options) :
@@ -303,20 +305,27 @@ if (emitB1) {
 const runShell = adapter.exports(emitted?.built ??
     {contentCode: targets.content.code, workerCode: targets.worker.code, manifest});
 if(d10b0){
+    const p2Content=b2Correction?d10Reader.createReader({...d10Options,d10cd3p2:true}):null;
+    const p2Worker=b2Correction?d10Reader.createReader({...d10Options,d10cd3p2:true},true):null;
+    const p2Targets = b2Correction ? {
+        content:bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):
+            source(id,p2Content)),
+        worker:bundle('src/worker-entry.js',id=>source(id,p2Worker))
+    } : targets;
     const a1r = d10b1ab ? d10Reader.createReader({...d10Options,d10b1ab:false,d10cd1:false,d10cd2:false,d10cd3ab:false,d10cd3abr:false,d10cd3p:false}) : reader;
     const stable = bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,a1r));
-    const b1abDiff=Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==stable.sources[id]);
+    const b1abDiff=Object.keys(p2Targets.content.sources).filter(id=>p2Targets.content.sources[id]!==stable.sources[id]);
     if(!cd2)assert.deepEqual(b1abDiff,d10b1ab?['acquisition-owner','dev-d-accounting','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
     assert.equal(hash(stable.code),'9b2a8b0aea3eda680ff1b024e4367d2200211cebd5f5edbba69218849893a77b');
     const ab = d10b1ab ? d10Reader.createReader({...d10Options,d10cd1:false,d10cd2:false,d10cd3ab:false,d10cd3abr:false,d10cd3p:false}) : null;
     const abStable = ab ? bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,ab)) : null;
     if(abStable)assert.equal(hash(abStable.code),'31a65408578adf95c1bb76b1a512a860001b2dc51014bdff2e0dfb86bdfc9415');
-    const cd1Diff=cd1?Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==abStable.sources[id]):[];
+    const cd1Diff=cd1?Object.keys(p2Targets.content.sources).filter(id=>p2Targets.content.sources[id]!==abStable.sources[id]):[];
     if(!cd2)assert.deepEqual(cd1Diff,cd1?['src/acquisition-owner.js','src/dev-d-accounting.js']:[]);
     const priorCD1=cd2?d10Reader.createReader({...d10Options,d10cd2:false,d10cd3ab:false,d10cd3abr:false,d10cd3p:false}):null;
     const cd1Stable=priorCD1?bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,priorCD1)):null;
     if(cd1Stable)assert.equal(hash(cd1Stable.code),'4e2cba2ebbfd5ce83ed9f755ce5bbfdd161389511760eacffab742bc7f5fcb80');
-    const cd2Diff=cd2?Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==cd1Stable.sources[id]):[];
+    const cd2Diff=cd2?Object.keys(p2Targets.content.sources).filter(id=>p2Targets.content.sources[id]!==cd1Stable.sources[id]):[];
     assert.deepEqual(cd2Diff,cd2?['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client',
         'dev-d-reconcile','occurrence-provenance','ten-stage-collector'].map(name=>'src/'+name+'.js'):[]);
     const priorCD2 = cd3ab ? {
@@ -329,7 +338,7 @@ if(d10b0){
             id=>kind==='content'&&workerOnly.has(id)?original.read(id):source(id,priorCD2[kind]));
         assert.equal(hash(old.code),kind==='content'?'34cc150cba95d46ee0879d7d98de42fe0e95d3db6c6643e7af2bfb510cbae3e9':
             '32aab87acba447597b51a7f26c21a5089d4b6e6890a27c935c84c921cafad399');
-        cd3Diff[kind]=Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==old.sources[id]);
+        cd3Diff[kind]=Object.keys(p2Targets[kind].sources).filter(id=>p2Targets[kind].sources[id]!==old.sources[id]);
         assert.deepEqual(cd3Diff[kind],(kind==='content'?
             ['acquisition-owner','dev-b-authority','dev-d-accounting','dev-d-client','occurrence-provenance','ten-stage-collector']:
             ['dev-b-authority','persistent-store']).map(name=>'src/'+name+'.js'));
@@ -342,7 +351,7 @@ if(d10b0){
         assert.equal(hash(old.code),kind==='content'?'a99a1a3136ee67e99f41090bec6e194f03902f6a2c050e323f0bb782b7f1f5e7':
             'b0e931db4241571b63ce03f52c7c2c638dcc9fd3c8415934966deb5798e18dd2');
         priorAB[kind]=old.code;
-        independentDiff[kind]=Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==old.sources[id]);
+        independentDiff[kind]=Object.keys(p2Targets[kind].sources).filter(id=>p2Targets[kind].sources[id]!==old.sources[id]);
         assert.deepEqual(independentDiff[kind],cd3p&&kind==='content'?
             ['src/acquisition-owner.js','src/dev-b-authority.js',...(cd3p2?['src/dev-d-accounting.js']:[])]:['src/dev-b-authority.js']);
     }
@@ -354,7 +363,7 @@ if(d10b0){
         assert.equal(hash(old.code),kind==='content'?'6affe9e78ddd1b7275cf40bae09e2b21d569b8ab636828a2fb919342e4ea46d8':
             'a5f524b8e48276a6ea651b7a7061ea7bda9600b52103d3cd88ecd608a0d8d9f6');
         priorABR[kind]=old.code;
-        pauseContinuityDiff[kind]=Object.keys(targets[kind].sources).filter(id=>targets[kind].sources[id]!==old.sources[id]);
+        pauseContinuityDiff[kind]=Object.keys(p2Targets[kind].sources).filter(id=>p2Targets[kind].sources[id]!==old.sources[id]);
         assert.deepEqual(pauseContinuityDiff[kind],kind==='content'?
             ['src/acquisition-owner.js',...(cd3p2?['src/dev-d-accounting.js']:[])]:[]);
     }
@@ -363,14 +372,25 @@ if(d10b0){
         const prior=d10Reader.createReader(d10Options);
         const old=bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,prior));
         assert.equal(hash(old.code),'f0b21980c94fe27b7372b7b3b4439cb43b6aaf516944c777959d348aa17f50fe');
-        assert.deepEqual(Object.keys(targets.content.sources).filter(id=>targets.content.sources[id]!==old.sources[id]),
+        assert.deepEqual(Object.keys(p2Targets.content.sources).filter(id=>p2Targets.content.sources[id]!==old.sources[id]),
             ['src/acquisition-owner.js','src/dev-d-accounting.js']);
-        assert.equal(bundles.worker.sha256,'a5f524b8e48276a6ea651b7a7061ea7bda9600b52103d3cd88ecd608a0d8d9f6');
+        assert.equal(hash(p2Targets.worker.code),'a5f524b8e48276a6ea651b7a7061ea7bda9600b52103d3cd88ecd608a0d8d9f6');
         priorPauseShell=adapter.exports({contentCode:old.code,workerCode:targets.worker.code,manifest});
         if(b2Cadence){
-            assert.equal(bundles.content.sha256,'14df9be23ccacd3914e8122f1d35f1e7fb3ad42c8fc18f3e7a79a128f79b9d7d');
-            const observations=await require('./d10-b2-cadence-fixture.cjs').run(runShell);
-            console.log(JSON.stringify({bundles,preserved,observations,artifactWritten:false}));
+            assert.equal(hash(p2Targets.content.code),'14df9be23ccacd3914e8122f1d35f1e7fb3ad42c8fc18f3e7a79a128f79b9d7d');
+            const fixture=require('./d10-b2-cadence-fixture.cjs');
+            const baselineShell=adapter.exports({contentCode:p2Targets.content.code,workerCode:p2Targets.worker.code,manifest});
+            const observations=await fixture.run(baselineShell);
+            let correction=null;
+            if(b2Correction){
+                const diff=Object.fromEntries(['content','worker'].map(kind=>[kind,Object.keys(targets[kind].sources)
+                    .filter(id=>targets[kind].sources[id]!==p2Targets[kind].sources[id])]));
+                assert.deepEqual(diff,{content:['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-accounting.js'],
+                    worker:['src/dev-b-authority.js','src/persistent-store.js']});
+                correction=await require('./d10-b2-r-fixture.cjs').run({runShell,priorPauseShell});
+                correction.diff=diff;
+            }
+            console.log(JSON.stringify({bundles,preserved,observations,correction,artifactWritten:false}));
             process.exit(0);
         }
         const p2Fixture=require('./d10-b1-cd3-p2-fixture.cjs');

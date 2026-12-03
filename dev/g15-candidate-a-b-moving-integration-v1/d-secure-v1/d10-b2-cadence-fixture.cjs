@@ -18,7 +18,7 @@ function capture(t, label) {
         schedule:global.schedule?{at:global.schedule.at,delay:global.schedule.delay}:null};
 }
 
-async function run(shell) {
+async function run(shell,{corrected=false}={}) {
     const samples=[];
     async function sample(t, label, ms, position) {
         t.video.position=position;
@@ -30,20 +30,21 @@ async function run(shell) {
     samples.push(capture(long,'long-settled'));
     const longBefore=await sample(long,'long-before-owner-due',999,0.999);
     const longDue=await sample(long,'long-owner-due',1000,1);
-    const longBlocked=await sample(long,'long-before-worker-due',8999,8.999);
-    const longRead=await sample(long,'long-worker-due',9000,9);
-    await long.answer(1,[9000,9500],{seek:false});
+    const longBlocked=corrected?longDue:await sample(long,'long-before-worker-due',8999,8.999);
+    const longRead=corrected?longDue:await sample(long,'long-worker-due',9000,9);
+    const offset=corrected?1000:9000;
+    await long.answer(1,[offset,offset+500],{seek:false});
     const longMoving=capture(long,'long-new-moving');samples.push(longMoving);
     assert.equal(longBefore.pending,0);
     assert.equal(longDue.consumed,longBefore.consumed+1);
     assert.equal(longDue.attempts,longBefore.attempts+1);
     assert.equal(longDue.lastReanchor,'NONE');
-    assert.equal(longDue.slot,'FREE');
+    assert.equal(longDue.slot,corrected?'ACTIVE':'FREE');
     assert.deepEqual(longDue.schedule,{at:0,delay:9000});
     assert.deepEqual(longBefore.claimResults,[]);
-    assert.deepEqual(longDue.claimResults,['NO_DEBIT']);
-    assert.deepEqual(longBlocked.reads,['ORDINARY']);
-    assert.equal(longBlocked.begins,1);
+    assert.deepEqual(longDue.claimResults,[corrected?'COMMITTED':'NO_DEBIT']);
+    assert.deepEqual(longBlocked.reads,corrected?['ORDINARY','ORDINARY']:['ORDINARY']);
+    assert.equal(longBlocked.begins,corrected?2:1);
     assert.equal(longBlocked.animationStarts,longBefore.animationStarts);
     assert.deepEqual(longRead.reads,['ORDINARY','ORDINARY']);
     assert.equal(longRead.begins,2);
@@ -80,20 +81,21 @@ async function run(shell) {
     const hole=await scene(shell);
     await hole.answer(0,[0,60000],{delay:9000});
     samples.push(capture(hole,'hole-future-pending'));
-    const holeEarly=await sample(hole,'hole-before-worker-due',8999,0);
+    const holeEarly=await sample(hole,'hole-before-worker-due',corrected?1000:8999,0);
+    if(corrected)await hole.answer(1,[0,500]);
     const holeRead=await sample(hole,'hole-worker-due',9000,0);
     assert.equal(holeEarly.lastReanchor,'COVERAGE_HOLE');
     assert.equal(holeEarly.coverageSpent,true);
-    assert.ok(holeEarly.claimResults.includes('NO_DEBIT'));
-    assert.deepEqual(holeEarly.reads,['ORDINARY']);
+    assert.equal(holeEarly.claimResults.at(-1),corrected?'COMMITTED':'NO_DEBIT');
+    assert.deepEqual(holeEarly.reads,corrected?['ORDINARY','REANCHOR']:['ORDINARY']);
     assert.equal(holeRead.lastReanchor,'COVERAGE_HOLE');
-    assert.deepEqual(holeRead.reads,['ORDINARY','REANCHOR']);
-    await hole.answer(1,[0,500]);
+    assert.deepEqual(holeRead.reads,corrected?['ORDINARY','REANCHOR','ORDINARY']:['ORDINARY','REANCHOR']);
+    if(!corrected)await hole.answer(1,[0,500]);
     const holeNext=await sample(hole,'hole-next-sequential',10000,0);
     assert.deepEqual(holeNext.reads,['ORDINARY','REANCHOR','ORDINARY']);
-    assert.deepEqual(holeNext.schedule,{at:9000,delay:0});
+    assert.deepEqual(holeNext.schedule,corrected?{at:0,delay:9000}:{at:9000,delay:0});
     assert.equal(holeNext.temporalReplaced,0);
-    assert.ok(holeNext.animationStarts>holeRead.animationStarts);
+    assert.ok(holeNext.animationStarts>holeEarly.animationStarts);
     for(const t of [long,short,covered,hole])assert.equal(t.h.injections.length,1);
     return samples;
 }
