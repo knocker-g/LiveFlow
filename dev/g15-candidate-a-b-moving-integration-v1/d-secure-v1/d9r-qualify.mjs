@@ -30,6 +30,7 @@ const hostDiscrimination = process.argv.includes('--d10-r-discriminate');
 const r1 = process.argv.includes('--d10-r1');
 const r2 = process.argv.includes('--d10-r2');
 const h2 = process.argv.includes('--d10-r2-h2');
+const r3 = process.argv.includes('--d10-r3-ab');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -90,6 +91,7 @@ assert.ok(!r1 || hostDiscrimination, 'D10-R1 requires fixture-only D10-R qualifi
 assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
 assert.ok(!h2||r2&&!qualifyD10R2&&!chromium,'H2 requires R2 and uses diagnostic fixtures only');
 assert.ok(!qualifyH2||h2,'H2 emission requires the H2 profile');
+assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&!chromium,'R3 requires isolated R2 qualification');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -460,6 +462,53 @@ if(d10b0){
                             'src/dev-d-reconcile.js','src/occurrence-provenance.js','src/ten-stage-collector.js'
                         ]:['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-reconcile.js']);
                         assert.deepEqual(correction.worker.diff,['src/dev-b-authority.js']);
+                        if(r3){
+                            const test=require('./d10-r3-ab-fixture.cjs');
+                            const emitter=require('./d9r-plus-artifact.cjs');
+                            const h2Reference=compose({...fixedOptions,d10r2:true,d10h2:true});
+                            const profiles={d10r2:emitter.d10r2Profile,h2:emitter.h2Profile};
+                            for(const [name,compiled] of Object.entries({d10r2:fixed,h2:h2Reference})){
+                                for(const [side,bundle] of Object.entries(compiled)){
+                                    assert.equal(hash(bundle.code),profiles[name][side].sha256);
+                                    assert.equal(Object.keys(bundle.sources).length,profiles[name][side].modules);
+                                }
+                            }
+                            const maps=['d10-r2-integrated-build-evidence.md','d10-r2-h2-diagnostics-evidence.md'];
+                            const prior=Object.fromEntries(Object.entries(profiles).map(([key,profile],index)=>{
+                                const evidence=fs.readFileSync(path.join(root, 'dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1',maps[index]),'utf8');
+                                const files=Object.fromEntries([...evidence.matchAll(/^\| `([^`]+)` \| `([0-9a-f]{64})` \|$/gm)].map(([,name,digest])=>[name,digest]));
+                                return [key,{out:profile.out,files,digest:index===0?profiles.h2.priorAggregate:'25ca9830b3ebf1c074cf08ded79aaa88b5ac5ac9104c02a3447e3ff1daeeb8e5'}];
+                            }));
+                            const verifyPrior=()=>{
+                                for(const row of Object.values(prior))assert.equal(verifyArtifact(row,row.digest),13);
+                                verifyPreserved();
+                            };
+                            verifyPrior();
+                            const input={contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest};
+                            const witness=adapter.exports({...input,contentCode:test.observeConsumer(input.contentCode)});
+                            const observe=await test.seekConflict(witness);
+                            const withResize=await test.seekConflict(witness,{resize:true});
+                            assert.ok(observe.runtimes.length>=2&&observe.runtimes.every(row=>row.content===true));
+                            assert.ok(observe.temporalAfterResponse.every(row=>!row.delivery&&row.state==='FINAL_DELIVERED'));
+                            const output=compose({...fixedOptions,d10r2:true,d10r3:true});
+                            const pins={};
+                            for(const [key,bundle] of Object.entries(output)){
+                                const before=fixed[key];
+                                assert.deepEqual(Object.keys(bundle.sources),Object.keys(before.sources));
+                                assert.deepEqual(Object.keys(bundle.sources).filter(name=>bundle.sources[name]!==before.sources[name]),
+                                    key==='content'?['src/dev-d-reconcile.js']:['src/dev-b-authority.js']);
+                                const links=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                                assert.deepEqual(links(bundle.code),links(before.code));
+                                pins[key]={modules:Object.keys(bundle.sources).length,sha256:hash(bundle.code)};
+                            }
+                            const shell=adapter.exports({contentCode:output.content.code,workerCode:output.worker.code,manifest});
+                            const recovery=await test.recovery(adapter.exports(input),shell);
+                            const regression=await require('./d10-r2-disk-smoke.cjs').verify(
+                                {contentCode:output.content.code,workerCode:output.worker.code,manifest},adapter,endpoints);
+                            verifyPrior();
+                            console.log(JSON.stringify({observe,withResize,recovery,pins,regression}));
+                            process.exit(0);
+                        }
                         if(h2){
                             const emitter=require('./d9r-plus-artifact.cjs');
                             const sourceProof={},h2Options={...fixedOptions,d10r2:true,d10h2:true};

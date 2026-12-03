@@ -17,11 +17,12 @@ async function cue(t,name){for(const listener of [...t.listeners.get(name)||[]])
 async function clock(t,now){t.h.advanceClock(now);await t.flush();}
 async function answer(t,index,replay){await t.h.answer(index,replay?payload('archive-fixture-next',[0,500]):t.h.livePayload('live-fixture-next'));await t.flush();}
 
-async function crossTarget(shell,kind,corrected=false,control=null){
-    const fromReplay=kind==='archiveToLive',toReplay=!fromReplay&&!['waitLive','lagLive'].includes(kind);
+async function crossTarget(shell,kind,corrected=false,control=null,modes={}){
+    const fromReplay=modes.fromReplay??(kind==='archiveToLive');
+    const toReplay=modes.toReplay??(!fromReplay&&!['waitLive','lagLive'].includes(kind));
     const lag=kind.startsWith('lag'),wait=kind.startsWith('wait');
     let mode=fromReplay,target='target';
-    const t=await setup(shell,{mode:()=>mode,source:()=>target,closedChat:true,
+    const t=await setup(shell,{mode:()=>mode,source:()=>target,closedChat:true,wrongRoute:control==='foreignDocument',
         media:()=>control==='invalidTiming'?NaN:600,
         editContent(packet){
             if(!control)return packet;
@@ -31,7 +32,7 @@ async function crossTarget(shell,kind,corrected=false,control=null){
             return packet;
         },
         editWorker(packet){
-            if(control==='missingReady'&&packet.kind==='D_RESULT'&&packet.replayReady===true){
+            if(control==='missingReady'&&packet.kind==='D_RESULT'&&packet.replayReady===true&&packet.result?.targetId===B){
                 const {replayReady,...rest}=packet;
                 return rest;
             }
@@ -42,13 +43,14 @@ async function crossTarget(shell,kind,corrected=false,control=null){
     assert.equal(starts(t),1);
     if(['lateValid','unknown'].includes(kind)){await clock(t,1000);assert.equal(t.h.requests.length,2);}
     const pre=t.h.requests.length;
+    if(control==='predecessorModeMismatch')mode=!fromReplay;
     if(!lag){mode=toReplay;target=B;}
     if(control==='generic')inject(t.h,({root,chat,watch})=>{
         if(target==='target')root.data=null;
         else{chat.isReplay=mode;watch.currentVideoEndpoint.watchEndpoint.videoId=target;}
     });
     let release;
-    if(wait||control==='cancelled'){
+    if(wait||['cancelled','staleNavigation'].includes(control)){
         const execute=t.h.api.scripting.executeScript;
         t.h.api.scripting.executeScript=async request=>{
             const result=await execute(request);
@@ -75,7 +77,7 @@ async function crossTarget(shell,kind,corrected=false,control=null){
     }
     assert.ok(diag(t,'RETIREMENT_COMPLETED'));
     if(lag){
-        if(control==='nonRevoked'){
+        if(['nonRevoked','predecessorModeMismatch'].includes(control)){
             assert.equal(diag(t,'PREDECESSOR_TARGET_LAG'),false);
             assert.equal(t.h.injections.length,2);
             assert.equal(t.h.requests.length,1);
@@ -83,10 +85,10 @@ async function crossTarget(shell,kind,corrected=false,control=null){
         }
         assert.ok(diag(t,control==='generic'?'SOURCE_NOT_READY':'PREDECESSOR_TARGET_LAG'));
         mode=toReplay;target=control==='wrongTarget'?C:B;
-        if(control==='foreignPort'||control==='replacementWorker'){
+        if(['foreignPort','foreignDocument','replacementWorker'].includes(control)){
             const parent=t.messages('D_DATA').at(-1);
             const request={kind:'D_DATA',sourceId:parent.sourceId,operationId:'f'.repeat(32),targetId:B};
-            if(control==='foreignPort'){
+            if(control!=='replacementWorker'){
                 const peer=t.h.api.runtime.connect({name:t.pairs[0].worker.name});
                 await t.flush();
                 peer.postMessage(request);
@@ -121,11 +123,27 @@ async function crossTarget(shell,kind,corrected=false,control=null){
             await t.flush();
             release();await t.flush();
         }
+        if(control==='staleNavigation'){
+            assert.equal(typeof release,'function');
+            const old=t.messages('D_DATA').at(-1).operationId;
+            await cue(t,'yt-navigate-start');t.show(C);
+            await cue(t,'yt-page-data-updated');await cue(t,'yt-navigate-finish');
+            release();await t.flush();await clock(t,2500);
+            assert.equal(t.messages('D_SOURCE_ADMITTED').some(packet=>packet.generation===old),false);
+            assert.equal(t.h.requests.length,1);
+            assert.equal(starts(t),1);
+            return {main:t.h.injections.length,successorRead:0};
+        }
         if(control){
             assert.equal(t.h.requests.length,1);
             assert.equal(starts(t),1);
             assert.equal(t.messages('D_SOURCE_ADMITTED').length,1);
-            assert.equal(t.pairs.flatMap(pair=>pair.replies).some(packet=>packet.replayReady===true),false);
+            const original=t.messages('D_DATA')[0].operationId;
+            assert.equal(t.pairs.flatMap(pair=>pair.replies).some(packet=>packet.operationId!==original&&packet.replayReady===true),false);
+            if(control==='wrongTarget'){
+                await clock(t,5000);await cue(t,'yt-page-data-updated');
+                assert.equal(t.h.injections.length,3);
+            }
             return {main:t.h.injections.length,successorRead:0};
         }
     }
@@ -215,6 +233,8 @@ async function crossTarget(shell,kind,corrected=false,control=null){
         assert.equal(t.h.injections.length,expected);
         if(lag){
             const child=t.messages('D_DATA').at(-1);
+            t.pairs[0].client.postMessage(child);await t.flush();
+            assert.equal(t.h.injections.length,3);
             const repeated={...child,operationId:'e'.repeat(32)};
             t.pairs[0].client.postMessage(repeated);await t.flush();await clock(t,3600);
             assert.equal(t.h.injections.length,3);

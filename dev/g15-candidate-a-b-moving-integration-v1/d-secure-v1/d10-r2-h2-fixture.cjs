@@ -153,4 +153,4 @@ async function verify(baseline,diagnostic,vocabulary){
     return {results,reporterFailure:'PASS',privacy:'PASS'};
 }
 
-module.exports={verify};
+module.exports={verify,successor};

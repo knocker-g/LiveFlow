@@ -15,7 +15,7 @@ function replayPayload(index,offsets, {delay=1000,seek=true}={}){
 async function scene(shell,{position=0,editContent,editWorker,configure}={}){
     let owner,auditPort,target=TARGET_A;
     const t=await setup(shell,{source:()=>target,editContent,editWorker,configure({h,realm}){
-        configure?.(h);
+        configure?.(h,realm);
         h.f.value(h.r.video).position=position;
         realm.captureFixtureOwner=(kind,value)=>{if(kind==="owner")owner=value;else auditPort=value;};
         // Capture the first returned Owner interface. Native facts, timers,
