@@ -13,6 +13,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10b2r2&&!options.d10b2r)throw Error('D10-B2-R2 requires D10-B2-R');
     if(options.d10c&&!options.d10b2r2)throw Error('D10-C requires D10-B2-R2');
     if(options.d10r1&&!options.d10c)throw Error('D10-R1 requires D10-C');
+    if(options.d10r2&&!options.d10r1)throw Error('D10-R2 requires D10-R1');
     const reader = (worker ? workerBase : lifecycle)(options);
     function edit(name, patches) {
         const id = 'src/' + (name.endsWith('.cjs')?name:name+'.js');
@@ -41,6 +42,7 @@ function createReader(options = {}, worker = false) {
         if(options.d10b2r2)require('./d10-b2-r2-overlay.cjs').applyWorker(edit);
         if(options.d10c)require('./d10-c2-c3-overlay.cjs').applyWorker(edit);
         if(options.d10r1)require('./d10-r1-overlay.cjs').applyWorker(edit);
+        if(options.d10r2)require('./d10-r2-overlay.cjs').applyWorker(edit);
         return reader;
     }
     edit('native-facts', [
@@ -718,6 +720,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10b2r2)require('./d10-b2-r2-overlay.cjs').applyContent(edit);
     if(options.d10c)require('./d10-c2-c3-overlay.cjs').applyContent(edit);
     if(options.d10r1)require('./d10-r1-overlay.cjs').applyContent(edit);
+    if(options.d10r2)require('./d10-r2-overlay.cjs').applyContent(edit);
     return reader;
 }
 

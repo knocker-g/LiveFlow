@@ -50,7 +50,7 @@ async function scene(shell,{position=0,editContent,editWorker,configure}={}){
             .map(([,stage,result,reason])=>[stage,result,reason]);
         serial=t.diagnostics.length;
         reports.push({label,phase:s.phase,control:s.replayPhase,reason:s.reason,accepted:s.accepted,
-            pending:s.pending,consumed:s.consumedAuthorities,recovery:s.recovery,lastReanchor:s.lastReanchor,
+            pending:s.pending,consumed:s.consumedAuthorities,recovery:s.recovery,lastReanchor:s.lastReanchor,seekEpoch:s.seekEpoch,
             attempts:s.attempts,auditProofs:auditPort.proofCoverage().audit,foreground:s.foregroundResult,scopeFault:s.pendingScopes?.collectorFault===true,
             coverageSpent:s.coverageEpisodeSpent,temporalReplaced:s.temporalReplaced,
             extracts:t.h.injections.length,reads:t.h.requests.map(req=>Object.hasOwn(JSON.parse(req.init.body),'currentPlayerState')?'REANCHOR':'ORDINARY'),

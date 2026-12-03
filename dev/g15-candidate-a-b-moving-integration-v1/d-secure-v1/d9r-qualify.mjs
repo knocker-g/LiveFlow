@@ -28,6 +28,7 @@ const b2Episodes = process.argv.includes('--d10-b2-r2');
 const modeTransition = process.argv.includes('--d10-c');
 const hostDiscrimination = process.argv.includes('--d10-r-discriminate');
 const r1 = process.argv.includes('--d10-r1');
+const r2 = process.argv.includes('--d10-r2');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -77,6 +78,7 @@ assert.ok(!qualifyD10 || modeTransition && chromium && fs.statSync(chromium).isF
 assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && !chromium,
     'D10-R discrimination requires the unmodified D10-C profile and no emission or browser');
 assert.ok(!r1 || hostDiscrimination, 'D10-R1 requires fixture-only D10-R qualification');
+assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -423,21 +425,29 @@ if(d10b0){
                     let observations, correction;
                     if(r1){
                         const fixedOptions={...options,d10r1:true};
-                        const fixedContent=d10Reader.createReader(fixedOptions);
-                        const fixedWorker=d10Reader.createReader(fixedOptions,true);
-                        const fixed={
-                            content:bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,fixedContent)),
-                            worker:bundle('src/worker-entry.js',id=>source(id,fixedWorker))
-                        };
+                        function compose(profile){
+                            const contentSource=d10Reader.createReader(profile),workerSource=d10Reader.createReader(profile,true);
+                            return {
+                                content:bundle('src/production-entry.js',id=>workerOnly.has(id)?original.read(id):source(id,contentSource)),
+                                worker:bundle('src/worker-entry.js',id=>source(id,workerSource))
+                            };
+                        }
+                        const r1Output=compose(fixedOptions);
+                        assert.equal(hash(r1Output.content.code),'a95f40ed655f2d2bb5b9c76881b2ded5a88e6ccaaff96646648131463cab878d');
+                        assert.equal(hash(r1Output.worker.code),'0323ca2b5ff98d4b69e0777da05cf680f1a01a49df15154f8a85326722e7925c');
+                        const fixed=r2?compose({...fixedOptions,d10r2:true}):r1Output;
                         correction=Object.fromEntries(Object.entries(fixed).map(([kind,compiled])=>{
-                            const before=output[kind];
+                            const before=(r2?r1Output:output)[kind];
                             const graph=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
                             assert.deepEqual(Object.keys(compiled.sources),Object.keys(before.sources));
                             assert.deepEqual(graph(compiled.code),graph(before.code));
                             return [kind,{modules:Object.keys(compiled.sources).length,sha256:hash(compiled.code),
                                 diff:Object.keys(compiled.sources).filter(id=>compiled.sources[id]!==before.sources[id])}];
                         }));
-                        assert.deepEqual(correction.content.diff.sort(),['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-reconcile.js']);
+                        assert.deepEqual(correction.content.diff.sort(),r2?[
+                            'src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-accounting.js','src/dev-d-client.js',
+                            'src/dev-d-reconcile.js','src/occurrence-provenance.js','src/ten-stage-collector.js'
+                        ]:['src/acquisition-owner.js','src/dev-b-authority.js','src/dev-d-reconcile.js']);
                         assert.deepEqual(correction.worker.diff,['src/dev-b-authority.js']);
                         const shell=adapter.exports({contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest});
                         const positiveRuns=[];
@@ -454,7 +464,15 @@ if(d10b0){
                             positiveRuns.push({run,faults});
                             return run;
                         };
-                        observations=await fixture.run(shell,{corrected:true});
+                        observations=await fixture.run(shell,{corrected:true,liveRetirement:r2});
+                        if(r2){
+                            const r2Fixture=require('./d10-r2-fixture.cjs');
+                            const priorShell=adapter.exports({contentCode:r1Output.content.code,workerCode:r1Output.worker.code,manifest});
+                            const priorSeek=await r2Fixture.independentSeeks(priorShell);
+                            observations.r2=await r2Fixture.run(shell);
+                            observations.r2.baselineAlignment=await r2Fixture.baselineAlignmentAlias(priorShell);
+                            assert.deepEqual(observations.r2.seek,priorSeek);
+                        }
                         const transition=require('./d10-c2-c3-fixture.cjs');
                         const pause=require('./d10-b1-cd3-p-fixture.cjs');
                         observations.sameId=await transition.positive(checkedShell);

@@ -408,9 +408,11 @@ async function seekAccounting(shell,kind){
         oldAuditFault:settled.proofFault,waited,extraRead:t.h.requests.length-pendingAt,...status};
 }
 
-async function run(shell,{corrected=false}={}){
+async function run(shell,{corrected=false,liveRetirement=false}={}){
     const spa={};
-    for(const kind of ['initial','lag','waitLive','waitReplay','lateValid','unknown','archiveToLive'])
+    const kinds=['initial','lag','waitLive','waitReplay','unknown','archiveToLive'];
+    if(!liveRetirement)kinds.push('lateValid');
+    for(const kind of kinds)
         spa[kind]=await crossTarget(shell,kind,corrected);
     const seekTokens={},seekSequence={},seekAlignment={};
     for(const kind of ['fresh','consumed','alias','ambiguous','oversized','absent','same'])
