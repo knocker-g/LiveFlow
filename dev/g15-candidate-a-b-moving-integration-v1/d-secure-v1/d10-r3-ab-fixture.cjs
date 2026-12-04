@@ -8,7 +8,7 @@ const {setup}=require('./d10-a1-test.cjs');
 const {runInNewContext}=require('node:vm');
 
 function observeConsumer(content){
-    const anchor="        function consume(kind, proof) {\n            if (blocked()) return false;";
+    const anchor="        function consume(kind, proof) {\n";
     assert.equal(content.split(anchor).length,2);
     const drain="    function drain(entry = 'BRIDGE_DRAIN') {";
     const publish='            origins.deliver(() => {';
@@ -17,7 +17,7 @@ function observeConsumer(content){
     return content.replace(anchor,()=>`        function consume(kind, proof) {
             if(kind==='temporal')globalThis.r3ObserveTemporal?.(busy,delivering,notifyingTemporal,notifyingTransition,
                 temporalProofs.get(proof)?.state,new Error().stack);
-            if (blocked()) return false;`)
+`)
         .replace(drain,drain+"\n        if(entry==='BRIDGE_DRAIN')globalThis.r3ObserveRuntime?.(ownerPort?.isProofDelivering(),hooks?.content.isProofDelivering(),new Error().stack);")
         .replace(publish,publish+"\n                globalThis.r3ObserveDelivery?.(origins.isDelivering());")
         .replace(consume,"const retiredTemporal=retirement.consume('temporal', proof);\n"+
@@ -215,13 +215,14 @@ function observeLegacy(content,{forceMissing=false}={}){
     return instrumented;
 }
 
-async function discriminate(shell,{backlog=false,deferred=false,capacity=false,conditional=false}={}){
-    const rows=[],temporal=[],drains=[],animations=[];
+async function discriminate(shell,{backlog=false,deferred=false,capacity=false,conditional=false,captureEffects=false}={}){
+    const rows=[],temporal=[],drains=[],animations=[],consumption=[];
     let force=false;
     const counts=()=>t.launches.filter(name=>name==='liveflow-danmaku').length;
     const t=await scene(shell,{configure(_h,realm){
         realm.r3Legacy=(...args)=>rows.push(args);
         realm.r3ForceMissing=()=>force;
+        if(captureEffects)realm.r3ObserveConsumption=(_proof,accepted,disposition)=>consumption.push([accepted,disposition]);
         realm.r3ObserveTemporal=(busy,delivering,notifyingTemporal,notifyingTransition,finality,stack)=>
             temporal.push({busy,delivering,notifyingTemporal,notifyingTransition,finality,
                 createRuntime:stack.includes('createRuntime'),drain:stack.includes('drain')});
@@ -279,8 +280,8 @@ async function discriminate(shell,{backlog=false,deferred=false,capacity=false,c
     return {conditional,initial,next,secondSeek,waitingNative,releasedNative:animations.filter(row=>row.settled).length,
         detachedNative:animations.filter(row=>row.settled&&!row.node.isConnected).length,finalAnimations:counts(),
         reads:t.h.requests.length,phase:history.phase,pending:history.pending,
-        firstFaults:t.diagnostics.filter(row=>row[1].endsWith('_FIRST_FAULT')).map(row=>row[3]),
-        rows,temporal,drains};
+        firstFaults:t.diagnostics.filter(row=>row[1].endsWith('_FIRST_FAULT')&&!row[1].startsWith('H2B_')).map(row=>row[3]),
+        ...(captureEffects?{consumption,reports:t.reports,localRead:JSON.parse(JSON.stringify(t.localRead()))}:{}),rows,temporal,drains};
 }
 
 function verifyDiscrimination(cases){

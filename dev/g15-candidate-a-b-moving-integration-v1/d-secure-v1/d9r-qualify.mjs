@@ -58,6 +58,9 @@ const qualifyD10R2 = emitD10R2 || verifyD10R2;
 const emitH2=process.argv.includes('--emit-d10-r2-h2');
 const verifyH2=process.argv.includes('--verify-existing-d10-r2-h2');
 const qualifyH2=emitH2||verifyH2;
+const emitH2B=process.argv.includes('--emit-d10-r2-h2b');
+const verifyH2B=process.argv.includes('--verify-existing-d10-r2-h2b');
+const h2b=process.argv.includes('--d10-r2-h2b')||emitH2B||verifyH2B;
 const emitQualifiedLifecycle = emitSourceLifecycle || emitCapacityWait || emitB1 || emitB1R;
 assert.ok(!d10a1 || b1r && ![emitPlus,emitRenderer,emitIdentity,emitQualifiedLifecycle].some(Boolean),
     'D10-A1 requires --b1r and cannot emit');
@@ -77,7 +80,7 @@ assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2].filter(Boolean).length <= 1,
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2,emitH2B,verifyH2B].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
@@ -92,6 +95,7 @@ assert.ok(!r1 || hostDiscrimination, 'D10-R1 requires fixture-only D10-R qualifi
 assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
 assert.ok(!h2||r2&&!qualifyD10R2&&!chromium,'H2 requires R2 and uses diagnostic fixtures only');
 assert.ok(!qualifyH2||h2,'H2 emission requires the H2 profile');
+assert.ok(!h2b||h2&&!qualifyH2&&!r3,'H2-B requires fixed R2 + H2 and its own emission profile');
 assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&!chromium,'R3 requires isolated R2 qualification');
 assert.ok(!r3b1||r3,'R3-B1 requires the fixed R3 composition');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
@@ -539,6 +543,12 @@ if(d10b0){
                                 content:emitter.d10r2Profile.content,worker:emitter.d10r2Profile.worker
                             });
                             const build=compose(h2Options);
+                            if(h2b){
+                                const qualify=require('./d10-r3-h2b-qualify.cjs').qualify;
+                                await qualify({compose,reader:d10Reader,options:h2Options,h2:build,root,artifactRoot,
+                                    endpoints,adapter,hash,verifyArtifact,verifyPreserved,preserved:{...preserved,d10:count},emitH2B,verifyH2B});
+                                process.exit(0);
+                            }
                             const overlay=require('./d10-r2-h2-overlay.cjs');
                             const pins={};
                             for(const kind of ['content','worker']){

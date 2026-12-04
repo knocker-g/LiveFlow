@@ -67,7 +67,7 @@ const cases={
     repeated:[independentSeeks,['H2_INTENT_QUEUED','H2_INTENT_REPLACED','H2_MOVING_HANDOFF']]
 };
 
-function observe(shell,{fails=false}={}){
+function observe(shell,{fails=false,stagePrefix='H2_'}={}){
     const logs=[],runs=[],messages=[];
     let exceptions=0;
     const wrapped=async options=>{
@@ -90,7 +90,7 @@ function observe(shell,{fails=false}={}){
             return Object.fromEntries(['log','info','warn','error'].map(level=>[level,(...entry)=>{
                 if(entry[0]==='LF_D1')logs.push(entry);
                 sink?.[level]?.(...entry);
-                if(fails&&entry[2]?.startsWith('H2_')){
+                if(fails&&entry[2]?.startsWith(stagePrefix)){
                     exceptions++;
                     throw Error('Synthetic console observer failure');
                 }
@@ -153,4 +153,4 @@ async function verify(baseline,diagnostic,vocabulary){
     return {results,reporterFailure:'PASS',privacy:'PASS'};
 }
 
-module.exports={verify,successor};
+module.exports={verify,successor,observe};

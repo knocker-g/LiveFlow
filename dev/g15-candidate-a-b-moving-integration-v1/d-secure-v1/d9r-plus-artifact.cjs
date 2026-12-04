@@ -49,11 +49,20 @@ const h2Profile = Object.freeze({
     priorAggregate: 'fb9181bff0297647eb6ad715ac5abe278d3cddd0a2ad5db2bf6afd01212dc6dd'
 });
 
+const h2bProfile = Object.freeze({
+    out: 'build/d-secure-v1-d10-r2-h2b-diagnostics-20261204',
+    name: 'LiveFlow D-SECURE-V1 D10-R2-H2B (Diagnostic only)',
+    baseline: 'e3fecdc5c9c93b3fabc43264a23375193b823ad5',
+    content: Object.freeze({modules: 42, sha256: 'a61a6b4609822be515fa66702a149a713e2d2dee271f9ecff1cff82e6218eb7a'}),
+    worker: h2Profile.worker,
+    priorAggregate: '25ca9830b3ebf1c074cf08ded79aaa88b5ac5ac9104c02a3447e3ff1daeeb8e5'
+});
+
 function emit({root, artifactRoot = root, targets, bundles, manifest, previousFiles, preserved,
     renderer = false, identity = false, sourceLifecycle = false, capacityWait = false, b1 = false, b1r = false, d10 = false,
-    d10r2 = false, d10h2 = false, verifyExisting = false}) {
-    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r, d10, d10r2, d10h2].filter(Boolean).length <= 1);
-    const profile = d10h2 ? h2Profile : d10r2 ? d10r2Profile : d10 ? d10Profile : b1r ? b1rProfile : b1 ? b1Profile : null;
+    d10r2 = false, d10h2 = false, d10h2b = false, verifyExisting = false}) {
+    assert.ok([renderer, identity, sourceLifecycle, capacityWait, b1, b1r, d10, d10r2, d10h2, d10h2b].filter(Boolean).length <= 1);
+    const profile = d10h2b ? h2bProfile : d10h2 ? h2Profile : d10r2 ? d10r2Profile : d10 ? d10Profile : b1r ? b1rProfile : b1 ? b1Profile : null;
     assert.ok(!verifyExisting || profile, 'Existing output requires a pinned profile');
     const variant = capacityWait ? 'capacity-wait' : sourceLifecycle ? 'source-lifecycle' : identity ? 'identity' : renderer ? 'renderer' : 'plus';
     const out = profile?.out ?? ('build/d-secure-v1-live-d9r-' + variant + (capacityWait || sourceLifecycle ? '-20261130' : '-20261129'));
@@ -66,7 +75,7 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
     const expected = profile ? {content: profile.content, worker: profile.worker} :
         {...approved, content: {modules: 42, sha256: contentHash}};
     assert.deepEqual(bundles, expected);
-    const priorCount = d10h2 ? 234 : d10r2 ? 221 : d10 ? 208 : b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
+    const priorCount = d10h2b ? 247 : d10h2 ? 234 : d10r2 ? 221 : d10 ? 208 : b1r ? 195 : b1 ? 182 : capacityWait ? 169 : sourceLifecycle ? 156 : identity ? 143 : renderer ? 130 : 117;
     assert.equal(Object.values(preserved).reduce((total, count) => total + count, 0), priorCount);
     const outputRoot = fs.realpathSync(artifactRoot);
     const destination = path.join(outputRoot, out);
@@ -113,14 +122,14 @@ function emit({root, artifactRoot = root, targets, bundles, manifest, previousFi
         assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]),
             ['dist/content.js', 'dist/worker.js', 'manifest.json']);
     }
-    if (d10r2 || d10h2) {
+    if (d10r2 || d10h2 || d10h2b) {
         assert.equal(hash(JSON.stringify(previousFiles)), profile.priorAggregate);
-        const previousDir = path.join(outputRoot, (d10h2 ? d10r2Profile : d10Profile).out);
+        const previousDir = path.join(outputRoot, (d10h2b ? h2Profile : d10h2 ? d10r2Profile : d10Profile).out);
         assert.deepEqual(JSON.parse(fs.readFileSync(path.join(previousDir, 'manifest.json'))), manifest);
-        assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]),
-            ['dist/content.js', 'dist/worker.js', 'manifest.json']);
+        const allowedDiff = d10h2b ? ['dist/content.js', 'manifest.json'] : ['dist/content.js', 'dist/worker.js', 'manifest.json'];
+        assert.deepEqual(Object.keys(files).filter(name => hash(files[name]) !== previousFiles[name]), allowedDiff);
         for (const name of Object.keys(files)) {
-            if (!['dist/content.js', 'dist/worker.js', 'manifest.json'].includes(name))
+            if (!allowedDiff.includes(name))
                 assert.ok(files[name].equals(fs.readFileSync(path.join(previousDir, name))), name);
         }
     }
