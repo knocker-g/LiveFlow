@@ -166,7 +166,7 @@ async function emittedRendererSmoke(shell, negativeShell = shell) {
     return result;
 }
 
-module.exports = {naturalSpa, emittedRendererSmoke};
+module.exports = {naturalSpa, emittedRendererSmoke, deniedSettlement};
 
 if (require.main === module) {
     const shell = createShell(require(process.argv.includes('--red') ? './d9r-plus-reader.cjs' : './d9r-renderer-reader.cjs'));

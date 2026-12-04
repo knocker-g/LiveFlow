@@ -417,4 +417,4 @@ async function rejectInvalidAlignment(contentCode, makeShell) {
     }
     return results;
 }
-module.exports={run,rejectInvalidAlignment,scene,aligned};
+module.exports={run,rejectInvalidAlignment,scene,aligned,interruption};

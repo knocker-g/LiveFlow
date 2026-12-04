@@ -222,7 +222,10 @@ async function discriminate(shell,{backlog=false,deferred=false,capacity=false,c
     const t=await scene(shell,{configure(_h,realm){
         realm.r3Legacy=(...args)=>rows.push(args);
         realm.r3ForceMissing=()=>force;
-        if(captureEffects)realm.r3ObserveConsumption=(_proof,accepted,disposition)=>consumption.push([accepted,disposition]);
+        const seen=new Set();
+        if(captureEffects)realm.r3ObserveConsumption=(proof,accepted,disposition)=>{
+            consumption.push([accepted,disposition,seen.has(proof)]);seen.add(proof);
+        };
         realm.r3ObserveTemporal=(busy,delivering,notifyingTemporal,notifyingTransition,finality,stack)=>
             temporal.push({busy,delivering,notifyingTemporal,notifyingTransition,finality,
                 createRuntime:stack.includes('createRuntime'),drain:stack.includes('drain')});

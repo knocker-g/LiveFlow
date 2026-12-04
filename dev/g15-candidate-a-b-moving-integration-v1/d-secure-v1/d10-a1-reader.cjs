@@ -16,6 +16,8 @@ function createReader(options = {}, worker = false) {
     if(options.d10r2&&!options.d10r1)throw Error('D10-R2 requires D10-R1');
     if(options.d10h2&&!options.d10r2)throw Error('D10-R2-H2 requires D10-R2');
     if(options.d10h2b&&!options.d10h2)throw Error('H2-B requires fixed R2 + H2');
+    if(options.d10r3b2Drain&&!options.d10r3b2)throw Error('R3-B2 drain requires R3-B2 presentation');
+    if(options.d10r3b2&&!options.d10r3)throw Error('R3-B2 requires R3-A');
     if(options.d10r3&&(!options.d10r2||options.d10h2))throw Error('D10-R3 composes over fixed R2');
     const reader = (worker ? workerBase : lifecycle)(options);
     function edit(name, patches) {
@@ -728,6 +730,8 @@ function createReader(options = {}, worker = false) {
     if(options.d10r2)require('./d10-r2-overlay.cjs').applyContent(edit);
     if(options.d10h2)require('./d10-r2-h2-overlay.cjs').applyContent(edit);
     if(options.d10h2b)require('./d10-r3-h2b-overlay.cjs').applyContent(edit);
+    if(options.d10r3b2)require('./d10-r3-b2-overlay.cjs').applyPresentation(edit);
+    if(options.d10r3b2Drain)require('./d10-r3-b2-overlay.cjs').applyDrain(edit);
     if(options.d10r3)require('./d10-r3-a-overlay.cjs').applyContent(edit);
     return reader;
 }

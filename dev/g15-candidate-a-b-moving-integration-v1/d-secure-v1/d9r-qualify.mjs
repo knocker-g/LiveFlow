@@ -32,6 +32,7 @@ const r2 = process.argv.includes('--d10-r2');
 const h2 = process.argv.includes('--d10-r2-h2');
 const r3 = process.argv.includes('--d10-r3-ab');
 const r3b1 = process.argv.includes('--d10-r3-b1');
+const r3b2 = process.argv.includes('--d10-r3-b2');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -98,6 +99,7 @@ assert.ok(!qualifyH2||h2,'H2 emission requires the H2 profile');
 assert.ok(!h2b||h2&&!qualifyH2&&!r3,'H2-B requires fixed R2 + H2 and its own emission profile');
 assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&!chromium,'R3 requires isolated R2 qualification');
 assert.ok(!r3b1||r3,'R3-B1 requires the fixed R3 composition');
+assert.ok(!r3b2||r3&&!r3b1,'R3-B2 requires the isolated R3-A composition');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -491,6 +493,62 @@ if(d10b0){
                             };
                             verifyPrior();
                             const input={contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest};
+                            if(r3b2){
+                                const b2=require('./d10-r3-b2-fixture.cjs');
+                                const red=compose({...fixedOptions,d10r2:true,d10h2:true,d10h2b:true});
+                                const previousH2B={out:'build/d-secure-v1-d10-r2-h2b-diagnostics-20261204',files:Object.fromEntries([
+                                    ...read('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d10-r3-h2b-diagnostics-evidence.md')
+                                        .toString().matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)
+                                ].map(([,name,digest])=>[name,digest]))};
+                                const h2bPin='5286d48568b073e1be9fad3e7047a7d009cd543ece13ab4acddd2418e5d79b9f';
+                                assert.equal(verifyArtifact(previousH2B,h2bPin),13);
+                                assert.equal(hash(red.content.code),previousH2B.files['dist/content.js']);
+                                assert.equal(hash(red.worker.code),previousH2B.files['dist/worker.js']);
+                                const shell=adapter.exports({contentCode:b2.instrument(red.content.code),workerCode:red.worker.code,manifest});
+                                const before=await b2.pauseBeforeSeek(shell);
+                                assert.ok(before.faults.some(([stage,why])=>stage==='H2B_SCOPE_FIRST_FAULT'&&why==='REMOVAL_OBSERVER_MISMATCH'));
+                                const options={...fixedOptions,d10r2:true,d10r3:true};
+                                const reference=compose(options), fixedB2=compose({...options,d10r3b2:true});
+                                assert.equal(hash(reference.content.code),'610003bc933851c65a31e3fc7f17cdb90d6e22a5b3a00e364f52170c065f3d48');
+                                assert.equal(hash(reference.worker.code),'fd51a8684b3d3bfb8e2e013ec233975afb1890dc2e76cd070c7c01386c0faa1c');
+                                assert.equal(fixedB2.worker.code,reference.worker.code);
+                                const contentDiff=Object.keys(fixedB2.content.sources).filter(name=>fixedB2.content.sources[name]!==reference.content.sources[name]);
+                                assert.deepEqual(contentDiff,['src/private-pending-scope.js']);
+                                const drainage=compose({...options,d10r3b2:true,d10r3b2Drain:true});
+                                const conditional=build=>b2.conditionalDrain({contentCode:build.content.code,workerCode:build.worker.code,manifest},adapter);
+                                const drainRed=await conditional(fixedB2), drainGreen=await conditional(drainage);
+                                assert.ok(drainRed.faults.includes('RETIREMENT_TEMPORAL'));
+                                assert.ok(drainRed.temporal.some(row=>row.delivering&&row.createRuntime&&row.finality==='FINAL_DELIVERED'));
+                                assert.deepEqual(drainGreen.legacy,drainRed.legacy);
+                                assert.equal(drainRed.temporalEntries.at(-1),'BRIDGE_DRAIN');
+                                assert.equal(drainGreen.temporalEntries.at(-1),'DEFERRED_DRAIN');
+                                assert.equal(drainGreen.temporal.length,drainRed.temporal.length);
+                                assert.ok(drainGreen.temporal.every(row=>!row.delivering&&row.finality==='FINAL_DELIVERED'));
+                                assert.ok(drainGreen.consumption.every(([accepted,,duplicate])=>accepted&&!duplicate));
+                                assert.deepEqual(drainGreen.auditsConsumed.map(row=>row.state),['FINAL_DELIVERED','FINAL_DELIVERED']);
+                                assert.equal(drainGreen.auditsConsumed.at(-1).entry,'DEFERRED_DRAIN');
+                                assert.equal(drainGreen.auditsConsumed.length,drainGreen.auditProofs);
+                                assert.equal(drainGreen.localRead.counts.DEFERRED_DRAIN,0);
+                                assert.ok(!drainGreen.faults.includes('RETIREMENT_TEMPORAL')&&drainGreen.faults.includes('CONTENT_PROOF_MISSING'));
+                                const controls=await b2.scopeControls(adapter.exports({contentCode:b2.instrument(fixedB2.content.code,{controls:true}),workerCode:fixedB2.worker.code,manifest}));
+                                assert.equal(drainage.worker.code,reference.worker.code);
+                                const integratedDiff=Object.keys(drainage.content.sources).filter(name=>drainage.content.sources[name]!==reference.content.sources[name]).sort();
+                                assert.deepEqual(integratedDiff,['src/acquisition-owner.js','src/private-pending-scope.js','src/production-content.js']);
+                                const links=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                                for (const side of ['content','worker']) {
+                                    assert.deepEqual(links(drainage[side].code),links(reference[side].code));
+                                }
+                                const integrated={contentCode:drainage.content.code,workerCode:drainage.worker.code,manifest};
+                                const integratedShell=adapter.exports({...integrated,contentCode:b2.instrument(integrated.contentCode)});
+                                const after=await b2.pauseBeforeSeek(integratedShell,{corrected:true});
+                                const geometry=await b2.pauseBeforeSeek(integratedShell,{corrected:true,geometry:true});
+                                const regression=await b2.regress(adapter.exports(integrated));
+                                assert.equal(verifyArtifact(previousH2B,h2bPin),13);
+                                verifyPrior();
+                                console.log(JSON.stringify({before,after,geometry,contentDiff,integratedDiff,drainRed,drainGreen,controls,regression,
+                                    preservedOutputs:260,contentSha256:hash(drainage.content.code),workerSha256:hash(drainage.worker.code)}));
+                                process.exit(0);
+                            }
                             if(r3b1){
                                 const r3a=compose({...fixedOptions,d10r2:true,d10r3:true});
                                 const pins={content:'610003bc933851c65a31e3fc7f17cdb90d6e22a5b3a00e364f52170c065f3d48',
