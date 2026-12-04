@@ -33,6 +33,7 @@ const h2 = process.argv.includes('--d10-r2-h2');
 const r3 = process.argv.includes('--d10-r3-ab');
 const r3b1 = process.argv.includes('--d10-r3-b1');
 const r3b2 = process.argv.includes('--d10-r3-b2');
+const r4d0 = process.argv.includes('--d10-r4-d0');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -103,6 +104,7 @@ assert.ok(!h2b||h2&&!qualifyH2&&!r3,'H2-B requires fixed R2 + H2 and its own emi
 assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&(!chromium||qualifyD10R3),'R3 requires isolated R2 qualification');
 assert.ok(!r3b1||r3,'R3-B1 requires the fixed R3 composition');
 assert.ok(!r3b2||r3&&!r3b1,'R3-B2 requires the isolated R3-A composition');
+assert.ok(!r4d0||verifyD10R3&&!chromium,'R4-D0 uses verified R3 disk bytes in fixture-only mode');
 assert.ok(!qualifyD10R3||r3b2&&(!emitD10R3||chromium)&&(!chromium||fs.statSync(chromium).isFile()),
     'R3 packaging requires final R3-B2 composition and isolated Chromium on emission');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
@@ -531,7 +533,8 @@ if(d10b0){
                                 const artifact=emitter.emit({root,artifactRoot,targets:integrated,bundles,manifest:priorManifest,
                                     previousFiles:prior.d10r2.files,preserved:preservedR3,d10r3:true,verifyExisting:verifyD10R3});
                                 const {contentCode,workerCode,manifest:diskManifest}=artifact.built;
-                                const smoke=await b2.verifyIntegratedDisk(artifact.built,adapter,endpoints);
+                                const smoke=r4d0?await require('./d10-r4-d0-fixture.cjs').run(artifact.built,adapter):
+                                    await b2.verifyIntegratedDisk(artifact.built,adapter,endpoints);
                                 let browser,browserFailure;
                                 if(chromium){
                                     try{
