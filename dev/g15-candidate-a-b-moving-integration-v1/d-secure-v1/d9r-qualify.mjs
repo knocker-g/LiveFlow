@@ -56,6 +56,9 @@ const qualifyD10 = emitD10 || verifyD10;
 const emitD10R2 = process.argv.includes('--emit-d10-r2-integrated');
 const verifyD10R2 = process.argv.includes('--verify-existing-d10-r2-integrated');
 const qualifyD10R2 = emitD10R2 || verifyD10R2;
+const emitD10R3 = process.argv.includes('--emit-d10-r3-integrated');
+const verifyD10R3 = process.argv.includes('--verify-existing-d10-r3-integrated');
+const qualifyD10R3 = emitD10R3 || verifyD10R3;
 const emitH2=process.argv.includes('--emit-d10-r2-h2');
 const verifyH2=process.argv.includes('--verify-existing-d10-r2-h2');
 const qualifyH2=emitH2||verifyH2;
@@ -81,14 +84,14 @@ assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2,emitH2B,verifyH2B].filter(Boolean).length <= 1,
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2,emitH2B,verifyH2B,emitD10R3,verifyD10R3].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
 const chromium = process.env.LIVEFLOW_ISOLATED_CHROMIUM;
 assert.ok(!qualifyD10 || modeTransition && chromium && fs.statSync(chromium).isFile(),
     'D10 artifact qualification requires --d10-c and the isolated Chromium executable');
-assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && (!chromium || qualifyD10R2),
+assert.ok(!hostDiscrimination || modeTransition && !qualifyD10 && (!chromium || qualifyD10R2 || qualifyD10R3),
     'D10-R requires D10-C and only the pinned R2 packaging profile can launch Chromium');
 assert.ok(!qualifyD10R2 || r2 && chromium && fs.statSync(chromium).isFile(),
     'R2 packaging requires the final R2 composition and the isolated Chromium executable');
@@ -97,9 +100,11 @@ assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
 assert.ok(!h2||r2&&!qualifyD10R2&&!chromium,'H2 requires R2 and uses diagnostic fixtures only');
 assert.ok(!qualifyH2||h2,'H2 emission requires the H2 profile');
 assert.ok(!h2b||h2&&!qualifyH2&&!r3,'H2-B requires fixed R2 + H2 and its own emission profile');
-assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&!chromium,'R3 requires isolated R2 qualification');
+assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&(!chromium||qualifyD10R3),'R3 requires isolated R2 qualification');
 assert.ok(!r3b1||r3,'R3-B1 requires the fixed R3 composition');
 assert.ok(!r3b2||r3&&!r3b1,'R3-B2 requires the isolated R3-A composition');
+assert.ok(!qualifyD10R3||r3b2&&(!emitD10R3||chromium)&&(!chromium||fs.statSync(chromium).isFile()),
+    'R3 packaging requires final R3-B2 composition and isolated Chromium on emission');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -493,6 +498,58 @@ if(d10b0){
                             };
                             verifyPrior();
                             const input={contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest};
+                            if(qualifyD10R3){
+                                const b2=require('./d10-r3-b2-fixture.cjs');
+                                const h2bFiles=Object.fromEntries([
+                                    ...read('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d10-r3-h2b-diagnostics-evidence.md')
+                                        .toString().matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)
+                                ].map(([,name,digest])=>[name,digest]));
+                                const h2b={out:'build/d-secure-v1-d10-r2-h2b-diagnostics-20261204', files:h2bFiles};
+                                const h2bPin='5286d48568b073e1be9fad3e7047a7d009cd543ece13ab4acddd2418e5d79b9f';
+                                assert.equal(verifyArtifact(h2b,h2bPin),13);
+                                const profile=emitter.d10r3Profile;
+                                const r3a=compose({...fixedOptions,d10r2:true,d10r3:true});
+                                assert.equal(hash(r3a.content.code),'610003bc933851c65a31e3fc7f17cdb90d6e22a5b3a00e364f52170c065f3d48');
+                                assert.equal(hash(r3a.worker.code),profile.worker.sha256);
+                                const integrated=compose({...fixedOptions,d10r2:true,d10r3:true,d10r3b2:true,d10r3b2Drain:true});
+                                const bundles={};
+                                const graph=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                                for(const [side,compiled] of Object.entries(integrated)){
+                                    assert.deepEqual(graph(compiled.code),graph(fixed[side].code));
+                                    assert.deepEqual(Object.keys(compiled.sources),Object.keys(fixed[side].sources));
+                                    bundles[side]={modules:Object.keys(compiled.sources).length,sha256:hash(compiled.code)};
+                                    assert.deepEqual(bundles[side],profile[side]);
+                                    assert.doesNotMatch(compiled.code,/H2_REPLAY_TERMINAL|H2_TARGET_RELATION|H2B_|capacityFixture|r3ForceMissing|b2Removal|r3Observe/);
+                                }
+                                assert.equal(integrated.worker.code,r3a.worker.code);
+                                const endpointsFrom=build=>[...new Set(Object.values(build).flatMap(({code})=>
+                                    [...code.matchAll(/\/youtubei\/v1\/[a-z_/]+\?prettyPrint=false/g)].map(row=>row[0])))].sort();
+                                assert.deepEqual(endpointsFrom(integrated),endpointsFrom(fixed));
+                                const priorManifest=JSON.parse(readArtifact(prior.d10r2.out+'/manifest.json'));
+                                const preservedR3={...preserved,d10:count,d10r2:13,h2:13,h2b:13};
+                                assert.equal(Object.keys(preservedR3).length,20);
+                                const artifact=emitter.emit({root,artifactRoot,targets:integrated,bundles,manifest:priorManifest,
+                                    previousFiles:prior.d10r2.files,preserved:preservedR3,d10r3:true,verifyExisting:verifyD10R3});
+                                const {contentCode,workerCode,manifest:diskManifest}=artifact.built;
+                                const smoke=await b2.verifyIntegratedDisk(artifact.built,adapter,endpoints);
+                                let browser,browserFailure;
+                                if(chromium){
+                                    try{
+                                        browser=await require('./d9r-capacity-integration-verify.cjs').verifyChromium({
+                                            chromium,mode:'target-d10-r3-integrated',built:{content:contentCode,worker:workerCode,manifest:diskManifest}
+                                        });
+                                        assert.deepEqual(browser.artifactInput,{content:profile.content.sha256,worker:profile.worker.sha256});
+                                    }catch(error){
+                                        browserFailure=String(typeof error.actual==='string'?error.actual:error.message).split('\n')[0].slice(0,300);
+                                    }
+                                }
+                                artifact.readback();
+                                verifyPrior();
+                                assert.equal(verifyArtifact(h2b,h2bPin),13);
+                                console.log(JSON.stringify({artifact:artifact.evidence,bundles,smoke,browser,browserFailure,
+                                    verifyExisting:verifyD10R3,preserved:preservedR3}));
+                                process.exit(browserFailure?1:0);
+                            }
                             if(r3b2){
                                 const b2=require('./d10-r3-b2-fixture.cjs');
                                 const red=compose({...fixedOptions,d10r2:true,d10h2:true,d10h2b:true});

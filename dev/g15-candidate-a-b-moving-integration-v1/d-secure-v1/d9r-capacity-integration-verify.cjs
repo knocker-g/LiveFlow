@@ -9,7 +9,7 @@ const {runChromium} = require('./d9r-renderer-receipt-browser-verify.cjs');
 const targetModes = ['target-late', 'target-first', 'target-third', 'target-b1', 'target-b1-top',
     'target-b1-no-opportunity', 'target-b1-failed'];
 const b1rModes = ['target-b1r', 'target-b1r-top', 'target-b1r-no-opportunity', 'target-b1r-failed'];
-const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p','target-d10-b1-cd3-p2','target-d10-c','target-d10-r2-integrated'];
+const archiveModes=['target-d10-replay','target-d10-retire','target-d10-b0-rate','target-d10-b1-alignment','target-d10-b1-cd1','target-d10-b1-cd2','target-d10-b1-cd3-ab','target-d10-b1-cd3-ab-r','target-d10-b1-cd3-p','target-d10-b1-cd3-p2','target-d10-c','target-d10-r2-integrated','target-d10-r3-integrated'];
 function pinned(artifact, name, expected) {
     const bytes = fs.readFileSync(path.join(artifact, 'dist', name + '.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
@@ -31,8 +31,9 @@ assert.ok(!mode.startsWith('target-b1') || built || approved, 'B1 requires B1 bu
 const worker = built?.worker ?? pinned(artifact, 'worker', approved?.worker.sha256 ?? 'e2cb69c0b700ffba204c4da2ed56136270f0e0c37e1d1fd082345622f75d3156');
 let content = built?.content ?? pinned(artifact, 'content', approved?.content.sha256 ?? '4b58fd2dab51c3004276432d72d7cf9da3529d33c85b4e59f2998cf86e8affec');
 const artifactInput = {content: digest(content), worker: digest(worker)};
-if(mode==='target-d10-r2-integrated'){
-    const pinned=require('./d9r-plus-artifact.cjs').d10r2Profile;
+if(['target-d10-r2-integrated','target-d10-r3-integrated'].includes(mode)){
+    const profiles=require('./d9r-plus-artifact.cjs');
+    const pinned=mode==='target-d10-r3-integrated'?profiles.d10r3Profile:profiles.d10r2Profile;
     assert.deepEqual(artifactInput,{content:pinned.content.sha256,worker:pinned.worker.sha256});
     assert.equal(built.manifest.name,pinned.name);
 }
@@ -51,6 +52,11 @@ watch("if (proof) registry.observeRenderer(proof); } } });",
     "if (proof) { globalThis.capacityFixture.recordReceipt(hooks.renderer.recognizeProof(proof), event, entry, registry, prepared, collector, proof); registry.observeRenderer(proof); } } } });");
 watch("const event = registry.itemSource.recognize(value)?.event;",
     "const event = registry.itemSource.recognize(value)?.event; globalThis.capacityFixture.recordEvent(event);");
+if (mode === 'target-d10-r3-integrated') {
+    watch('if (handle && contentHandoff.registerBatch(handle)) contentHandoff.processRegisteredBatch(handle, productLease);\n            else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);',
+        'if (handle && contentHandoff.registerBatch(handle)) { globalThis.capacityFixture.recordR3Batch(messages); contentHandoff.processRegisteredBatch(handle, productLease); }\n            else { globalThis.capacityFixture.r3Legacy++; contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease); }');
+    watch('    function observe(event) {\n        if (event.type', '    function observe(event) {\n        if (event.type === "PENDING_OWNER_REMOVED") globalThis.capacityFixture.r3Removals++;\n        if (event.type');
+}
 if (mode === 'reserve-fail') {
     watch('if (!overlayCore.reserveLaneSpan(state.laneStates, anchorIndex, laneSpan, reservation)) {',
         'if (true) {');
@@ -98,6 +104,7 @@ function setup(manifest, mode, createDiagnostics) {
     const targetCase = mode.startsWith('target-');
     const modeTransition = mode === 'target-d10-c';
     const integratedR2 = mode === 'target-d10-r2-integrated';
+    const integratedR3 = mode === 'target-d10-r3-integrated';
     const rateCase = mode === 'target-d10-b0-rate';
     const alignmentCase = mode === 'target-d10-b1-alignment';
     const seekContinuity = mode === 'target-d10-b1-cd3-p';
@@ -106,7 +113,7 @@ function setup(manifest, mode, createDiagnostics) {
     const readbackCase = independentReadback || mode === 'target-d10-b1-cd3-ab';
     const drainCase = readbackCase || mode === 'target-d10-b1-cd2';
     const pauseCase = drainCase || excludedPause || mode === 'target-d10-b1-cd1';
-    let archive = pauseCase || alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
+    let archive = integratedR3 || pauseCase || alignmentCase || mode === 'target-d10-replay' || mode === 'target-d10-retire' || rateCase;
     const diagnostics = createDiagnostics();
     const control = createDiagnostics();
     for (let i = 0; i < 240; i++) control.record('LF_D1', 'CONTENT', 'FIXTURE_NORMAL', 'PASS', 'NONE');
@@ -128,10 +135,10 @@ function setup(manifest, mode, createDiagnostics) {
     Object.defineProperty(Document.prototype, 'URL', {configurable: true, get: url});
     for (const [name, value] of Object.entries({readyState: 4, ended: false, seeking: false, paused: false, currentTime: 1})) {
         Object.defineProperty(HTMLMediaElement.prototype, name, {configurable: true, get() {
-            if ((alignmentCase || rateCase || seekContinuity || integratedR2) && name === 'currentTime') return mediaPosition;
-            if((seekContinuity||integratedR2)&&name==='seeking')return mediaSeeking;
+            if ((alignmentCase || rateCase || seekContinuity || integratedR2 || integratedR3) && name === 'currentTime') return mediaPosition;
+            if((seekContinuity||integratedR2||integratedR3)&&name==='seeking')return mediaSeeking;
             if(modeTransition&&name==='ended')return mediaEnded;
-            if (pauseCase && name === 'paused') return mediaPaused;
+            if ((pauseCase||integratedR3) && name === 'paused') return mediaPaused;
             return name === 'readyState' ? mediaReady : value;
         }});
     }
@@ -158,7 +165,24 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.rateAnimations = [];
     }
     if (alignmentCase) fixture.alignmentReads = [];
-    if (pauseCase) {
+    if(integratedR3){
+        fixture.r3Expected='A:0';
+        fixture.r3SeekOffsets=[];
+        fixture.r3Admissions=[];
+        fixture.r3Begins=[];
+        fixture.r3Registered=fixture.r3Legacy=fixture.r3Removals=fixture.r3StaleAnimations=fixture.r3StaleBatches=fixture.r3Public=0;
+        fixture.recordR3Batch=messages=>{
+            fixture.r3Registered++;
+            if(messages.some(message=>!message.message?.startsWith('R3:'+fixture.r3Expected+':')))fixture.r3StaleBatches++;
+        };
+        const postMessage=window.postMessage;
+        window.postMessage=function(message,...args){
+            if(message?.source==='liveflow-content-script'||message?.source==='liveflow-page-state')fixture.r3Public++;
+            return Reflect.apply(postMessage,this,[message,...args]);
+        };
+        fixture.r3Advance=()=>video.dispatchEvent(new Event('timeupdate',{bubbles:true}));
+    }
+    if (pauseCase||integratedR3) {
         fixture.pauseOperations = [];
         fixture.pauseAnimations = [];
         if(excludedPause)fixture.reanchors=0;
@@ -167,15 +191,16 @@ function setup(manifest, mode, createDiagnostics) {
             video.dispatchEvent(new Event(value?'pause':'playing',{bubbles:true}));
         };
     }
-    if(seekContinuity||integratedR2){
+    if(seekContinuity||integratedR2||integratedR3){
         fixture.reanchors=0;
-        fixture.beginSeek=()=>{
+        fixture.beginSeek=(position=10)=>{
+            if(integratedR3)fixture.r3Expected='B:'+position;
             mediaSeeking=true;
             mediaPaused=false;
             video.dispatchEvent(new Event('seeking',{bubbles:true}));
         };
-        fixture.finishSeek=()=>{
-            mediaPosition=10;
+        fixture.finishSeek=(position=10)=>{
+            mediaPosition=position;
             mediaSeeking=false;
             video.dispatchEvent(new Event('seeked',{bubbles:true}));
         };
@@ -272,7 +297,10 @@ function setup(manifest, mode, createDiagnostics) {
                                 packet.transitionFrom===fixture.initialData?.operationId;
                         }
                     }
-                    if((modeTransition||integratedR2)&&packet.kind==='D_SOURCE_ADMITTED')fixture.admitted.push(packet.mode);
+                    if((modeTransition||integratedR2||integratedR3)&&packet.kind==='D_SOURCE_ADMITTED')fixture.admitted.push(packet.mode);
+                    if(integratedR3&&packet.kind==='D_SOURCE_ADMITTED')fixture.r3Admissions.push(packet.generation);
+                    if(integratedR3&&packet.kind==='D_ACCOUNT'&&packet.action==='BEGIN')
+                        fixture.r3Begins.push({generation:packet.generation,operation:packet.operation,current:fixture.r3Admissions.at(-1)});
                     if(excludedPause&&packet.kind==='D_ACCOUNT'){
                         if(packet.action==='BEGIN'&&packet.operation.endsWith(':READ:2'))
                             fixture.withholdBegin=packet.requestId;
@@ -304,7 +332,7 @@ function setup(manifest, mode, createDiagnostics) {
                     fixture.successorAfterRetirement=diagnostics.snapshot().reasons.includes('RETIREMENT_COMPLETED');
                 if (target === 'BBBBBBBBBBB') {
                     fixture.successorData++;
-                    if (mode.startsWith('target-b1r') && fixture.successorData === 2)
+                    if ((mode.startsWith('target-b1r')||integratedR3) && fixture.successorData === 2)
                         fixture.recoveryDelayVerified = performance.now() - lagResultSentAt >= 2000;
                     fixture.successorAfterRetirement = diagnostics.snapshot().reasons.includes('RETIREMENT_COMPLETED');
                     fixture.sourceUpdatedAtExtraction = fixture.mainTarget === target;
@@ -330,7 +358,7 @@ function setup(manifest, mode, createDiagnostics) {
         };
     }
     hydrateSource(target);
-    if(modeTransition||integratedR2){
+    if(modeTransition||integratedR2||integratedR3){
         fixture.transitionIds=new Set();
         fixture.admitted=[];
         fixture.modeAnimations=[];
@@ -356,7 +384,7 @@ function setup(manifest, mode, createDiagnostics) {
         }
         target = 'BBBBBBBBBBB';
         if(integratedR2)archive=true;
-        if (mode !== 'target-late' && !mode.startsWith('target-b1'))
+        if (!integratedR3 && mode !== 'target-late' && !mode.startsWith('target-b1'))
             hydrateSource(mode === 'target-third' ? 'CCCCCCCCCCC' : target);
         if (mode === 'target-first') mediaReady = 1;
         window.dispatchEvent(new Event('yt-page-data-updated'));
@@ -402,7 +430,7 @@ function setup(manifest, mode, createDiagnostics) {
         if (url !== endpoint ||
             init.method !== 'POST' || init.credentials !== 'omit') throw Error('FIXTURE_UNEXPECTED_FETCH');
         fixture.reads++;
-        if(modeTransition||integratedR2)fixture.readModes.push(archive?'REPLAY':'LIVE');
+        if(modeTransition||integratedR2||integratedR3)fixture.readModes.push(archive?'REPLAY':'LIVE');
         let reanchor=false;
         if(seekContinuity||excludedPause||integratedR2){
             const body=JSON.parse(init.body);
@@ -423,6 +451,33 @@ function setup(manifest, mode, createDiagnostics) {
             });
         }
         if (target === 'BBBBBBBBBBB') fixture.successorReads++;
+        if(integratedR3){
+            const body=JSON.parse(init.body);
+            const isSeek=Object.hasOwn(body,'currentPlayerState');
+            if(isSeek){
+                const offset=body.currentPlayerState.playerOffsetMs;
+                fixture.r3SeekOffsets.push(offset);
+                if(offset!==mediaPosition*1000) throw Error('R3 unexpected Seek offset');
+            }
+            const timeline=(target==='BBBBBBBBBBB'?'B':'A')+':'+(mediaPosition===1?0:mediaPosition);
+            const admissionRead=target==='BBBBBBBBBBB'?fixture.successorReads===1:fixture.reads===1;
+            const sequential=!isSeek&&!admissionRead&&timeline==='B:5'&&fixture.r3AllowSequential&&!fixture.r3Sequential;
+            if(sequential)fixture.r3Sequential=true;
+            const count=admissionRead?(timeline==='B:0'?24:1):isSeek||sequential?1:0;
+            const item=(index,offset)=>({replayChatItemAction:{videoOffsetTimeMsec:String(offset),actions:[
+                {addChatItemAction:{item:{liveChatTextMessageRenderer:{
+                    id:'r3-'+fixture.reads+'-'+index,
+                    message:{runs:[{text:'R3:'+timeline+':'+(sequential?'SEQ':'CURRENT')}]}
+                }}}}
+            ]}});
+            const actions=Array.from({length:count},(_,i)=>item(i,mediaPosition*1000));
+            if(count&&!sequential)actions.push(item(count,mediaPosition*1000+3000));
+            const continuations=[{liveChatReplayContinuationData:{
+                continuation:'r3-next-'+fixture.reads,timeUntilLastMessageMsec:1000
+            }}];
+            if(count)continuations.push({playerSeekContinuationData:{continuation:'r3-seek-'+fixture.reads}});
+            return new Response(JSON.stringify({continuationContents:{liveChatContinuation:{actions,continuations}}}));
+        }
         const count = modeTransition||integratedR2||target === 'BBBBBBBBBBB' ? 1 : targetCase ? (reanchor || fixture.reads === 1 || pauseCase && fixture.reads === 2 ? 1 : 0) : fixture.wait ? 0 : 28;
         const actions = Array.from({length: count}, (_, i) => ({
             addChatItemAction: {item: {liveChatTextMessageRenderer: {
@@ -482,7 +537,13 @@ function setup(manifest, mode, createDiagnostics) {
         fixture.selected++;
         const animation = attempt.record && renderer.activeDanmaku.get(attempt.record.identity.token)?.animation;
         if (result.status === 'rendered' && animation instanceof Animation) {
-            if(modeTransition||integratedR2)fixture.modeAnimations.push({animation,renderer});
+            if(integratedR3){
+                const text=animation.effect.target.textContent;
+                const match=text.match(/R3:([AB]:\d+):(SEQ|CURRENT)/);
+                const timeline=match?.[1];
+                if(timeline!==fixture.r3Expected)fixture.r3StaleAnimations++;
+                fixture.modeAnimations.push({animation,renderer,timeline,sequential:match?.[2]==='SEQ'});
+            } else if(modeTransition||integratedR2)fixture.modeAnimations.push({animation,renderer});
             if (rateCase) fixture.rateAnimations.push(animation);
             if (pauseCase) fixture.pauseAnimations.push(animation);
             if (renderer === fixture.oldRenderer) fixture.oldEffects++;
@@ -513,6 +574,7 @@ function setup(manifest, mode, createDiagnostics) {
             event.type === 'LAUNCH_REJECTED') fixture.wait.rejected = true;
     };
     fixture.recordReceipt = (receipt, event, entry, registry, prepared, collector, proof) => {
+        if(integratedR3)fixture.r3Queue=registry.pendingRuntime.queue;
         if (mode === 'reserve-fail' && !fixture.resultFault && receipt?.created) {
             fixture.resultFault = {state: receipt.state, status: receipt.status, native: prepared.status().native};
         }
@@ -565,6 +627,64 @@ async function scenario() {
                 const before=animation.currentTime,transform=getComputedStyle(node).transform;
                 await until(()=>node.isConnected&&animation.currentTime>before&&
                     getComputedStyle(node).transform!==transform,750,'WAAPI did not move');
+        }
+        if(f.mode==='target-d10-r3-integrated'){
+            const check=(value,message)=>{if(!value)throw Error(message);};
+            const rowFor=timeline=>f.modeAnimations.find(row=>row.timeline===timeline);
+            const moving=async(timeline)=>{
+                await until(()=>Boolean(rowFor(timeline)),4500,'R3 animation absent '+timeline);
+                await progressing(rowFor(timeline));
+                return rowFor(timeline).animation.effect.target;
+            };
+            const oldNode=await moving('A:0');
+            f.r3Expected='B:0';
+            await f.navigate();
+            await until(()=>f.lagDisposition,4500,'R3 exact predecessor lag disposition absent');
+            check(f.initialPayloadDiscarded&&f.successorAfterRetirement,'R3 predecessor was not retired before DATA');
+            check(!oldNode.isConnected&&f.successorAdmissions===undefined&&f.successorReads===0&&f.successorData===1,
+                'R3 initial lag produced a premature effect');
+            f.hydrateSilently();
+            f.wake(true);
+            let node=await moving('B:0');
+            check(f.recoveryDelayVerified&&f.successorData===2&&f.successorAdmissions===1,'R3 recovery binding');
+            await until(()=>f.r3Queue?.snapshot().length>0,1000,'R3 nonempty Scheduler pending absent');
+            const pendingBefore=f.r3Queue.snapshot().length;
+            const clearBefore=f.r3Removals;
+            f.setPaused(true);
+            await until(()=>!node.isConnected&&f.r3Removals>clearBefore,1500,'R3 pause removal absent');
+            check(f.r3Queue.snapshot().length===0,'R3 stale pending after pause');
+            const seeks=[];
+            for(const position of [15,27,5]){
+                const previous=node;
+                if(previous.isConnected){
+                    f.setPaused(true);
+                    await until(()=>!previous.isConnected,1500,'R3 previous animation not detached on pause');
+                }
+                f.beginSeek(position);
+                await sleep(45);
+                f.finishSeek(position);
+                node=await moving('B:'+position);
+                check(!previous.isConnected,'R3 old animation not detached');
+                seeks.push(position);
+            }
+            f.r3AllowSequential=true;
+            f.r3Advance();
+            await until(()=>f.modeAnimations.some(row=>row.timeline==='B:5'&&row.sequential),4500,'R3 sequential continuity absent');
+            await progressing(f.modeAnimations.find(row=>row.timeline==='B:5'&&row.sequential));
+            await sleep(120);
+            const beginIds=new Set(f.r3Begins.map(row=>row.operation));
+            document.body.dataset.summary=JSON.stringify({spaMoving:true,seekMoving:seeks,continuity:true,
+                extracts:f.extracts,successorData:f.successorData,successorOperations:f.successorOperations,
+                successorAdmissions:f.successorAdmissions,exactLag:f.lagDisposition&&f.initialPayloadDiscarded,
+                delayVerified:f.recoveryDelayVerified,retiredFirst:f.successorAfterRetirement,oldNodeDetached:!oldNode.isConnected,
+                pendingBefore,pauseRemoved:f.r3Removals>clearBefore,
+                readCount:f.reads,readModes:f.readModes,reanchors:f.r3SeekOffsets,
+                admitted:f.admitted,readAuthority:f.r3Begins.length===f.reads&&beginIds.size===f.reads&&
+                    f.r3Begins.every(row=>row.generation===row.current&&row.operation.startsWith(row.generation+':READ:')),
+                staleAnimations:f.r3StaleAnimations,staleBatches:f.r3StaleBatches,legacy:f.r3Legacy,registered:f.r3Registered,
+                publicMain:f.r3Public,firstFaultCount:f.diagnostics.snapshot().firstFaultCount});
+            document.body.dataset.result='PASS';
+            return;
         }
         if(f.mode==='target-d10-r2-integrated'){
             await until(()=>f.completeDispatched&&f.modeAnimations.length===1,5000,'Live animation or second READ absent');
@@ -861,6 +981,18 @@ function assertFirstFaultFree(diagnostic) {
 }
 
 function verify(result, mode) {
+    if(mode==='target-d10-r3-integrated'){
+        for(const key of ['spaMoving','continuity','exactLag','delayVerified','retiredFirst','oldNodeDetached','pauseRemoved','readAuthority'])
+            assert.equal(result[key],true,key);
+        assert.deepEqual(result.seekMoving,[15,27,5]);
+        assert.deepEqual(result.reanchors,[15000,27000,5000]);
+        assert.deepEqual(result.admitted,['replay','replay']);
+        assert.deepEqual([result.extracts,result.successorData,result.successorOperations,result.successorAdmissions],[3,2,2,1]);
+        assert.ok(result.pendingBefore>0&&result.registered>=6);
+        assert.ok(result.readCount>=6&&result.readModes.every(mode=>mode==='REPLAY'));
+        assert.deepEqual([result.staleAnimations,result.staleBatches,result.legacy,result.publicMain,result.firstFaultCount],[0,0,0,0,0]);
+        return result;
+    }
     if(mode==='target-d10-r2-integrated'){
         assert.deepEqual(result,{spaMoving:true,seekMoving:true,dataHeld:true,readModes:['LIVE','LIVE','REPLAY','REPLAY'],
             admitted:['live','replay'],extracts:2,reanchors:1,exactSeek:true,retiredFirst:true,

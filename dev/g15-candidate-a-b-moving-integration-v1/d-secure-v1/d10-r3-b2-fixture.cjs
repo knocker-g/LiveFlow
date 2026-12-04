@@ -277,4 +277,35 @@ async function regress(shell) {
     return results;
 }
 
-module.exports = {instrument,pauseBeforeSeek,scopeControls,conditionalDrain,regress};
+async function verifyIntegratedDisk(built,adapter,endpoints) {
+    assert.equal(built.contentCode.match(/D_REMOTE_IMAGES_DISABLED/g)?.length,3);
+    assert.match(built.contentCode,/devDenyImages:\s*privateBridge\?\.devIsSuccessor === true/);
+    const checked = bundle => {
+        const shell=adapter.exports(bundle);
+        return async options=>{
+            const t=await shell(options);
+            const flush=t.flush;
+            t.flush=async (...args)=>{
+                const result=await flush(...args);
+                assert.equal(t.publications.length,0);
+                for (const {url,init} of t.h.requests) {
+                    assert.ok(endpoints.includes(url));
+                    assert.equal(init.method,'POST');
+                    assert.equal(init.credentials,'omit');
+                }
+                return result;
+            };
+            return t;
+        };
+    };
+    const shell=checked(built);
+    const archiveRecovery=await crossTarget(shell,'lag',true,null,{fromReplay:true,toReplay:true});
+    assert.deepEqual([archiveRecovery.data,archiveRecovery.main,archiveRecovery.read,archiveRecovery.animation],[3,3,2,2]);
+    const seek=await pauseBeforeSeek(checked({...built,contentCode:instrument(built.contentCode)}),{corrected:true});
+    const unknown=await crossTarget(shell,'unknown',true);
+    assert.equal(unknown.classification,'GENUINE_UNKNOWN');
+    assert.equal(unknown.retired,false);
+    return {archiveRecovery,seek,unknown};
+}
+
+module.exports = {instrument,pauseBeforeSeek,scopeControls,conditionalDrain,regress,verifyIntegratedDisk};
