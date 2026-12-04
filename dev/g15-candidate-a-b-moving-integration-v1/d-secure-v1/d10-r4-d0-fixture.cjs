@@ -3,48 +3,50 @@
 const assert = require('node:assert/strict');
 const {scene,interruption} = require('./d10-b0-fixture.cjs');
 
-function instrument(content) {
+function instrument(content,{predicates=true}={}) {
     let code=content;
     const patch=(before,after)=>{
         assert.equal(code.split(before).length,2,before);
         code=code.replace(before,()=>after);
     };
-    // Record outcomes as the real checks evaluate them. Do not re-query the
-    // DOM, resample Navigation, or resolve any receipt a second time.
-    patch("if(snapshot){snapshot.readiness=ad?'AD_WAIT':!ready?'MEDIA_NOT_READY':'MEDIA_READY';snapshot.nativeEnded=ended;}",
-        "if(snapshot){snapshot.readiness=ad?'AD_WAIT':!ready?'MEDIA_NOT_READY':'MEDIA_READY';snapshot.nativeEnded=ended;\n"+
-        "    globalThis.r4Record('SOURCE',snapshot.readiness);}");
-    patch("if(count!==1){reason=top?", "if(count!==1){globalThis.r4Record('CANDIDATE_'+(top?'WATCH':isVideo?'VIDEO':'PLAYER'),count===0?'ZERO':'MULTIPLE');reason=top?");
-    patch("}catch{return {state:'UNKNOWN',reason};}",
-        "}catch{globalThis.r4Record('SOURCE_UNKNOWN',reason);return {state:'UNKNOWN',reason};}");
-    patch("if(v?.mode==='replay'&&!replayCurrent(v))return false;",
-        "if(v?.mode==='replay'&&!globalThis.r4Result('ASSOCIATION',replayCurrent(v)))return false;");
-    patch("return ['READY','WAIT'].includes(s.state)&&['document','watch','player','video','targetId'].every(k=>s.value[k]===v[k]);}",
-        "return globalThis.r4Result('CURRENT', ['READY','WAIT'].includes(s.state))&&"+
-        "['document','watch','player','video','targetId'].every(k=>globalThis.r4Result('REFERENCE_'+k,s.value[k]===v[k]));}");
-    patch("if(active&&!sameTargetTransition&&activeNavigation===navigationState&&authority.current(active)){",
-        "if(active&&!globalThis.r4Result('MODE_TRANSITION',Boolean(sameTargetTransition))&&"+
-        "globalThis.r4Result('NAVIGATION',activeNavigation===navigationState)&&"+
-        "globalThis.r4Result('RECONCILER_CURRENT',authority.current(active))){");
-    patch("scope?.channel()===data.channel&&scope.current();",
-        "globalThis.r4Result('RECEIPT_PORT',scope?.channel()===data.channel)&&globalThis.r4Result('RECEIPT_NAVIGATION',scope.current());");
-    patch("return !v.revoked&&data?.replayReady===true&&data.used===true&&data.channel?.closed===false&&",
-        "return globalThis.r4Result('RECEIPT_NOT_REVOKED',!v.revoked)&&"+
-        "globalThis.r4Result('RECEIPT_READY',data?.replayReady===true)&&globalThis.r4Result('RECEIPT_USED',data.used===true)&&"+
-        "globalThis.r4Result('RECEIPT_PORT_OPEN',data.channel?.closed===false)&&");
-    patch("if(active){coordinator=retirement(active);",
-        "if(active){globalThis.r4Record('RETIREMENT_START','ACTIVE_FENCE_FAILED');coordinator=retirement(active);");
-    patch("const exit=coordinator.evaluate();receipt=exit.receipt;",
-        "const exit=coordinator.evaluate();receipt=exit.receipt;globalThis.r4Record('FULL_L1',receipt?'RECEIPT':exit.reason);");
-    patch("if(candidateAttempt.finished){",
-        "if(candidateAttempt.finished){globalThis.r4Record('ATTEMPT',candidateAttempt.stage);");
-    patch("        if (phase === 'TERMINAL') return false;\n        if(['CURRENTNESS_INVALID','CANCELLED','READ_INVALIDATED'].includes(code))",
-        "        if (phase === 'TERMINAL') return false;\n        globalThis.r4Record('OWNER_TERMINAL', code);\n        if(['CURRENTNESS_INVALID','CANCELLED','READ_INVALIDATED'].includes(code))");
-    patch("try { f = readFacts(); } catch { terminal('CURRENTNESS_INVALID'); return null; }",
-        "try { f = readFacts(); } catch { globalThis.r4Record('OWNER_FACTS','READ_FACTS_THROW'); terminal('CURRENTNESS_INVALID'); return null; }");
-    patch("function retire(c){const v=candidates.get(c);if(v){v.live=false;revokeAdmission(c);}}",
-        "function retire(c){const v=candidates.get(c);if(v){globalThis.r4Record('CANDIDATE_LIVE_CLEARED','FENCED');v.live=false;revokeAdmission(c);}}");
-    patch("report('GENERATION','PASS','RETIREMENT_COMPLETED',active);", "globalThis.r4Record('RETIREMENT_COMPLETE','AFTER_LOCAL_TRANSPORT');report('GENERATION','PASS','RETIREMENT_COMPLETED',active);");
+    if(predicates){
+        // Record outcomes as the real checks evaluate them. Do not re-query the
+        // DOM, resample Navigation, or resolve any receipt a second time.
+        patch("if(snapshot){snapshot.readiness=ad?'AD_WAIT':!ready?'MEDIA_NOT_READY':'MEDIA_READY';snapshot.nativeEnded=ended;}",
+            "if(snapshot){snapshot.readiness=ad?'AD_WAIT':!ready?'MEDIA_NOT_READY':'MEDIA_READY';snapshot.nativeEnded=ended;\n"+
+            "    globalThis.r4Record('SOURCE',snapshot.readiness);}");
+        patch("if(count!==1){reason=top?", "if(count!==1){globalThis.r4Record('CANDIDATE_'+(top?'WATCH':isVideo?'VIDEO':'PLAYER'),count===0?'ZERO':'MULTIPLE');reason=top?");
+        patch("}catch{return {state:'UNKNOWN',reason};}",
+            "}catch{globalThis.r4Record('SOURCE_UNKNOWN',reason);return {state:'UNKNOWN',reason};}");
+        patch("if(v?.mode==='replay'&&!replayCurrent(v))return false;",
+            "if(v?.mode==='replay'&&!globalThis.r4Result('ASSOCIATION',replayCurrent(v)))return false;");
+        patch("return ['READY','WAIT'].includes(s.state)&&['document','watch','player','video','targetId'].every(k=>s.value[k]===v[k]);}",
+            "return globalThis.r4Result('CURRENT', ['READY','WAIT'].includes(s.state))&&"+
+            "['document','watch','player','video','targetId'].every(k=>globalThis.r4Result('REFERENCE_'+k,s.value[k]===v[k]));}");
+        patch("if(active&&!sameTargetTransition&&activeNavigation===navigationState&&authority.current(active)){",
+            "if(active&&!globalThis.r4Result('MODE_TRANSITION',Boolean(sameTargetTransition))&&"+
+            "globalThis.r4Result('NAVIGATION',activeNavigation===navigationState)&&"+
+            "globalThis.r4Result('RECONCILER_CURRENT',authority.current(active))){");
+        patch("scope?.channel()===data.channel&&scope.current();",
+            "globalThis.r4Result('RECEIPT_PORT',scope?.channel()===data.channel)&&globalThis.r4Result('RECEIPT_NAVIGATION',scope.current());");
+        patch("return !v.revoked&&data?.replayReady===true&&data.used===true&&data.channel?.closed===false&&",
+            "return globalThis.r4Result('RECEIPT_NOT_REVOKED',!v.revoked)&&"+
+            "globalThis.r4Result('RECEIPT_READY',data?.replayReady===true)&&globalThis.r4Result('RECEIPT_USED',data.used===true)&&"+
+            "globalThis.r4Result('RECEIPT_PORT_OPEN',data.channel?.closed===false)&&");
+        patch("if(active){coordinator=retirement(active);",
+            "if(active){globalThis.r4Record('RETIREMENT_START','ACTIVE_FENCE_FAILED');coordinator=retirement(active);");
+        patch("const exit=coordinator.evaluate();receipt=exit.receipt;",
+            "const exit=coordinator.evaluate();receipt=exit.receipt;globalThis.r4Record('FULL_L1',receipt?'RECEIPT':exit.reason);");
+        patch("if(candidateAttempt.finished){",
+            "if(candidateAttempt.finished){globalThis.r4Record('ATTEMPT',candidateAttempt.stage);");
+        patch("        if (phase === 'TERMINAL') return false;\n        if(['CURRENTNESS_INVALID','CANCELLED','READ_INVALIDATED'].includes(code))",
+            "        if (phase === 'TERMINAL') return false;\n        globalThis.r4Record('OWNER_TERMINAL', code);\n        if(['CURRENTNESS_INVALID','CANCELLED','READ_INVALIDATED'].includes(code))");
+        patch("try { f = readFacts(); } catch { terminal('CURRENTNESS_INVALID'); return null; }",
+            "try { f = readFacts(); } catch { globalThis.r4Record('OWNER_FACTS','READ_FACTS_THROW'); terminal('CURRENTNESS_INVALID'); return null; }");
+        patch("function retire(c){const v=candidates.get(c);if(v){v.live=false;revokeAdmission(c);}}",
+            "function retire(c){const v=candidates.get(c);if(v){globalThis.r4Record('CANDIDATE_LIVE_CLEARED','FENCED');v.live=false;revokeAdmission(c);}}");
+        patch("report('GENERATION','PASS','RETIREMENT_COMPLETED',active);", "globalThis.r4Record('RETIREMENT_COMPLETE','AFTER_LOCAL_TRANSPORT');report('GENERATION','PASS','RETIREMENT_COMPLETED',active);");
+    }
     patch("onBatch(messages, scope, handle, pendingOwner, productLease) {\n            if (handle",
         "onBatch(messages, scope, handle, pendingOwner, productLease) {\n            globalThis.r4Batch(messages);\n            if (handle");
     return code;
@@ -115,7 +117,7 @@ function report(t,w,steps) {
     const spent=t.diagnostics.some(row=>row[3]==='ATTEMPT_ALREADY_USED');
     const revokes=t.messages('D_SOURCE_REVOKED').length;
     const relevantReasons=new Set(['AD_WAIT','MEDIA_NOT_READY','RETIREMENT_COMPLETED','WAIT_MEDIA','MEDIA_READY','ATTEMPT_ALREADY_USED']);
-    const logChain=t.diagnostics.map(row=>row[3]).filter(reason=>relevantReasons.has(reason));
+    const logChain=t.diagnostics.filter(row=>!row[1].startsWith('R4_H1_')&&relevantReasons.has(row[3])).map(row=>row[3]);
     const relevant=new Set(['SOURCE','SOURCE_UNKNOWN','CURRENT','ASSOCIATION','NAVIGATION','RECONCILER_CURRENT',
         'REFERENCE_document','REFERENCE_watch','REFERENCE_player','REFERENCE_video','REFERENCE_targetId',
         'RECEIPT_PORT','RECEIPT_PORT_OPEN','RECEIPT_NAVIGATION','RECEIPT_NOT_REVOKED','RECEIPT_READY','RECEIPT_USED',
@@ -126,6 +128,7 @@ function report(t,w,steps) {
     const firstInvalid=observations.find(([,kind,result])=>kind==='SOURCE_UNKNOWN'||kind==='OWNER_FACTS'||
         result===false&&/^(CURRENT|REFERENCE_|ASSOCIATION|NAVIGATION|RECEIPT_|RECONCILER_CURRENT)/.test(kind));
     return {steps,counts:counts(t),health,readRows,dataRows,logChain,revokes,ports:t.pairs.length,spent,publications:t.publications.length,
+        nativeReads:t.h.f.counts(),
         stale:w.stale(),retirement:t.diagnostics.some(row=>row[3]==='RETIREMENT_COMPLETED'),
         firstInvalid:firstInvalid??null,firstTerminal:w.terminals[0]??null,observations};
 }
@@ -209,8 +212,38 @@ async function playback(shell,{durations,gap=false,pause=false,variation,navigat
     return result;
 }
 
-async function run(built,adapter) {
-    const shell=adapter.exports({...built,contentCode:instrument(built.contentCode)});
+const gaps={
+    watch:{node:t=>t.h.f.document,selector:'ytd-watch-flexy',selected:()=>[]},
+    player:{node:t=>t.h.f.watch,selector:'#movie_player, .html5-video-player',selected:()=>[]},
+    video:{node:t=>t.h.r.player,selector:'video.html5-main-video, video',selected:()=>[]},
+    multiple:{node:t=>t.h.f.watch,selector:'#movie_player, .html5-video-player',
+        selected:(t,original)=>[...original,new t.realm.Element({document:t.h.f.document})]},
+    replacement:{node:t=>t.h.r.player,selector:'video.html5-main-video, video',selected(t){
+        const video=new t.realm.HTMLMediaElement({...t.video});
+        const parent=t.h.f.value(t.h.r.player);
+        parent.children=[...parent.children,video];
+        return [video];
+    }}
+};
+
+function queryProbe(shell,kind,probe){
+    return playback(shell,{durations:[2000],gap:true,async variation(t,w,time){
+        const parent=t.h.f.value(probe.node(t)), original=parent.queries[probe.selector];
+        const children=parent.children;
+        assert.equal(original.length,1);
+        parent.queries[probe.selector]=probe.selected(t,original);
+        w.mark(kind.toUpperCase()+'_PROBE');
+        await t.tick(time,'canplay');
+        parent.queries[probe.selector]=original;
+        parent.children=children;
+        w.mark(kind.toUpperCase()+'_SAME_REFS_RESTORED');
+        await t.tick(time+10,'canplay');
+    }});
+}
+
+async function run(built,adapter,{predicates=true,watchOnly=false}={}) {
+    const shell=adapter.exports({...built,contentCode:instrument(built.contentCode,{predicates})});
+    if(watchOnly)return queryProbe(shell,'watch',gaps.watch);
     const results={
         short:await playback(shell,{durations:[2000]}),
         long:await playback(shell,{durations:[120000]}),
@@ -219,33 +252,9 @@ async function run(built,adapter) {
         readiness:await playback(shell,{durations:[2000],gap:true})
     };
     if(!Object.values(results).some(row=>row.retirement&&row.spent)){
-        const gaps={
-            watch:{node:t=>t.h.f.document,selector:'ytd-watch-flexy',selected:()=>[]},
-            player:{node:t=>t.h.f.watch,selector:'#movie_player, .html5-video-player',selected:()=>[]},
-            video:{node:t=>t.h.r.player,selector:'video.html5-main-video, video',selected:()=>[]},
-            multiple:{node:t=>t.h.f.watch,selector:'#movie_player, .html5-video-player',
-                selected:(t,original)=>[...original,new t.realm.Element({document:t.h.f.document})]},
-            replacement:{node:t=>t.h.r.player,selector:'video.html5-main-video, video',selected(t){
-                const video=new t.realm.HTMLMediaElement({...t.video});
-                const parent=t.h.f.value(t.h.r.player);
-                parent.children=[...parent.children,video];
-                return [video];
-            }}
-        };
         const boundary={};
         for(const [kind,probe] of Object.entries(gaps)){
-            boundary[kind]=await playback(shell,{durations:[2000],gap:true,async variation(t,w,time){
-                const parent=t.h.f.value(probe.node(t)), original=parent.queries[probe.selector];
-                const children=parent.children;
-                assert.equal(original.length,1);
-                parent.queries[probe.selector]=probe.selected(t,original);
-                w.mark(kind.toUpperCase()+'_PROBE');
-                await t.tick(time,'canplay');
-                parent.queries[probe.selector]=original;
-                parent.children=children;
-                w.mark(kind.toUpperCase()+'_SAME_REFS_RESTORED');
-                await t.tick(time+10,'canplay');
-            }});
+            boundary[kind]=await queryProbe(shell,kind,probe);
         }
         boundary.port=await playback(shell,{durations:[2000],gap:true,async variation(t,w,time){
             w.mark('PORT_DISCONNECT');
@@ -262,7 +271,7 @@ async function run(built,adapter) {
     const existing=await interruption(adapter.exports(built),'ad','dispatched',true,false,true);
     results.dispatchedControl=existing;
     results.dispatchedDeadline=await dispatchedDeadline(shell);
-    assertDiscrimination(results);
+    if(predicates)assertDiscrimination(results);
     return results;
 }
 

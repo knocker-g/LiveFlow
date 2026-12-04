@@ -34,6 +34,9 @@ const r3 = process.argv.includes('--d10-r3-ab');
 const r3b1 = process.argv.includes('--d10-r3-b1');
 const r3b2 = process.argv.includes('--d10-r3-b2');
 const r4d0 = process.argv.includes('--d10-r4-d0');
+const emitR4H1=process.argv.includes('--emit-d10-r4-h1');
+const verifyR4H1=process.argv.includes('--verify-existing-d10-r4-h1');
+const r4h1=process.argv.includes('--d10-r4-h1')||emitR4H1||verifyR4H1;
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -85,7 +88,7 @@ assert.ok(!cd1 || d10b1ab, 'D10-B1-CD1 requires D10-B1-AB');
 assert.ok(!d10b1ab || d10b0, 'D10-B1-AB requires the B0 qualification harness');
 assert.ok(!d10b0 || d10a1r, 'D10-B0 requires the D10-A1-R profile');
 assert.ok(!b1r || b1 && !emitB1, 'B1-R requires B1 and cannot use the B1 emission profile');
-assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2,emitH2B,verifyH2B,emitD10R3,verifyD10R3].filter(Boolean).length <= 1,
+assert.ok([emitPlus, emitRenderer, emitIdentity, emitSourceLifecycle, emitCapacityWait, emitB1, emitB1R, emitD10, verifyD10, emitD10R2, verifyD10R2,emitH2,verifyH2,emitH2B,verifyH2B,emitD10R3,verifyD10R3,emitR4H1,verifyR4H1].filter(Boolean).length <= 1,
     'Select one emission profile');
 assert.ok(!b1 || sourceLifecycle && recovery && !emitPlus && !emitRenderer && !emitIdentity && !emitSourceLifecycle && !emitCapacityWait,
     'B1 cannot use an earlier emission profile');
@@ -104,6 +107,7 @@ assert.ok(!h2b||h2&&!qualifyH2&&!r3,'H2-B requires fixed R2 + H2 and its own emi
 assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&(!chromium||qualifyD10R3),'R3 requires isolated R2 qualification');
 assert.ok(!r3b1||r3,'R3-B1 requires the fixed R3 composition');
 assert.ok(!r3b2||r3&&!r3b1,'R3-B2 requires the isolated R3-A composition');
+assert.ok(!r4h1||r3b2&&!qualifyD10R3&&!r4d0&&!chromium,'H1 requires fixed R3, independent emission and no Chromium');
 assert.ok(!r4d0||verifyD10R3&&!chromium,'R4-D0 uses verified R3 disk bytes in fixture-only mode');
 assert.ok(!qualifyD10R3||r3b2&&(!emitD10R3||chromium)&&(!chromium||fs.statSync(chromium).isFile()),
     'R3 packaging requires final R3-B2 composition and isolated Chromium on emission');
@@ -500,7 +504,7 @@ if(d10b0){
                             };
                             verifyPrior();
                             const input={contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest};
-                            if(qualifyD10R3){
+                            if(qualifyD10R3||r4h1){
                                 const b2=require('./d10-r3-b2-fixture.cjs');
                                 const h2bFiles=Object.fromEntries([
                                     ...read('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d10-r3-h2b-diagnostics-evidence.md')
@@ -530,6 +534,59 @@ if(d10b0){
                                 const priorManifest=JSON.parse(readArtifact(prior.d10r2.out+'/manifest.json'));
                                 const preservedR3={...preserved,d10:count,d10r2:13,h2:13,h2b:13};
                                 assert.equal(Object.keys(preservedR3).length,20);
+                                if(r4h1){
+                                    const r3Files=Object.fromEntries([
+                                        ...read('dev/g15-candidate-a-b-moving-integration-v1/d-secure-v1/d10-r3-integrated-build-evidence.md')
+                                            .toString().matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)
+                                    ].map(([,name,digest])=>[name,digest]));
+                                    const profile=emitter.r4h1Profile, base={out:emitter.d10r3Profile.out,files:r3Files};
+                                    assert.equal(verifyArtifact(base,profile.priorAggregate),13);
+                                    const r3Options={...fixedOptions,d10r2:true,d10r3:true,d10r3b2:true,d10r3b2Drain:true};
+                                    const h1Options={...r3Options,d10r4h1:true};
+                                    const qualified=compose(h1Options);
+                                    assert.equal(qualified.worker.code,integrated.worker.code);
+                                    assert.deepEqual(qualified.worker.sources,integrated.worker.sources);
+                                    assert.deepEqual(graph(qualified.content.code),graph(integrated.content.code));
+                                    assert.deepEqual(Object.keys(qualified.content.sources),Object.keys(integrated.content.sources));
+                                    assert.deepEqual(endpointsFrom(qualified),endpointsFrom(integrated));
+                                    const overlay=require('./d10-r4-h1-overlay.cjs'), patches=new Map();
+                                    overlay.applyContent((name,changes)=>patches.set('src/'+name+'.js',changes));
+                                    const sourceDiff=Object.keys(qualified.content.sources).filter(name=>qualified.content.sources[name]!==integrated.content.sources[name]).sort();
+                                    assert.deepEqual(sourceDiff,[...patches.keys()].sort());
+                                    const r3Reader=d10Reader.createReader(r3Options), h1Reader=d10Reader.createReader(h1Options);
+                                    for(const [name,changes] of patches){
+                                        let source=h1Reader.read(name);
+                                        for(const [from,to] of changes.slice().reverse()){
+                                            assert.equal(source.split(to).length,2,name+': '+from);
+                                            source=source.replace(to,()=>from);
+                                        }
+                                        assert.equal(source,r3Reader.read(name).replaceAll('\r\n','\n'),name);
+                                    }
+                                    assert.doesNotMatch(qualified.content.code,/H2_REPLAY_TERMINAL|H2_TARGET_RELATION|H2B_|globalThis\.r4|capacityFixture|r3ForceMissing|captureFixtureOwner/);
+                                    assert.equal(qualified.content.code.match(/D_REMOTE_IMAGES_DISABLED/g)?.length,3);
+                                    assert.match(qualified.content.code,/devDenyImages:\s*privateBridge\?\.devIsSuccessor === true/);
+                                    const pinned=Object.fromEntries(Object.entries(qualified).map(([side,item])=>
+                                        [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                    assert.deepEqual(pinned,{content:profile.content,worker:profile.worker});
+                                    const originalManifest=JSON.parse(readArtifact(base.out+'/manifest.json'));
+                                    const reference={contentCode:readArtifact(base.out+'/dist/content.js').toString('utf8'),
+                                        workerCode:readArtifact(base.out+'/dist/worker.js').toString('utf8'),manifest:originalManifest};
+                                    assert.equal(reference.contentCode,integrated.content.code);
+                                    assert.equal(reference.workerCode,qualified.worker.code);
+                                    const preservation={...preservedR3,r3:13};
+                                    const output=emitR4H1||verifyR4H1?emitter.emit({root,artifactRoot,targets:qualified,bundles:pinned,
+                                        manifest:originalManifest,previousFiles:r3Files,preserved:preservation,
+                                        r4h1:true,verifyExisting:verifyR4H1}):null;
+                                    const tested=output?.built??{contentCode:qualified.content.code,workerCode:qualified.worker.code,manifest:originalManifest};
+                                    const observation=!verifyR4H1?await require('./d10-r4-h1-fixture.cjs').verify(reference,tested,adapter,endpoints):undefined;
+                                    output?.readback();
+                                    verifyPrior();
+                                    assert.equal(verifyArtifact(h2b,h2bPin),13);
+                                    assert.equal(verifyArtifact(base,profile.priorAggregate),13);
+                                    console.log(JSON.stringify({pinned,sourceDiff,preservation,artifact:output?.evidence,observation,
+                                        verifyExisting:verifyR4H1}));
+                                    process.exit(0);
+                                }
                                 const artifact=emitter.emit({root,artifactRoot,targets:integrated,bundles,manifest:priorManifest,
                                     previousFiles:prior.d10r2.files,preserved:preservedR3,d10r3:true,verifyExisting:verifyD10R3});
                                 const {contentCode,workerCode,manifest:diskManifest}=artifact.built;
