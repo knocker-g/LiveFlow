@@ -31,6 +31,7 @@ const r1 = process.argv.includes('--d10-r1');
 const r2 = process.argv.includes('--d10-r2');
 const h2 = process.argv.includes('--d10-r2-h2');
 const r3 = process.argv.includes('--d10-r3-ab');
+const r3b1 = process.argv.includes('--d10-r3-b1');
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
 const options = {b2: true, measure: true, diagnostics: true, b1};
 const recovery = process.argv.includes('--recovery');
@@ -92,6 +93,7 @@ assert.ok(!r2 || r1, 'D10-R2 requires fixture-only D10-R1 qualification');
 assert.ok(!h2||r2&&!qualifyD10R2&&!chromium,'H2 requires R2 and uses diagnostic fixtures only');
 assert.ok(!qualifyH2||h2,'H2 emission requires the H2 profile');
 assert.ok(!r3||r2&&!h2&&!qualifyD10R2&&!chromium,'R3 requires isolated R2 qualification');
+assert.ok(!r3b1||r3,'R3-B1 requires the fixed R3 composition');
 assert.ok(!emitB1 || b1 && chromium && fs.statSync(chromium).isFile(),
     'B1 emission requires --b1 and the isolated Chromium executable');
 assert.ok(!emitB1R || b1r && chromium && fs.statSync(chromium).isFile(),
@@ -485,6 +487,27 @@ if(d10b0){
                             };
                             verifyPrior();
                             const input={contentCode:fixed.content.code,workerCode:fixed.worker.code,manifest};
+                            if(r3b1){
+                                const r3a=compose({...fixedOptions,d10r2:true,d10r3:true});
+                                const pins={content:'610003bc933851c65a31e3fc7f17cdb90d6e22a5b3a00e364f52170c065f3d48',
+                                    worker:'fd51a8684b3d3bfb8e2e013ec233975afb1890dc2e76cd070c7c01386c0faa1c'};
+                                for(const [side,expected] of Object.entries(pins))assert.equal(hash(r3a[side].code),expected);
+                                const witness=(contentCode,workerCode,forceMissing=false)=>adapter.exports({
+                                    contentCode:test.observeLegacy(contentCode,{forceMissing}),workerCode,manifest
+                                });
+                                const baseline=witness(input.contentCode,input.workerCode);
+                                const cases={registered:await test.discriminate(baseline),
+                                    backlog:await test.discriminate(baseline,{backlog:true}),
+                                    deferred:await test.discriminate(baseline,{backlog:true,deferred:true}),
+                                    capacity:await test.discriminate(baseline,{capacity:true}),
+                                    conditional:await test.discriminate(witness(input.contentCode,input.workerCode,true),{conditional:true}),
+                                    r3aControl:await test.discriminate(witness(r3a.content.code,r3a.worker.code))};
+                                assert.deepEqual(cases.r3aControl,cases.registered);
+                                test.verifyDiscrimination(cases);
+                                verifyPrior();
+                                console.log(JSON.stringify({pins,cases}));
+                                process.exit(0);
+                            }
                             const witness=adapter.exports({...input,contentCode:test.observeConsumer(input.contentCode)});
                             const observe=await test.seekConflict(witness);
                             const withResize=await test.seekConflict(witness,{resize:true});

@@ -5,6 +5,7 @@ const {scene}=require('./d10-b0-fixture.cjs');
 const {crossTarget}=require('./d10-r-discrimination-fixture.cjs');
 const {successor}=require('./d10-r2-h2-fixture.cjs');
 const {setup}=require('./d10-a1-test.cjs');
+const {runInNewContext}=require('node:vm');
 
 function observeConsumer(content){
     const anchor="        function consume(kind, proof) {\n            if (blocked()) return false;";
@@ -133,4 +134,185 @@ async function unadmitted(shell){
     return {main:t.h.injections.length,successorRead:0};
 }
 
-module.exports={observeConsumer,seekConflict,recovery};
+function observeLegacy(content,{forceMissing=false}={}){
+    let instrumented=observeConsumer(content);
+    function patch(before,after){
+        assert.equal(instrumented.split(before).length,2,before);
+        instrumented=instrumented.replace(before,()=>after);
+    }
+    const record=(kind,...fields)=>"globalThis.r3Legacy?.("+JSON.stringify(kind)+(fields.length?','+fields.join(','):'')+");";
+    patch("            if (handle && contentHandoff.registerBatch(handle)) contentHandoff.processRegisteredBatch(handle, productLease);\n"+
+        "            else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);",
+        `            ${record('HANDLE','Boolean(handle)','Boolean(scope)','Boolean(productLease)')}
+            const observedHandle=${forceMissing?'globalThis.r3ForceMissing?.()?null:handle':'handle'};
+            const registered=observedHandle&&contentHandoff.registerBatch(observedHandle);
+            if(observedHandle)${record('REGISTRATION','registered===true')}
+            ${record('PATH',"registered?'REGISTERED':'LEGACY'")}
+            if (registered) contentHandoff.processRegisteredBatch(observedHandle, productLease);
+            else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);`);
+    patch("            processLegacySuccess(messages, owner, scope, productLease) {",
+        "            processLegacySuccess(messages, owner, scope, productLease) {\n                "+record('LEGACY_ENTER'));
+    patch("        acceptanceStarted = true;\n        if (exhausted) return null;",
+        "        acceptanceStarted = true;\n        "+record('ORIGIN_INPUT','origins.size','records.size','messages.length',
+            "Boolean(ticket&&typeof ticket==='object'&&!acceptedTickets.has(ticket))","exhausted")+
+        "\n        if (exhausted) return null;");
+    patch("        acceptedOrigins.set(ticket, origin);",
+        "        acceptedOrigins.set(ticket, origin);\n        "+record('ORIGIN_ACCEPTED','Boolean(acceptedOrigins.get(ticket)===origin)'));
+    patch("else if (messages.length > 0 && !origins.isExhausted()) handle = origins.associate(messages, occurrences, pendingView?.lease(pendingScope), pendingView?.resolveLease);",
+        "else if (messages.length > 0) {\n"+
+        "                    if(origins.isExhausted()){"+record('ASSOCIATION_SKIPPED',"'ORIGIN_EXHAUSTED'")+"}\n"+
+        "                    else handle = origins.associate(messages, occurrences, pendingView?.lease(pendingScope), pendingView?.resolveLease);\n                }");
+    patch("    function fault(reason) {\n        faults.add(faultCodes.has(reason) ? reason : 'UNKNOWN_FAULT');",
+        "    function fault(reason) {\n        "+record('PROVENANCE_FAULT',"faultCodes.has(reason)?reason:'UNKNOWN_FAULT'")+
+        "\n        faults.add(faultCodes.has(reason) ? reason : 'UNKNOWN_FAULT');");
+    patch("        if (!association || association.document !== document || !occurrences || messages.length !== occurrences.length ||",
+        "        "+record('ASSOCIATION_INPUT','Boolean(lease)','Boolean(association)','Boolean(association?.document===document)',
+            'messages.length','occurrences?.length??null')+
+        "\n        if (!association || association.document !== document || !occurrences || messages.length !== occurrences.length ||");
+    patch("if (!r || r.message !== messages[i] || r.association || r.temporalProof) { fault('INVALID_ASSOCIATION'); return null; }",
+        "if (!r || r.message !== messages[i] || r.association || r.temporalProof) { "+
+        record('ASSOCIATION_SLOT_REJECT','Boolean(r)','r?.message===messages[i]','Boolean(r?.association)','Boolean(r?.temporalProof)')+
+        " fault('INVALID_ASSOCIATION'); return null; }");
+    patch("            if (busy || delivering || notifyingTemporal || notifyingTransition) { fault('RETIREMENT_REENTRANT'); return true; }",
+        "            if (busy || delivering || notifyingTemporal || notifyingTransition) { "+
+        record('BLOCKED','busy','delivering','notifyingTemporal','notifyingTransition')+" fault('RETIREMENT_REENTRANT'); return true; }");
+    patch("            if(kind==='temporal')globalThis.r3ObserveTemporal?.",
+        "            if(kind==='temporal'){const info=temporalProofs.get(proof), entry=records.get(info?.event.occurrence);"+
+        record('TEMPORAL_CONSUME','Boolean(info)','info?.state??null','Boolean(entry)','Boolean(entry?.association)',
+            'entry?.temporalProof===proof','consumed.has(proof)')+"}\n            if(kind==='temporal')globalThis.r3ObserveTemporal?.");
+    patch("if (runtimeGenerations && (typeof readRuntimeCoverage !== 'function' || readRuntimeCoverage() !== true)) collectorFault = true;",
+        `const covered=!runtimeGenerations||typeof readRuntimeCoverage==='function'&&readRuntimeCoverage()===true;
+            if(!covered){${record('SCOPE_FAULT',"'COVERAGE'",'collectorFault')}collectorFault=true;}
+            ${record('REMOVAL','result?.status','result?.count','selected.length','operation.events','operation.observed','covered','positive','empty',
+                'after.length')}`);
+    patch("scopeEvent(record, 'TERMINAL'); scopes.reconcile();",
+        "scopeEvent(record, 'TERMINAL'); "+record('REMOVAL_PROOF','proof','collectorFault')+" scopes.reconcile();");
+    patch("                collectorFault = true;\n            } else { applying.events++;",
+        "                "+record('SCOPE_FAULT',"'REMOVAL_OBSERVER'",'collectorFault')+" collectorFault = true;\n            } else { applying.events++;");
+    patch("} catch (error) { collectorFault = true; result = { status: 'FAILED', count: null };",
+        "} catch (error) { "+record('SCOPE_FAULT',"'REMOVAL_THROW'",'collectorFault')+" collectorFault = true; result = { status: 'FAILED', count: null };");
+    patch("if (!countValid(applying.observed)) collectorFault = true;",
+        "if (!countValid(applying.observed)) { "+record('SCOPE_FAULT',"'OBSERVED_COUNT'",'collectorFault')+" collectorFault = true; }");
+    for(const [before,reason] of [
+        ["catch { collectorFault = true; }",'OBSERVER_THROW'],
+        ["if (arguments.length || !connected || current || records.size >= 64) { collectorFault = true; return null; }",'SCOPE_OPEN'],
+        ["if (!binding) { collectorFault = true; return null; }",'SCOPE_BINDING'],
+        ["if (operations.size >= 64) { collectorFault = true; return null; }",'OPERATION_LIMIT']
+    ]){
+        patch(before,before.replace('collectorFault = true;',
+            record('SCOPE_FAULT',JSON.stringify(reason),'collectorFault')+' collectorFault = true;'));
+    }
+    patch("    function lease(handle) {\n        const record = records.get(handle);",
+        "    function lease(handle) {\n        const record = records.get(handle);\n        "+
+        record('DIAGNOSTIC_LEASE','Boolean(record)','Boolean(record?.terminal)','current===handle','collectorFault'));
+    patch("    function productLease(handle) {\n        const record = records.get(handle);",
+        "    function productLease(handle) {\n        const record = records.get(handle);\n        "+
+        record('PRODUCT_LEASE','Boolean(record)','Boolean(record?.terminal)','current===handle','connected'));
+    // Observe the existing mapping without invoking the temporal classifier again.
+    patch("            if (origins && !trace) origins.fault('TEMPORAL_OBSERVER_MISSING');",
+        "            "+record('TEMPORAL_MAPPING','Boolean(trace)','Boolean(pendingOrigins)','Boolean(slots)','slots?.due.length??null')+
+        "\n            if (origins && !trace) origins.fault('TEMPORAL_OBSERVER_MISSING');");
+    return instrumented;
+}
+
+async function discriminate(shell,{backlog=false,deferred=false,capacity=false,conditional=false}={}){
+    const rows=[],temporal=[],drains=[],animations=[];
+    let force=false;
+    const counts=()=>t.launches.filter(name=>name==='liveflow-danmaku').length;
+    const t=await scene(shell,{configure(_h,realm){
+        realm.r3Legacy=(...args)=>rows.push(args);
+        realm.r3ForceMissing=()=>force;
+        realm.r3ObserveTemporal=(busy,delivering,notifyingTemporal,notifyingTransition,finality,stack)=>
+            temporal.push({busy,delivering,notifyingTemporal,notifyingTransition,finality,
+                createRuntime:stack.includes('createRuntime'),drain:stack.includes('drain')});
+        realm.r3ObserveRuntime=(producer,content,stack)=>{
+            if(stack.includes('createRuntime'))drains.push({producer,content});
+        };
+        if(deferred){
+            const create=realm.document.createElement;
+            realm.document.createElement=tag=>{
+                const node=create(tag),animate=node.animate;
+                if(typeof animate==='function')node.animate=function(...args){
+                    const animation=animate.apply(this,args);
+                    const receipt=runInNewContext(`(()=>{let reject;const finished=new Promise((_,no)=>{reject=no;});return {finished,reject};})()`);
+                    const cancel=animation.cancel;
+                    animation.finished.catch(()=>{});
+                    Object.defineProperty(animation,'finished',{value:receipt.finished});
+                    const sample={cancelled:false,settled:false,reject:receipt.reject,node};
+                    animation.cancel=function(...params){sample.cancelled=true;return cancel?.apply(this,params);};
+                    animations.push(sample);
+                    return animation;
+                };
+                return node;
+            };
+        }
+    }});
+    await t.answer(0,backlog?[...Array(24).fill(0),500,90000]:[0,500,90000]);
+    const initial=counts();
+    assert.ok(initial>0);
+    t.snap('old-future');
+    assert.ok(t.reports.at(-1).pending>0);
+    t.video.seeking=true;await t.tick(100,'seeking');
+    const waitingNative=animations.filter(row=>row.cancelled&&!row.settled).length;
+    t.video.seeking=false;t.video.position=15;await t.tick(200,'seeked');
+    const first=t.h.requests.findIndex(row=>Object.hasOwn(JSON.parse(row.init.body),'currentPlayerState'));
+    assert.notEqual(first,-1);
+    const start=rows.length;
+    force=conditional;
+    await t.answer(first,capacity?[1000,15000,...Array(1023).fill(90000)]:[1000,15000,15500,90000]);
+    t.snap('after-seek');
+    const next=counts()-initial;
+    let secondSeek=false;
+    if(!capacity&&!conditional&&!rows.slice(start).some(row=>row[0]==='PATH'&&row[1]==='LEGACY')){
+        t.video.seeking=true;await t.tick(350,'seeking');
+        t.video.seeking=false;t.video.position=27;await t.tick(450,'seeked');
+        await t.tick(1500,'timeupdate');
+        const second=t.h.requests.findIndex((row,index)=>index>first&&Object.hasOwn(JSON.parse(row.init.body),'currentPlayerState'));
+        if(second!==-1){await t.answer(second,[15000,27000,27500]);secondSeek=true;}
+    }
+    for(const animation of animations.filter(row=>row.cancelled&&!row.settled)){
+        animation.settled=true;
+        animation.reject(Error('fixture-native-cancel-settled'));
+    }
+    await t.flush();
+    const history=t.reports.at(-1);
+    return {conditional,initial,next,secondSeek,waitingNative,releasedNative:animations.filter(row=>row.settled).length,
+        detachedNative:animations.filter(row=>row.settled&&!row.node.isConnected).length,finalAnimations:counts(),
+        reads:t.h.requests.length,phase:history.phase,pending:history.pending,
+        firstFaults:t.diagnostics.filter(row=>row[1].endsWith('_FIRST_FAULT')).map(row=>row[3]),
+        rows,temporal,drains};
+}
+
+function verifyDiscrimination(cases){
+    const rows=(name,kind)=>cases[name].rows.filter(row=>row[0]===kind).map(row=>row.slice(1));
+    for(const name of ['registered','backlog','deferred','r3aControl']){
+        assert.deepEqual(rows(name,'PATH'),[['REGISTERED'],['REGISTERED'],['REGISTERED']]);
+        assert.ok(rows(name,'REGISTRATION').every(([ok])=>ok));
+        assert.ok(cases[name].secondSeek);
+        assert.ok(cases[name].drains.length>0&&cases[name].drains.every(row=>row.content));
+        assert.ok(cases[name].temporal.every(row=>!row.delivering&&row.finality==='FINAL_DELIVERED'));
+        assert.deepEqual(cases[name].firstFaults,[]);
+        assert.deepEqual(rows(name,'SCOPE_FAULT'),[]);
+    }
+    assert.deepEqual(rows('backlog','REMOVAL')[0].slice(0,8),['APPLIED',23,23,1,23,true,true,false]);
+    assert.deepEqual(rows('backlog','REMOVAL_PROOF')[0],['VERIFIED',false]);
+    assert.equal(cases.deferred.waitingNative,1);
+    assert.equal(cases.deferred.releasedNative,1);
+    assert.equal(cases.deferred.detachedNative,1);
+    assert.deepEqual(rows('capacity','ORIGIN_INPUT').at(-1),[0,0,1025,true,false]);
+    assert.equal(rows('capacity','PROVENANCE_FAULT')[0][0],'REGISTRY_OVERFLOW');
+    assert.deepEqual(rows('capacity','ASSOCIATION_SKIPPED'),[['ORIGIN_EXHAUSTED']]);
+    assert.deepEqual(rows('capacity','HANDLE').at(-1),[false,true,true]);
+    assert.deepEqual(rows('capacity','PATH').at(-1),['LEGACY']);
+    assert.deepEqual(rows('capacity','BLOCKED'),[]);
+    assert.ok(!cases.capacity.firstFaults.includes('RETIREMENT_TEMPORAL'));
+    assert.deepEqual(rows('conditional','HANDLE').at(-1),[true,true,true]);
+    assert.deepEqual(rows('conditional','PATH').at(-1),['LEGACY']);
+    assert.deepEqual(rows('conditional','TEMPORAL_CONSUME').at(-1),[true,'FINAL_DELIVERED',true,false,true,false]);
+    assert.deepEqual(rows('conditional','BLOCKED'),[[false,true,false,false]]);
+    assert.equal(rows('conditional','PROVENANCE_FAULT')[0][0],'RETIREMENT_REENTRANT');
+    assert.ok(cases.conditional.temporal.some(row=>row.createRuntime&&row.delivering));
+    assert.ok(cases.conditional.firstFaults.includes('RETIREMENT_TEMPORAL'));
+}
+
+module.exports={observeConsumer,seekConflict,recovery,observeLegacy,discriminate,verifyDiscrimination};
