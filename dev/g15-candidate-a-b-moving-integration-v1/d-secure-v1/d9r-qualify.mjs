@@ -38,7 +38,11 @@ const emitR4H1=process.argv.includes('--emit-d10-r4-h1');
 const verifyR4H1=process.argv.includes('--verify-existing-d10-r4-h1');
 const emitUIA2R=process.argv.includes('--emit-d10-r4-ui-a2-r');
 const verifyUIA2R=process.argv.includes('--verify-existing-d10-r4-ui-a2-r');
-const uiA2R=process.argv.includes('--d10-r4-ui-a2-r')||emitUIA2R||verifyUIA2R;
+const emitRA2=process.argv.includes('--emit-d10-r4-r-a2');
+const verifyRA2=process.argv.includes('--verify-existing-d10-r4-r-a2');
+const ra2=process.argv.includes('--d10-r4-r-a2')||emitRA2||verifyRA2;
+assert.ok(!(emitRA2&&verifyRA2)&&!(ra2&&(emitUIA2R||verifyUIA2R)));
+const uiA2R=ra2||process.argv.includes('--d10-r4-ui-a2-r')||emitUIA2R||verifyUIA2R;
 assert.ok(!(emitUIA2R&&verifyUIA2R)&&!(uiA2R&&(emitR4H1||verifyR4H1)));
 const r4h1=process.argv.includes('--d10-r4-h1')||emitR4H1||verifyR4H1||uiA2R;
 const cd3Discrimination = process.argv.includes('--d10-b1-cd3-discriminate');
@@ -600,6 +604,50 @@ if(d10b0){
                                         assert.doesNotMatch(candidate.content.code,/fixtureCaptureUI|captureEffects|r3ForceMissing|H2_TARGET_RELATION/);
                                         const bundles=Object.fromEntries(Object.entries(candidate).map(([side,item])=>
                                             [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                        if(ra2){
+                                            const next=compose({...h1Options,d10r4uia2r:true,d10r4ra2:true});
+                                            const graphOf=code=>JSON.parse(code.split('};const links=')[1].split(';const cache=')[0]);
+                                            const moduleDiff={};
+                                            for(const side of ['content','worker']){
+                                                assert.deepEqual(graphOf(next[side].code),graphOf(candidate[side].code));
+                                                assert.deepEqual(Object.keys(next[side].sources),Object.keys(candidate[side].sources));
+                                                moduleDiff[side]=Object.keys(next[side].sources).filter(name=>
+                                                    next[side].sources[name]!==candidate[side].sources[name]).sort();
+                                            }
+                                            assert.deepEqual(moduleDiff.content,['src/dev-b-authority.js','src/dev-d-client.js','src/dev-d-reconcile.js']);
+                                            assert.deepEqual(moduleDiff.worker,['src/dev-b-authority.js','src/persistent-store.js']);
+                                            assert.deepEqual(endpointsFrom(next),endpointsFrom(candidate));
+                                            const {out:uiFile}=emitter.r4uia2rProfile;
+                                            const uiFiles=Object.fromEntries([...fs.readFileSync(new URL('./d10-r4-ui-a2-r-evidence.md',import.meta.url),'utf8')
+                                                .matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)]
+                                                .map(([,name,digest])=>[name,digest]));
+                                            const preservedUI=()=>verifyArtifact({out:uiFile,files:uiFiles},emitter.r4ra2Profile.priorAggregate);
+                                            assert.equal(preservedUI(),13);
+                                            const disk={contentCode:readArtifact(uiFile+'/dist/content.js').toString('utf8'),
+                                                workerCode:readArtifact(uiFile+'/dist/worker.js').toString('utf8'),
+                                                manifest:JSON.parse(readArtifact(uiFile+'/manifest.json'))};
+                                            assert.equal(disk.contentCode,candidateBuilt.contentCode);
+                                            assert.equal(disk.workerCode,candidateBuilt.workerCode);
+                                            const trial={contentCode:next.content.code,workerCode:next.worker.code,manifest:disk.manifest};
+                                            const pins=Object.fromEntries(Object.entries(next).map(([side,item])=>
+                                                [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                            const qualification=verifyRA2?null:await require('./d10-r4-r-a2-fixture.cjs').verify(trial,disk,adapter,h1Built);
+                                            const output=emitRA2||verifyRA2?emitter.emit({root,artifactRoot,targets:next,bundles:pins,
+                                                manifest:disk.manifest,previousFiles:uiFiles,preserved:{...preservedR3,r3:13,h1:13,uiA2R:13},
+                                                r4ra2:true,verifyExisting:verifyRA2}):null;
+                                            if(output){
+                                                assert.equal(output.built.contentCode,trial.contentCode);
+                                                assert.equal(output.built.workerCode,trial.workerCode);
+                                                output.readback();
+                                            }
+                                            verifyPrior();
+                                            assert.equal(verifyArtifact(h2b,h2bPin),13);
+                                            assert.equal(verifyArtifact(base,profile.priorAggregate),13);
+                                            assert.equal(verifyArtifact(h1Base,h1Pin),13);
+                                            assert.equal(preservedUI(),13);
+                                            console.log(JSON.stringify({qualification,pins,moduleDiff,artifact:output?.evidence,verifyExisting:verifyRA2}));
+                                            process.exit(0);
+                                        }
                                         const fixture=require('./d10-r4-ui-a2-r-fixture.cjs');
                                         const tests=verifyUIA2R?null:await fixture.verify(candidateBuilt,adapter,h1Built);
                                         const output=emitUIA2R||verifyUIA2R?emitter.emit({root,artifactRoot,targets:candidate,bundles,
