@@ -119,4 +119,34 @@ function content(edit) {
     ]);
 }
 
-module.exports={worker,content};
+function cancelSettlement(edit) {
+    edit('bootstrap-coordinator', [
+        ['consumePermit, nativeMode', 'consumePermit, noteConversationBarAbsence, nativeMode'],
+        ["            trace('MAIN_EXTRACT', 'DENIED_POLICY', checked.value.code);",
+         "            if (checked.value.code === 'IS_CONVERSATION_BAR_MISSING') noteConversationBarAbsence?.();\n            trace('MAIN_EXTRACT', 'DENIED_POLICY', checked.value.code);"]
+    ]);
+    edit('dev-b-authority', [
+        ['completedAt=null,barAbsent=false;', 'completedAt=null,barAbsent=false,mainInvoked=false,dispatchExcluded=false;'],
+        ["operationId,trace:(stage,outcome,why)=>{if(stage==='MAIN_EXTRACT'&&why==='IS_CONVERSATION_BAR_MISSING')barAbsent=true;report(stage,outcome,why,scope);},",
+         'operationId,noteConversationBarAbsence:()=>{barAbsent=true;},trace:(stage,outcome,why)=>report(stage,outcome,why,scope),'],
+        ['  const results=await api.scripting.executeScript(request);',
+         "  if(dispatchExcluded)throw Error('DATA dispatch excluded');\n  mainInvoked=true;\n  const results=await api.scripting.executeScript(request);"],
+        ["  if(verdict!=='COMMITTED')return {result:answer};", [
+            "  if(verdict==='CANCELLED_AFTER_RESERVE'){",
+            '   // The original one-use Courier has returned without a permit.',
+            '   dispatchExcluded=true;',
+            '   if(mainInvoked)return {result:null};',
+            '   const terminalAt=now();',
+            "   if(await settle({route,operationId,result:'DENIED',completedAt:terminalAt})!=='COMMITTED'){",
+            "    report('DATA_STORE','UNKNOWN','DATA_SETTLEMENT_UNKNOWN',scope);return {result:null};",
+            '   }',
+            "   report('DATA_STORE','PASS','DATA_LOCAL_SETTLED',scope);return {result:null};",
+            '  }',
+            "  if(verdict!=='COMMITTED')return {result:answer};"
+        ].join('\n')],
+        ["    if(status==='COMMITTED'&&((discoveryChild&&!exactDiscovery())||initialProof?.cancelled))return 'UNKNOWN_DENY';",
+         "    if(status==='COMMITTED'&&((discoveryChild&&!exactDiscovery())||initialProof?.cancelled)){\n     if(!closed&&(discoveryChild&&proof.cancelled||initialProof?.cancelled))return 'CANCELLED_AFTER_RESERVE';\n     return 'UNKNOWN_DENY';\n    }"]
+    ]);
+}
+
+module.exports={worker,content,cancelSettlement};

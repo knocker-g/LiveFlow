@@ -40,7 +40,11 @@ const emitUIA2R=process.argv.includes('--emit-d10-r4-ui-a2-r');
 const verifyUIA2R=process.argv.includes('--verify-existing-d10-r4-ui-a2-r');
 const emitRA2=process.argv.includes('--emit-d10-r4-r-a2');
 const verifyRA2=process.argv.includes('--verify-existing-d10-r4-r-a2');
-const ra2=process.argv.includes('--d10-r4-r-a2')||emitRA2||verifyRA2;
+const emitRA2R=process.argv.includes('--emit-d10-r4-r-a2-r');
+const verifyRA2R=process.argv.includes('--verify-existing-d10-r4-r-a2-r');
+const ra2r=process.argv.includes('--d10-r4-r-a2-r')||emitRA2R||verifyRA2R;
+assert.ok(!(emitRA2R&&verifyRA2R)&&!(ra2r&&(emitRA2||verifyRA2)));
+const ra2=process.argv.includes('--d10-r4-r-a2')||ra2r||emitRA2||verifyRA2;
 assert.ok(!(emitRA2&&verifyRA2)&&!(ra2&&(emitUIA2R||verifyUIA2R)));
 const uiA2R=ra2||process.argv.includes('--d10-r4-ui-a2-r')||emitUIA2R||verifyUIA2R;
 assert.ok(!(emitUIA2R&&verifyUIA2R)&&!(uiA2R&&(emitR4H1||verifyR4H1)));
@@ -628,6 +632,49 @@ if(d10b0){
                                                 manifest:JSON.parse(readArtifact(uiFile+'/manifest.json'))};
                                             assert.equal(disk.contentCode,candidateBuilt.contentCode);
                                             assert.equal(disk.workerCode,candidateBuilt.workerCode);
+                                            if(ra2r){
+                                                const referenceFiles=Object.fromEntries([...fs.readFileSync(new URL('./d10-r4-r-a2-evidence.md',import.meta.url),'utf8')
+                                                    .matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)]
+                                                    .map(([,name,digest])=>[name,digest]));
+                                                const referenceDir=emitter.r4ra2Profile.out;
+                                                const preserveRA2=()=>verifyArtifact({out:referenceDir,files:referenceFiles},
+                                                    '67abba3a9aa38023bc1e893e8f53ccfee9de6130edcdb2194e61d6f80c5d8559');
+                                                assert.equal(preserveRA2(),13);
+                                                const reference={contentCode:readArtifact(referenceDir+'/dist/content.js').toString('utf8'),
+                                                    workerCode:readArtifact(referenceDir+'/dist/worker.js').toString('utf8'),
+                                                    manifest:JSON.parse(readArtifact(referenceDir+'/manifest.json'))};
+                                                assert.equal(reference.contentCode,next.content.code);
+                                                assert.equal(reference.workerCode,next.worker.code);
+                                                const corrected=compose({...h1Options,d10r4uia2r:true,d10r4ra2:true,d10r4ra2r:true});
+                                                assert.equal(corrected.content.code,reference.contentCode);
+                                                assert.deepEqual(graphOf(corrected.worker.code),graphOf(next.worker.code));
+                                                assert.deepEqual(endpointsFrom(corrected),endpointsFrom(next));
+                                                assert.deepEqual(Object.keys(corrected.worker.sources).filter(name=>
+                                                    corrected.worker.sources[name]!==next.worker.sources[name]).sort(),
+                                                    ['src/bootstrap-coordinator.js','src/dev-b-authority.js']);
+                                                const fixed={contentCode:corrected.content.code,workerCode:corrected.worker.code,manifest:reference.manifest};
+                                                const pins=Object.fromEntries(Object.entries(corrected).map(([side,item])=>
+                                                    [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                                const focused=verifyRA2R?null:await require('./d10-r4-r-a2-r-fixture.cjs').verify(fixed,reference,adapter);
+                                                const regression=verifyRA2R?null:await require('./d10-r4-r-a2-fixture.cjs').verify(fixed,disk,adapter,h1Built);
+                                                const output=emitRA2R||verifyRA2R?emitter.emit({root,artifactRoot,targets:corrected,bundles:pins,
+                                                    manifest:reference.manifest,previousFiles:referenceFiles,
+                                                    preserved:{...preservedR3,r3:13,h1:13,uiA2R:13,ra2:13},
+                                                    r4ra2r:true,verifyExisting:verifyRA2R}):null;
+                                                if(output){
+                                                    assert.equal(output.built.contentCode,fixed.contentCode);
+                                                    assert.equal(output.built.workerCode,fixed.workerCode);
+                                                    output.readback();
+                                                }
+                                                verifyPrior();
+                                                assert.equal(verifyArtifact(h2b,h2bPin),13);
+                                                assert.equal(verifyArtifact(base,profile.priorAggregate),13);
+                                                assert.equal(verifyArtifact(h1Base,h1Pin),13);
+                                                assert.equal(preservedUI(),13);
+                                                assert.equal(preserveRA2(),13);
+                                                console.log(JSON.stringify({focused,regression,pins,artifact:output?.evidence,verifyExisting:verifyRA2R}));
+                                                process.exit(0);
+                                            }
                                             const trial={contentCode:next.content.code,workerCode:next.worker.code,manifest:disk.manifest};
                                             const pins=Object.fromEntries(Object.entries(next).map(([side,item])=>
                                                 [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));

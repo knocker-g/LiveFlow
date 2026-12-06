@@ -16,6 +16,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10r2&&!options.d10r1)throw Error('D10-R2 requires D10-R1');
     if(options.d10h2&&!options.d10r2)throw Error('D10-R2-H2 requires D10-R2');
     if(options.d10h2b&&!options.d10h2)throw Error('H2-B requires fixed R2 + H2');
+    if(options.d10r4ra2r&&!options.d10r4ra2)throw Error('R-A2-R requires R-A2');
     if(options.d10r4ra2&&!options.d10r4uia2r)throw Error('R-A2 requires UI-A2-R');
     if(options.d10r4uia2r&&!options.d10r4h1)throw Error('UI-A2-R requires H1');
     if(options.d10r4h1&&!options.d10r3b2Drain)throw Error('R4-H1 requires fixed R3');
@@ -54,6 +55,7 @@ function createReader(options = {}, worker = false) {
         if(options.d10h2)require('./d10-r2-h2-overlay.cjs').applyWorker(edit);
         if(options.d10r3)require('./d10-r3-a-overlay.cjs').applyWorker(edit);
         if(options.d10r4ra2)require('./d10-r4-r-a2-overlay.cjs').worker(edit);
+        if(options.d10r4ra2r)require('./d10-r4-r-a2-overlay.cjs').cancelSettlement(edit);
         return reader;
     }
     edit('native-facts', [

@@ -13,9 +13,9 @@ const counts = t => {
         public:t.publications.length,rows:rows.map(row=>[row.state,row.result,row.followed===true])};
 };
 
-async function trySource(shell, kind, enabled) {
+async function trySource(shell, kind, enabled, logging='normal') {
     let requested=A, captured=A, shape='missing', held, unblock;
-    let intercepted=false;
+    let intercepted=false,loggerCalls=0;
     const t=await setup(shell,{
         media:()=>kind==='invalidTiming'?NaN:600,
         editWorker(packet) {
@@ -25,7 +25,10 @@ async function trySource(shell, kind, enabled) {
             }
             return packet;
         },
-        configure({h,indexedDB}) {
+        configure({h,indexedDB,worker}) {
+            if(logging==='disabled')worker.console=undefined;
+            if(logging==='throwing')worker.console=Object.fromEntries(['info','warn','error','log'].map(level=>
+                [level,()=>{loggerCalls++;throw Error('fixture logger');}]));
             inject(h,({watch,chat})=>{
                 watch.currentVideoEndpoint.watchEndpoint.videoId=captured;
                 chat.isReplay=true;
@@ -151,6 +154,7 @@ async function trySource(shell, kind, enabled) {
     for(let i=0;i<4;i++)await cue(t);
     const result=counts(t);
     assert.equal(result.public,0);
+    if(logging==='throwing')assert.ok(loggerCalls>0);
     if(kind==='settlementUnknown')assert.equal(result.rows[1][1],'RESERVED');
     const green=enabled&&['current','stale'].includes(kind);
     const attemptsChild=enabled&&['current','stale','permanent','late','wrongTarget','noReceipt','invalidTiming','staleChild'].includes(kind);
@@ -213,4 +217,4 @@ async function verify(candidate, baseline, adapter, reference) {
     const incumbent=await require('./d10-r4-ui-a2-r-fixture.cjs').verify(candidate,adapter,reference);
     return {cases,r3,incumbent,priorOwner:await previousOwner(green),repeatedSPA:await repeatedAbsence(green)};
 }
-module.exports = {verify};
+module.exports = {verify,trySource};
