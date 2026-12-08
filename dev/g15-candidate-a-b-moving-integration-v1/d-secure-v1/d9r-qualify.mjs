@@ -49,7 +49,11 @@ const emitRAuth1A=process.argv.includes('--emit-d10-r4-r-auth1-a');
 const verifyRAuth1A=process.argv.includes('--verify-existing-d10-r4-r-auth1-a');
 const emitGen2RI=process.argv.includes('--emit-d10-r4-r-gen2-r-i');
 const verifyGen2RI=process.argv.includes('--verify-existing-d10-r4-r-gen2-r-i');
-const gen2RI=process.argv.includes('--d10-r4-r-gen2-r-i')||emitGen2RI||verifyGen2RI;
+const emitH2Corr=process.argv.includes('--emit-d10-r4-h2-corr');
+const verifyH2Corr=process.argv.includes('--verify-existing-d10-r4-h2-corr');
+const h2Corr=process.argv.includes('--d10-r4-h2-corr')||emitH2Corr||verifyH2Corr;
+assert.ok(!(emitH2Corr&&verifyH2Corr)&&!(h2Corr&&(emitGen2RI||verifyGen2RI)));
+const gen2RI=h2Corr||process.argv.includes('--d10-r4-r-gen2-r-i')||emitGen2RI||verifyGen2RI;
 assert.ok(!(emitGen2RI&&verifyGen2RI)&&!(gen2RI&&(emitRAuth1A||verifyRAuth1A)));
 const rAuth1A=process.argv.includes('--d10-r4-r-auth1-a')||emitRAuth1A||verifyRAuth1A||gen2RI;
 assert.ok(!(emitRAuth1A&&verifyRAuth1A)&&!(rAuth1A&&(emitRA3||verifyRA3)));
@@ -740,6 +744,59 @@ if(d10b0){
                                                             const builtGen={contentCode:gen.content.code,workerCode:gen.worker.code,manifest:ref.manifest};
                                                             const pins=Object.fromEntries(Object.entries(gen).map(([side,item])=>
                                                                 [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                                            if(h2Corr){
+                                                                const fixed='build/d-secure-v1-d10-r4-r-gen2-r-i-20261208';
+                                                                const fixedFiles=Object.fromEntries([...fs.readFileSync(
+                                                                    new URL('./d10-r4-r-gen2-r-i-evidence.md',import.meta.url),'utf8')
+                                                                    .matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)]
+                                                                    .map(([,name,digest])=>[name,digest]));
+                                                                const verifyFixed=()=>assert.equal(verifyArtifact({out:fixed,files:fixedFiles},
+                                                                    'd28057a484d0d716041ec51a94196528baf967df346557616ea189bb44e303ca'),13);
+                                                                verifyFixed();
+                                                                const baseline={contentCode:readArtifact(fixed+'/dist/content.js').toString('utf8'),
+                                                                    workerCode:readArtifact(fixed+'/dist/worker.js').toString('utf8'),
+                                                                    manifest:JSON.parse(readArtifact(fixed+'/manifest.json'))};
+                                                                assert.equal(baseline.contentCode,gen.content.code);
+                                                                assert.equal(baseline.workerCode,gen.worker.code);
+                                                                const diagnostic=compose({...h1Options,d10r4uia2r:true,d10r4ra2:true,
+                                                                    d10r4ra2r:true,d10r4ra3:true,d10r4rauth1a:true,d10r4gen2ri:true,d10r4h2corr:true});
+                                                                const diff={};
+                                                                for(const side of ['content','worker']){
+                                                                    assert.deepEqual(graphOf(diagnostic[side].code),graphOf(gen[side].code));
+                                                                    diff[side]=Object.keys(diagnostic[side].sources).filter(name=>
+                                                                        diagnostic[side].sources[name]!==gen[side].sources[name]).sort();
+                                                                }
+                                                                assert.deepEqual(diff,{content:['src/d1-console.js','src/dev-b-authority.js','src/dev-d-client.js','src/dev-d-reconcile.js'],
+                                                                    worker:['src/d1-console.js','src/dev-b-authority.js','src/persistent-store.js']});
+                                                                assert.deepEqual(endpointsFrom(diagnostic),endpointsFrom(gen));
+                                                                const built={...baseline,contentCode:diagnostic.content.code,workerCode:diagnostic.worker.code};
+                                                                const focus=require('./d10-r4-h2-corr-fixture.cjs');
+                                                                const results=verifyH2Corr?null:await focus.verify(built,baseline,adapter);
+                                                                const regression=verifyH2Corr?null:{
+                                                                    gen2:await require('./d10-r4-r-gen2-r-i-fixture.cjs').verify(built,ref,adapter),
+                                                                    r3:await require('./d10-r-discrimination-fixture.cjs')
+                                                                        .crossTarget(adapter.exports(built),'lag',true,null,{fromReplay:true,toReplay:true}),
+                                                                    ui:await require('./d10-r4-ui-a2-r-fixture.cjs').verify(built,adapter,h1Built),
+                                                                    ad:await require('./d10-r-auth1-a-fixture.cjs').verify(built,r,adapter),
+                                                                    pause:await require('./d10-b1-cd3-p-fixture.cjs').retained(adapter.exports(built))
+                                                                };
+                                                                const pinned=Object.fromEntries(Object.entries(diagnostic).map(([side,item])=>
+                                                                    [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                                                const emitted=emitH2Corr||verifyH2Corr?emitter.emit({root,artifactRoot,targets:diagnostic,
+                                                                    bundles:pinned,manifest:baseline.manifest,previousFiles:fixedFiles,
+                                                                    preserved:{...preservedR3,r3:13,h1:13,uiA2R:13,ra2:13,ra2r:13,ra3:13,auth:13,gen2:13},
+                                                                    r4h2corr:true,verifyExisting:verifyH2Corr}):null;
+                                                                if(emitted){
+                                                                    assert.equal(emitted.built.contentCode,built.contentCode);
+                                                                    assert.equal(emitted.built.workerCode,built.workerCode);
+                                                                    emitted.readback();
+                                                                }
+                                                                verifyFixed();
+                                                                console.log(JSON.stringify({diff,results,regression:regression&&{
+                                                                    gen2Cases:Object.keys(regression.gen2.cases),r3:true,ui:true,ad:true,pause:true
+                                                                },pinned,artifact:emitted?.evidence}));
+                                                                process.exit(0);
+                                                            }
                                                             const focused=verifyGen2RI?null:await require('./d10-r4-r-gen2-r-i-fixture.cjs').verify(builtGen,ref,adapter);
                                                             const regression=verifyGen2RI?null:{
                                                                 ra3:await require('./d10-r4-r-a3-fixture.cjs').verify(builtGen,r,adapter),
