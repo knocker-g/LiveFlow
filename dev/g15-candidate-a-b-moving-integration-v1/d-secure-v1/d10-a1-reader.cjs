@@ -16,6 +16,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10r2&&!options.d10r1)throw Error('D10-R2 requires D10-R1');
     if(options.d10h2&&!options.d10r2)throw Error('D10-R2-H2 requires D10-R2');
     if(options.d10h2b&&!options.d10h2)throw Error('H2-B requires fixed R2 + H2');
+    if(options.d10r4rauth1a&&!options.d10r4ra3)throw Error('R-AUTH1-A requires R-A3');
     if(options.d10r4ra3&&!options.d10r4ra2r)throw Error('R-A3 requires R-A2-R');
     if(options.d10r4ra2r&&!options.d10r4ra2)throw Error('R-A2-R requires R-A2');
     if(options.d10r4ra2&&!options.d10r4uia2r)throw Error('R-A2 requires UI-A2-R');
@@ -745,6 +746,15 @@ function createReader(options = {}, worker = false) {
     if(options.d10r4uia2r)require('./d10-r4-ui-a2-r-overlay.cjs').apply(edit,id=>reader.read(id));
     if(options.d10r4ra2)require('./d10-r4-r-a2-overlay.cjs').content(edit);
     if(options.d10r4ra3)require('./d10-r4-r-a2-overlay.cjs').waitForReadiness(edit);
+    if(options.d10r4rauth1a){
+        edit('dev-b-authority', [
+            ['duration:n.duration(video),ended}', 'duration:n.duration(video),ended,\n   mediaWaiting: Number.isInteger(readyState)&&readyState>=0&&readyState<2&&ended===false}']
+        ]);
+        edit('acquisition-owner', [
+            ["                if (!event('AD_EXIT_READY', { hidden: false })) return false;",
+             "                if (privateReplay && f.mediaWaiting === true && f.visible === true &&\n                    f.adActive === false && f.seeking === false) {\n                    phase = 'WAITING_MEDIA';\n                    return false;\n                }\n                if (!event('AD_EXIT_READY', { hidden: false })) return false;"]
+        ]);
+    }
     return reader;
 }
 

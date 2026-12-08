@@ -359,4 +359,4 @@ function assertDiscrimination(results) {
     assert.ok(deadline.observations.some(([,stage,value])=>stage==='FULL_L1'&&value==='READ_ACCOUNTING_UNKNOWN'));
 }
 
-module.exports={instrument,run};
+module.exports={instrument,run,witness};

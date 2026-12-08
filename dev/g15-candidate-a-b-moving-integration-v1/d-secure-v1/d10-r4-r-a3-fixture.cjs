@@ -186,4 +186,4 @@ async function verify(candidate,reference,adapter){
             unknown:await correction.race(green,true,true,'ackLost',true)}};
 }
 
-module.exports={red,verify};
+module.exports={red,verify,early};

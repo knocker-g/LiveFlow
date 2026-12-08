@@ -180,4 +180,4 @@ async function rejectForeignReceipt(code, makeShell) {
     const modified=code.replace(from,'audit.settlement=Object.freeze({ticket,owner:ticket.kind==="SEQUENTIAL"?{}:originOwner,binding,operation,epoch,portCurrent});');
     return retained(makeShell(modified),{foreign:true});
 }
-module.exports={run,rejectForeignReceipt,sequential};
+module.exports={run,rejectForeignReceipt,sequential,retained};

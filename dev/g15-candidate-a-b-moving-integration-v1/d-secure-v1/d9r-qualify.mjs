@@ -45,7 +45,11 @@ const verifyRA2R=process.argv.includes('--verify-existing-d10-r4-r-a2-r');
 const redRA3=process.argv.includes('--d10-r4-r-a3-red');
 const emitRA3=process.argv.includes('--emit-d10-r4-r-a3');
 const verifyRA3=process.argv.includes('--verify-existing-d10-r4-r-a3');
-const ra3=process.argv.includes('--d10-r4-r-a3')||emitRA3||verifyRA3;
+const emitRAuth1A=process.argv.includes('--emit-d10-r4-r-auth1-a');
+const verifyRAuth1A=process.argv.includes('--verify-existing-d10-r4-r-auth1-a');
+const rAuth1A=process.argv.includes('--d10-r4-r-auth1-a')||emitRAuth1A||verifyRAuth1A;
+assert.ok(!(emitRAuth1A&&verifyRAuth1A)&&!(rAuth1A&&(emitRA3||verifyRA3)));
+const ra3=process.argv.includes('--d10-r4-r-a3')||emitRA3||verifyRA3||rAuth1A;
 assert.ok(!(emitRA3&&verifyRA3)&&!(ra3&&redRA3)&&!((ra3||redRA3)&&(emitRA2R||verifyRA2R)));
 const ra2r=process.argv.includes('--d10-r4-r-a2-r')||ra3||redRA3||emitRA2R||verifyRA2R;
 assert.ok(!(emitRA2R&&verifyRA2R)&&!(ra2r&&(emitRA2||verifyRA2)));
@@ -683,6 +687,56 @@ if(d10b0){
                                                     assert.deepEqual(Object.keys(ready.content.sources).filter(name=>
                                                         ready.content.sources[name]!==corrected.content.sources[name]),['src/dev-d-reconcile.js']);
                                                     const built={contentCode:ready.content.code,workerCode:ready.worker.code,manifest:r.manifest};
+                                                    if(rAuth1A){
+                                                        const priorDir='build/d-secure-v1-d10-r4-r-a3-20261206';
+                                                        const known=Object.fromEntries([...fs.readFileSync(new URL('./d10-r4-r-a3-evidence.md',import.meta.url),'utf8')
+                                                            .matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)]
+                                                            .map(([,name,digest])=>[name,digest]));
+                                                        const verifyRA3Prior=()=>verifyArtifact({out:priorDir,files:known},
+                                                            '40f4978783ecd77f3990b0cf1b0455c034a5300ea86f1b727b1d04d290ff01f5');
+                                                        assert.equal(verifyRA3Prior(),13);
+                                                        const priorBuilt={contentCode:readArtifact(priorDir+'/dist/content.js').toString('utf8'),
+                                                            workerCode:readArtifact(priorDir+'/dist/worker.js').toString('utf8'),
+                                                            manifest:JSON.parse(readArtifact(priorDir+'/manifest.json'))};
+                                                        assert.equal(priorBuilt.contentCode,built.contentCode);
+                                                        assert.equal(priorBuilt.workerCode,built.workerCode);
+                                                        const auth=compose({...h1Options,d10r4uia2r:true,d10r4ra2:true,
+                                                            d10r4ra2r:true,d10r4ra3:true,d10r4rauth1a:true});
+                                                        assert.equal(auth.worker.code,priorBuilt.workerCode);
+                                                        assert.deepEqual(graphOf(auth.content.code),graphOf(ready.content.code));
+                                                        assert.deepEqual(endpointsFrom(auth),endpointsFrom(ready));
+                                                        assert.deepEqual(Object.keys(auth.content.sources).filter(name=>
+                                                            auth.content.sources[name]!==ready.content.sources[name]).sort(),
+                                                            ['src/acquisition-owner.js','src/dev-b-authority.js']);
+                                                        const input={contentCode:auth.content.code,workerCode:auth.worker.code,manifest:priorBuilt.manifest};
+                                                        const pins=Object.fromEntries(Object.entries(auth).map(([side,item])=>
+                                                            [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                                        const focused=verifyRAuth1A?null:await require('./d10-r-auth1-a-fixture.cjs').verify(input,priorBuilt,adapter);
+                                                        const regression=verifyRAuth1A?null:{
+                                                            discovery:await fixture.early(adapter.exports(input),true,true),
+                                                            ui:await require('./d10-r4-ui-a2-r-fixture.cjs').verify(input,adapter,h1Built),
+                                                            pause:await require('./d10-b1-cd3-p-fixture.cjs').retained(adapter.exports(input))
+                                                        };
+                                                        const output=emitRAuth1A||verifyRAuth1A?emitter.emit({root,artifactRoot,targets:auth,bundles:pins,
+                                                            manifest:priorBuilt.manifest,previousFiles:known,
+                                                            preserved:{...preservedR3,r3:13,h1:13,uiA2R:13,ra2:13,ra2r:13,ra3:13},
+                                                            r4rauth1a:true,verifyExisting:verifyRAuth1A}):null;
+                                                        if(output){
+                                                            assert.equal(output.built.contentCode,input.contentCode);
+                                                            assert.equal(output.built.workerCode,input.workerCode);
+                                                            output.readback();
+                                                        }
+                                                        verifyPrior();
+                                                        assert.equal(verifyArtifact(h2b,h2bPin),13);
+                                                        assert.equal(verifyArtifact(base,profile.priorAggregate),13);
+                                                        assert.equal(verifyArtifact(h1Base,h1Pin),13);
+                                                        assert.equal(preservedUI(),13);
+                                                        assert.equal(preserveRA2(),13);
+                                                        assert.equal(preserveRA2R(),13);
+                                                        assert.equal(verifyRA3Prior(),13);
+                                                        console.log(JSON.stringify({focused,regression,pins,artifact:output?.evidence}));
+                                                        process.exit(0);
+                                                    }
                                                     const pins=Object.fromEntries(Object.entries(ready).map(([side,item])=>
                                                         [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
                                                     const focused=verifyRA3?null:await fixture.verify(built,r,adapter);
