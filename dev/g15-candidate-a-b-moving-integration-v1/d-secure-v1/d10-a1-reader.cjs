@@ -16,6 +16,7 @@ function createReader(options = {}, worker = false) {
     if(options.d10r2&&!options.d10r1)throw Error('D10-R2 requires D10-R1');
     if(options.d10h2&&!options.d10r2)throw Error('D10-R2-H2 requires D10-R2');
     if(options.d10h2b&&!options.d10h2)throw Error('H2-B requires fixed R2 + H2');
+    if(options.d10r4gen2ri&&!options.d10r4rauth1a)throw Error('GEN2-R-I requires R-AUTH1-A');
     if(options.d10r4rauth1a&&!options.d10r4ra3)throw Error('R-AUTH1-A requires R-A3');
     if(options.d10r4ra3&&!options.d10r4ra2r)throw Error('R-A3 requires R-A2-R');
     if(options.d10r4ra2r&&!options.d10r4ra2)throw Error('R-A2-R requires R-A2');
@@ -58,6 +59,7 @@ function createReader(options = {}, worker = false) {
         if(options.d10r3)require('./d10-r3-a-overlay.cjs').applyWorker(edit);
         if(options.d10r4ra2)require('./d10-r4-r-a2-overlay.cjs').worker(edit);
         if(options.d10r4ra2r)require('./d10-r4-r-a2-overlay.cjs').cancelSettlement(edit);
+        if(options.d10r4gen2ri)require('./d10-r4-r-gen2-r-i-overlay.cjs').worker(edit);
         return reader;
     }
     edit('native-facts', [
@@ -755,6 +757,7 @@ function createReader(options = {}, worker = false) {
              "                if (privateReplay && f.mediaWaiting === true && f.visible === true &&\n                    f.adActive === false && f.seeking === false) {\n                    phase = 'WAITING_MEDIA';\n                    return false;\n                }\n                if (!event('AD_EXIT_READY', { hidden: false })) return false;"]
         ]);
     }
+    if(options.d10r4gen2ri)require('./d10-r4-r-gen2-r-i-overlay.cjs').content(edit);
     return reader;
 }
 
