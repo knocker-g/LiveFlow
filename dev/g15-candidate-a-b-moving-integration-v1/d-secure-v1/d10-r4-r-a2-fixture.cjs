@@ -13,7 +13,7 @@ const counts = t => {
         public:t.publications.length,rows:rows.map(row=>[row.state,row.result,row.followed===true])};
 };
 
-async function trySource(shell, kind, enabled, logging='normal') {
+async function trySource(shell, kind, enabled, logging='normal', delayed=false) {
     let requested=A, captured=A, shape='missing', held, unblock;
     let intercepted=false,loggerCalls=0;
     const t=await setup(shell,{
@@ -115,7 +115,7 @@ async function trySource(shell, kind, enabled, logging='normal') {
     }
     captured=kind==='wrongTarget'?C:requested;
     shape=['permanent','late','crossTab'].includes(kind)?'missing':'ready';
-    await cue(t);await clock(t,500);
+    await cue(t);await clock(t,delayed?2400:500);
     if(kind==='staleChild'&&enabled){
         assert.ok(held);
         t.show(null);await cue(t,'yt-navigate-finish');
@@ -141,7 +141,7 @@ async function trySource(shell, kind, enabled, logging='normal') {
         await t.flush();
         assert.equal(counts(t).main,3);
         assert.ok(waiting,'peer waits for the active discovery child');
-        unblock();await t.flush();await clock(t,750);
+        unblock();await t.flush();await clock(t,delayed?2650:750);
         assert.equal(counts(t).main,4);
         assert.equal(counts(t).read,0);
         return counts(t);
@@ -167,7 +167,7 @@ async function trySource(shell, kind, enabled, logging='normal') {
     return result;
 }
 
-async function repeatedAbsence(shell){
+async function repeatedAbsence(shell,delayed){
     let target=A;
     const t=await setup(shell,{source:()=>target,configure({h}){
         inject(h,({watch})=>{
@@ -179,8 +179,8 @@ async function repeatedAbsence(shell){
     for(const next of [B,C,A]){
         target=next;t.show(next);
         await clock(t,time);await cue(t,'yt-navigate-finish');
-        await cue(t);await clock(t,time+200);await cue(t);
-        time+=600;
+        await cue(t);await clock(t,time+(delayed?2200:200));await cue(t);
+        time+=delayed?2600:600;
     }
     const result=counts(t);
     assert.deepEqual([result.data,result.main,result.read,result.admits,result.animation],[7,7,0,0,0]);
@@ -206,15 +206,15 @@ async function previousOwner(shell){
     return counts(t);
 }
 
-async function verify(candidate, baseline, adapter, reference) {
+async function verify(candidate, baseline, adapter, reference, delayed=false) {
     const red=adapter.exports(baseline), green=adapter.exports(candidate), cases={};
     for(const name of ['stale','current'])cases['red_'+name]=await trySource(red,name,false);
     for(const name of ['stale','current','ready','permanent','late','noCue','null','accessor','exception',
         'malformed','unknown','settlementUnknown','continuity','wrongTarget','noReceipt','invalidTiming','top','aba','reconnect','foreignPort','foreignDocument','restart','simultaneous','staleChild','crossTab'])
-        cases[name]=await trySource(green,name,true);
+        cases[name]=await trySource(green,name,true,'normal',delayed);
     const r3=await crossTarget(green,'lag',true,null,{fromReplay:true,toReplay:true});
     assert.deepEqual([r3.data,r3.main,r3.read,r3.animation],[3,3,2,2]);
     const incumbent=await require('./d10-r4-ui-a2-r-fixture.cjs').verify(candidate,adapter,reference);
-    return {cases,r3,incumbent,priorOwner:await previousOwner(green),repeatedSPA:await repeatedAbsence(green)};
+    return {cases,r3,incumbent,priorOwner:await previousOwner(green),repeatedSPA:await repeatedAbsence(green,delayed)};
 }
 module.exports = {verify,trySource};

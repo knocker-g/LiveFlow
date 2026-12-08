@@ -149,4 +149,13 @@ function cancelSettlement(edit) {
     ]);
 }
 
-module.exports={worker,content,cancelSettlement};
+function waitForReadiness(edit) {
+    edit('dev-d-reconcile', [
+        ["   if(candidateAttempt.lag){\n    const wait=candidateAttempt.recoveryWait;",
+         "   if(candidateAttempt.lag||candidateAttempt.discoveryChild){\n    const wait=candidateAttempt.recoveryWait;"],
+        ['if(lag)beginRecoveryWait(candidateAttempt);', 'if(lag||discovery)beginRecoveryWait(candidateAttempt);'],
+        ['   attempt.discoveryInvalid=true;', "   attempt.discoveryInvalid=true;\n   dropRecoveryWait(attempt,'B1R_CANCELLED');"]
+    ]);
+}
+
+module.exports={worker,content,cancelSettlement,waitForReadiness};

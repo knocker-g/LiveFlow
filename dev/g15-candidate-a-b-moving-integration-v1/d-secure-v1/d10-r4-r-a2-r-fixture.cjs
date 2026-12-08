@@ -46,11 +46,11 @@ function peer(t,target=C){
     return pair;
 }
 
-async function race(shell, child, corrected, control='cancel'){
+async function race(shell, child, corrected, control='cancel', delayed=false){
     const {t,go}=await scene(shell);
     if(child){await go(B);await tick(t,300);}
     const before=t.h.injections.length;
-    const terminalClock=child?617:317;
+    const terminalClock=child?(delayed?2617:617):317;
     let committed,cancel,packet,activeKey;
     t.db.beforeAck=async rows=>{
         const key=rows.get(slot)?.active?.key;
@@ -76,7 +76,7 @@ async function race(shell, child, corrected, control='cancel'){
         t.h.advanceClock(terminalClock);
         cancel=t.messages('D_DATA_CANCEL').filter(item=>item.operationId===row.generation).length;
     };
-    if(child){await tick(t,600);await cue(t);}
+    if(child){await tick(t,600);await cue(t);if(delayed)await tick(t,2600);}
     else{await tick(t,300);await go(B);}
     assert.equal(committed?.state,'SPENT');
     assert.equal(committed?.result,'RESERVED');
@@ -169,4 +169,4 @@ async function verify(candidate, baseline, adapter) {
     return {cancellation,controls,diagnostic,retiredOwner:await retiredOwner(green)};
 }
 
-module.exports={verify};
+module.exports={verify,race,retiredOwner};
