@@ -53,7 +53,11 @@ const emitH2Corr=process.argv.includes('--emit-d10-r4-h2-corr');
 const verifyH2Corr=process.argv.includes('--verify-existing-d10-r4-h2-corr');
 const h2Corr=process.argv.includes('--d10-r4-h2-corr')||emitH2Corr||verifyH2Corr;
 assert.ok(!(emitH2Corr&&verifyH2Corr)&&!(h2Corr&&(emitGen2RI||verifyGen2RI)));
-const gen2RI=h2Corr||process.argv.includes('--d10-r4-r-gen2-r-i')||emitGen2RI||verifyGen2RI;
+const emitF1I=process.argv.includes('--emit-d10-r4-r-gen2-f1-i');
+const verifyF1I=process.argv.includes('--verify-existing-d10-r4-r-gen2-f1-i');
+const f1I=process.argv.includes('--d10-r4-r-gen2-f1-i')||emitF1I||verifyF1I;
+assert.ok(!(emitF1I&&verifyF1I)&&!(f1I&&(h2Corr||emitGen2RI||verifyGen2RI)));
+const gen2RI=f1I||h2Corr||process.argv.includes('--d10-r4-r-gen2-r-i')||emitGen2RI||verifyGen2RI;
 assert.ok(!(emitGen2RI&&verifyGen2RI)&&!(gen2RI&&(emitRAuth1A||verifyRAuth1A)));
 const rAuth1A=process.argv.includes('--d10-r4-r-auth1-a')||emitRAuth1A||verifyRAuth1A||gen2RI;
 assert.ok(!(emitRAuth1A&&verifyRAuth1A)&&!(rAuth1A&&(emitRA3||verifyRA3)));
@@ -744,6 +748,65 @@ if(d10b0){
                                                             const builtGen={contentCode:gen.content.code,workerCode:gen.worker.code,manifest:ref.manifest};
                                                             const pins=Object.fromEntries(Object.entries(gen).map(([side,item])=>
                                                                 [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                                            if(f1I){
+                                                                const fixed='build/d-secure-v1-d10-r4-r-gen2-r-i-20261208';
+                                                                const fixedFiles=Object.fromEntries([...fs.readFileSync(
+                                                                    new URL('./d10-r4-r-gen2-r-i-evidence.md',import.meta.url),'utf8')
+                                                                    .matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)]
+                                                                    .map(([,name,digest])=>[name,digest]));
+                                                                const verifyFixed=()=>assert.equal(verifyArtifact({out:fixed,files:fixedFiles},
+                                                                    'd28057a484d0d716041ec51a94196528baf967df346557616ea189bb44e303ca'),13);
+                                                                verifyFixed();
+                                                                const baseline={contentCode:readArtifact(fixed+'/dist/content.js').toString('utf8'),
+                                                                    workerCode:readArtifact(fixed+'/dist/worker.js').toString('utf8'),
+                                                                    manifest:JSON.parse(readArtifact(fixed+'/manifest.json'))};
+                                                                assert.equal(baseline.contentCode,gen.content.code);
+                                                                assert.equal(baseline.workerCode,gen.worker.code);
+                                                                const output=compose({...h1Options,d10r4uia2r:true,d10r4ra2:true,
+                                                                    d10r4ra2r:true,d10r4ra3:true,d10r4rauth1a:true,d10r4gen2ri:true,d10r4gen2f1i:true});
+                                                                const diff={};
+                                                                for(const side of ['content','worker']){
+                                                                    assert.deepEqual(graphOf(output[side].code),graphOf(gen[side].code));
+                                                                    diff[side]=Object.keys(output[side].sources).filter(name=>
+                                                                        output[side].sources[name]!==gen[side].sources[name]).sort();
+                                                                    assert.doesNotMatch(output[side].code,/fixtureAck|fixtureF1|fixtureRejectBootstrap|fixtureBoundary/);
+                                                                }
+                                                                assert.deepEqual(diff,{content:['src/dev-b-authority.js','src/dev-d-client.js','src/dev-d-reconcile.js','src/production-content.js'],
+                                                                    worker:['src/dev-b-authority.js']});
+                                                                assert.deepEqual(endpointsFrom(output),endpointsFrom(gen));
+                                                                const pinned=Object.fromEntries(Object.entries(output).map(([side,item])=>
+                                                                    [side,{modules:Object.keys(item.sources).length,sha256:hash(item.code)}]));
+                                                                const focus=require('./d10-r4-r-gen2-f1-i-fixture.cjs');
+                                                                const built={...baseline,contentCode:output.content.code,workerCode:output.worker.code};
+                                                                const h2Fixed='build/d-secure-v1-d10-r4-h2-corr-20261208';
+                                                                const h2Files=Object.fromEntries([...fs.readFileSync(
+                                                                    new URL('./d10-r4-h2-corr-evidence.md',import.meta.url),'utf8')
+                                                                    .matchAll(/^\| \x60([^\x60]+)\x60 \| \x60([0-9a-f]{64})\x60 \|$/gm)]
+                                                                    .map(([,name,digest])=>[name,digest]));
+                                                                const verifyH2Fixed=()=>assert.equal(verifyArtifact({out:h2Fixed,files:h2Files},
+                                                                    '1885f4037878dc4d9e2885458c7b84d7503fb55e406171658e60608f02168e2c'),13);
+                                                                verifyH2Fixed();
+                                                                const results=verifyF1I?null:await focus.verify(built,baseline,adapter);
+                                                                const regression=verifyF1I?null:{
+                                                                    gen2:await require('./d10-r4-r-gen2-r-i-fixture.cjs').verify(built,ref,adapter),
+                                                                    ui:await require('./d10-r4-ui-a2-r-fixture.cjs').verify(built,adapter,h1Built),
+                                                                    ad:await require('./d10-r-auth1-a-fixture.cjs').verify(built,r,adapter)
+                                                                };
+                                                                const emitted=emitF1I||verifyF1I?emitter.emit({root,artifactRoot,targets:output,
+                                                                    bundles:pinned,manifest:baseline.manifest,previousFiles:fixedFiles,
+                                                                    preserved:{...preservedR3,r3:13,h1:13,uiA2R:13,ra2:13,ra2r:13,ra3:13,auth:13,gen2:13,h2corr:13},
+                                                                    r4f1i:true,verifyExisting:verifyF1I}):null;
+                                                                if(emitted){
+                                                                    assert.equal(emitted.built.contentCode,built.contentCode);
+                                                                    assert.equal(emitted.built.workerCode,built.workerCode);
+                                                                    emitted.readback();
+                                                                }
+                                                                verifyFixed();verifyH2Fixed();
+                                                                console.log(JSON.stringify({diff,pinned,results,regression:regression&&{
+                                                                    gen2Cases:Object.keys(regression.gen2.cases),ledger:regression.gen2.ledger,ui:true,ad:true
+                                                                },artifact:emitted?.evidence}));
+                                                                process.exit(0);
+                                                            }
                                                             if(h2Corr){
                                                                 const fixed='build/d-secure-v1-d10-r4-r-gen2-r-i-20261208';
                                                                 const fixedFiles=Object.fromEntries([...fs.readFileSync(
