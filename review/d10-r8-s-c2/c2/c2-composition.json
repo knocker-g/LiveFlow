@@ -1,0 +1,86 @@
+{
+  "content": {
+    "stoppedR8S": "69066abfb48a35e9647635611b421d2f4d0f45daa3cde9cb44d75d7ed9fc334d",
+    "candidate": "2190c7d25b6442a91d5a806c08d24a9591ff22c09293c83e874eada6d0d3ea2c",
+    "graph": 42,
+    "moduleDiff": [
+      {
+        "name": "acquisition-owner",
+        "before": "22fdd293fefaf5cfd66142ebfe176dd9afd8e88420027b4a22ec9f6cbb52dc08",
+        "after": "2809aeee10b1200357e7c57b2c4fb3f76e6e8c9645a0d54cdcc3be1a92859ca7",
+        "lineBefore": 3,
+        "lineAfter": 3
+      },
+      {
+        "name": "occurrence-provenance",
+        "before": "82f57d10e1d500500b87de5ac584d6eba00f0e1cedbca528a6c4d5dbdfeb985b",
+        "after": "e072fa5a4a0584f75d6bc0ad8995fb728219cc2419d134833988a00b08146f95",
+        "lineBefore": 6927,
+        "lineAfter": 6965
+      },
+      {
+        "name": "ten-stage-collector",
+        "before": "f82f95ce279fc5439dc3aee98c6443248db21ea3774c30cdbd9fabf9f2ab5683",
+        "after": "953be3035e073c7beae8c38d0f4973f0d486abefd7ca43199ffcb1350feb1bdb",
+        "lineBefore": 12059,
+        "lineAfter": 12100
+      },
+      {
+        "name": "dev-d-accounting",
+        "before": "a9bc2a7dc6136fb055a790ec10347b74b0bd2f2ee574700d805067257d6a2489",
+        "after": "8cf2be3de107ceab929f448e8613c3f2db0ee02260f2c4adde0f3cda195e4207",
+        "lineBefore": 5118,
+        "lineAfter": 5137
+      },
+      {
+        "name": "dev-b-authority",
+        "before": "4316fc6244882107f81eaeb42a7778bf48260d3f495be2116817da2e6f875c2f",
+        "after": "8277b9f640b7fc952ebda36fcbb3ec743ef929d8f067c4e1aa0f8e31dedafdba",
+        "lineBefore": 4264,
+        "lineAfter": 4282
+      },
+      {
+        "name": "dev-d-client",
+        "before": "001e23c38deb5da4989c581d1b6bd446d95edb60ba6bd697b724269f86b013a8",
+        "after": "49299478a9e4364eec140bd4943dee9d843597a728404938d96da1a9be33c574",
+        "lineBefore": 5382,
+        "lineAfter": 5420
+      },
+      {
+        "name": "d1-console",
+        "before": "bc9f547f89cf07e6dc85cab866b79187c348255f8d722dc963e578926a261fa9",
+        "after": "e3d90e469d0e74917c02b5b8e23a3668359fbbb3ae9fa17a2f22dbce95d6f269",
+        "lineBefore": 4197,
+        "lineAfter": 4214
+      }
+    ]
+  },
+  "worker": {
+    "stoppedR8S": "4a487659d896954e46ec90453b0a707840512285d6aa6ba899039b9b645027f1",
+    "candidate": "bba148b9607036f2ac55752b5fa30e6f92ebbf658ec0fea8a56747c96ea06334",
+    "graph": 8,
+    "moduleDiff": [
+      {
+        "name": "persistent-store",
+        "before": "5d6cc5c04fa6b04c698ac1e6c8bb6bc3f6d853f996f72ce74fbaf61e0e292740",
+        "after": "f254d61790fabead366bb6d8cf47ea72b623ec8acb820a23810ccefdbd57f690",
+        "lineBefore": 1527,
+        "lineAfter": 1529
+      },
+      {
+        "name": "dev-b-authority",
+        "before": "082bfe676d07066e03ddd113530bfd9c8dc97e205cca763b024b99d3d58ee306",
+        "after": "fe84814a73dfa568e81f2585039f90dd0136b80f3407d77efec8240e0e80aa87",
+        "lineBefore": 573,
+        "lineAfter": 574
+      },
+      {
+        "name": "d1-console",
+        "before": "1ef58d229bfb9975af0084df2ae37d51a840bb9e0241d77fe566f6ca43a0e50a",
+        "after": "5edfe05190ddd83acaa13058edbd6400a22be0548f864ad66ea31a29e2c5f9aa",
+        "lineBefore": 506,
+        "lineAfter": 506
+      }
+    ]
+  }
+}

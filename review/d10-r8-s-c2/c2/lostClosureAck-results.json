@@ -1,0 +1,28 @@
+{
+  "mode": "lostClosureAck",
+  "candidate": {
+    "before": {
+      "stage": "RESERVED",
+      "classification": "LOCAL_FLIGHT_ACTIVE"
+    },
+    "counts": {
+      "data": 1,
+      "main": 1,
+      "fetch": 1,
+      "anim": 1,
+      "publication": 0
+    },
+    "oldStage": "CLOSED",
+    "oldClassification": "NO_EMISSION_PROVEN",
+    "activeOld": false,
+    "beginResponse": "UNKNOWN_DENY",
+    "withheldStatus": "COMMITTED",
+    "closureRequests": 1,
+    "reasons": [
+      "C2_SLOT_CLOSED",
+      "C2_CLOSURE_UNCONFIRMED",
+      "BEGIN_RESULT_UNKNOWN",
+      "READ_ACCOUNTING_UNKNOWN"
+    ]
+  }
+}

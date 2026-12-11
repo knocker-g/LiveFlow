@@ -1,0 +1,89 @@
+{
+  "baseline": {
+    "initial": {
+      "data": 1,
+      "main": 1,
+      "fetch": 1,
+      "anim": 1,
+      "publication": 0
+    },
+    "beforeRelease": {
+      "stage": "RESERVED",
+      "classification": "LOCAL_FLIGHT_ACTIVE"
+    },
+    "final": {
+      "data": 2,
+      "main": 2,
+      "fetch": 2,
+      "anim": 1,
+      "publication": 0
+    },
+    "active": {
+      "stage": "DISPATCHING",
+      "classification": "EMISSION_UNKNOWN"
+    },
+    "oldStage": "CLOSED",
+    "oldClassification": "NO_EMISSION_PROVEN",
+    "sameSlot": false,
+    "dataRows": 2,
+    "successorStarts": 2,
+    "revoked": true,
+    "lifecycle": [
+      "FULL_L1_RECEIPT",
+      "RETIREMENT_COMPLETED",
+      "DATA_SENT",
+      "DATA_COMMITTED",
+      "BEGIN_COMMITTED"
+    ],
+    "beginAck": "COMMITTED",
+    "historicalClosureRequests": [
+      "EXCLUDED_FETCH"
+    ]
+  },
+  "candidate": {
+    "initial": {
+      "data": 1,
+      "main": 1,
+      "fetch": 1,
+      "anim": 1,
+      "publication": 0
+    },
+    "beforeRelease": {
+      "stage": "RESERVED",
+      "classification": "LOCAL_FLIGHT_ACTIVE"
+    },
+    "final": {
+      "data": 2,
+      "main": 2,
+      "fetch": 2,
+      "anim": 1,
+      "publication": 0
+    },
+    "active": {
+      "stage": "DISPATCHING",
+      "classification": "EMISSION_UNKNOWN"
+    },
+    "oldStage": "CLOSED",
+    "oldClassification": "NO_EMISSION_PROVEN",
+    "sameSlot": false,
+    "dataRows": 2,
+    "successorStarts": 2,
+    "revoked": true,
+    "lifecycle": [
+      "C2_LOCAL_FETCH_EXCLUDED",
+      "C2_SLOT_CLOSED",
+      "BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN",
+      "C2_PROOF_CONSUMED",
+      "FULL_L1_RECEIPT",
+      "RETIREMENT_COMPLETED",
+      "DATA_SENT",
+      "DATA_COMMITTED",
+      "C2_BEGIN_SENT",
+      "BEGIN_COMMITTED"
+    ],
+    "beginAck": "UNKNOWN_DENY",
+    "historicalClosureRequests": [
+      "NO_EMISSION"
+    ]
+  }
+}

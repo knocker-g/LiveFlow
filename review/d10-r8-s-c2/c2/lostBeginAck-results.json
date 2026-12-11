@@ -1,0 +1,26 @@
+{
+  "mode": "lostBeginAck",
+  "candidate": {
+    "before": {
+      "stage": "DISPATCHING",
+      "classification": "EMISSION_UNKNOWN"
+    },
+    "counts": {
+      "data": 1,
+      "main": 1,
+      "fetch": 1,
+      "anim": 1,
+      "publication": 0
+    },
+    "oldStage": "DISPATCHING",
+    "oldClassification": "EMISSION_UNKNOWN",
+    "activeOld": true,
+    "beginResponse": "NOT_DELIVERED",
+    "withheldStatus": "COMMITTED",
+    "closureRequests": 0,
+    "reasons": [
+      "BEGIN_RESULT_UNKNOWN",
+      "READ_ACCOUNTING_UNKNOWN"
+    ]
+  }
+}

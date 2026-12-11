@@ -1,0 +1,71 @@
+{
+  "mode": "live",
+  "candidate": {
+    "before": {
+      "stage": "RESERVED",
+      "classification": "LOCAL_FLIGHT_ACTIVE"
+    },
+    "counts": {
+      "data": 2,
+      "main": 1,
+      "fetch": 1,
+      "anim": 1,
+      "publication": 0
+    },
+    "oldStage": "RESERVED",
+    "oldClassification": "LOCAL_FLIGHT_ACTIVE",
+    "activeOld": true,
+    "beginResponse": "UNKNOWN_DENY",
+    "withheldStatus": null,
+    "closureRequests": 0,
+    "reasons": [
+      "BEGIN_RESULT_UNKNOWN",
+      "FULL_L1_RECEIPT"
+    ]
+  },
+  "stoppedR8S": {
+    "before": {
+      "stage": "RESERVED",
+      "classification": "LOCAL_FLIGHT_ACTIVE"
+    },
+    "counts": {
+      "data": 2,
+      "main": 1,
+      "fetch": 1,
+      "anim": 1,
+      "publication": 0
+    },
+    "oldStage": "RESERVED",
+    "oldClassification": "LOCAL_FLIGHT_ACTIVE",
+    "activeOld": true,
+    "beginResponse": "UNKNOWN_DENY",
+    "withheldStatus": null,
+    "closureRequests": 0,
+    "reasons": [
+      "BEGIN_RESULT_UNKNOWN",
+      "FULL_L1_RECEIPT"
+    ]
+  },
+  "baseline": {
+    "before": {
+      "stage": "RESERVED",
+      "classification": "LOCAL_FLIGHT_ACTIVE"
+    },
+    "counts": {
+      "data": 2,
+      "main": 2,
+      "fetch": 2,
+      "anim": 1,
+      "publication": 0
+    },
+    "oldStage": "CLOSED",
+    "oldClassification": "NO_EMISSION_PROVEN",
+    "activeOld": false,
+    "beginResponse": "COMMITTED",
+    "withheldStatus": null,
+    "closureRequests": 0,
+    "reasons": [
+      "FULL_L1_RECEIPT"
+    ]
+  }
+}
