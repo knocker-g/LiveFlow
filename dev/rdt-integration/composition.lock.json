@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "baselineCommit": "a243ea41ffa337ed7b0566a305d0d9a8b6db12c6",
+  "input": "D21 pinned external artifact; 13-file aggregate 9361826e5d2fbee9f040fcc185a1a65534705802512986ed11ff8342517df39b",
+  "recipe": "Replace the exact module bodies in order (D27 then D28-A). Verify inputs and output by SHA256 before packaging. The D21 artifact is an external input.",
+  "profiles": {
+    "d21": {
+      "content": "f499a8e7a3d813b49610df577b18c568e3d0c499fcaa7feceaf84399ae10ebb6",
+      "worker": "1abd532b6c2b2956ff08039548803ccf96d5e6413c9397334752e61cfc72c0d6"
+    },
+    "d27": {
+      "content": "14b011e935eecd8823cb76065bccc10d5cd36ab320311e7ce3819d99ca2f2a18",
+      "worker": "aad00b3dfd63a53072edcea2536bbecb448f88cc16362811c9fa8a21747f11bf"
+    },
+    "d28": {
+      "content": "a61f7a2717fdc890c51494f4b947b17b24ae7312a86d444cd9c25db1ce35cd8d",
+      "worker": "aad00b3dfd63a53072edcea2536bbecb448f88cc16362811c9fa8a21747f11bf"
+    }
+  },
+  "modules": [
+    {
+      "stage": "d27",
+      "side": "content",
+      "module": "dev-b-authority",
+      "path": "dev/rdt-integration/d27/content/dev-b-authority.js",
+      "sha256": "e994ab792631c9b7e2d2665473db92990dfea9a99af6c4aedbbc383ec5c1acfb",
+      "bytes": 63579
+    },
+    {
+      "stage": "d27",
+      "side": "content",
+      "module": "dev-d-client",
+      "path": "dev/rdt-integration/d27/content/dev-d-client.js",
+      "sha256": "fb5aa64164bbe1ee3673018e785ae0381dce39351773efd612f664d22b303861",
+      "bytes": 19406
+    },
+    {
+      "stage": "d27",
+      "side": "content",
+      "module": "dev-d-reconcile",
+      "path": "dev/rdt-integration/d27/content/dev-d-reconcile.js",
+      "sha256": "1f3f160641879291b7b29da5353aa025a1fe7309734c70387dc71aab49fa7c08",
+      "bytes": 34442
+    },
+    {
+      "stage": "d28-a",
+      "side": "content",
+      "module": "dev-d-accounting",
+      "path": "dev/rdt-integration/d28-a/content/dev-d-accounting.js",
+      "sha256": "58ea1fa77172fe9451bdb2845d5740ac810568246daf7a9af6bee30dcf5199ea",
+      "bytes": 18600
+    },
+    {
+      "stage": "d28-a",
+      "side": "content",
+      "module": "dev-d-client",
+      "path": "dev/rdt-integration/d28-a/content/dev-d-client.js",
+      "sha256": "fad1f44a3f4da80e2fa3de599c3d11129cbaa02766c16d9c9983c8376103ba1d",
+      "bytes": 19739
+    },
+    {
+      "stage": "d27",
+      "side": "worker",
+      "module": "dev-b-authority",
+      "path": "dev/rdt-integration/d27/worker/dev-b-authority.js",
+      "sha256": "bf9ab889eaacdf94102e95fc542db2ca1e3236c48f04f35a505cb170d5d848ab",
+      "bytes": 62558
+    },
+    {
+      "stage": "d27",
+      "side": "worker",
+      "module": "persistent-store",
+      "path": "dev/rdt-integration/d27/worker/persistent-store.js",
+      "sha256": "baafe0cd7fa674550761d9f2473de98648b47e5529ba98a6e92563f74cc126cc",
+      "bytes": 43109
+    }
+  ],
+  "qualification": "D28-A PARTIAL_OFFLINE; Native continuity and full clean-clone reproduction remain unqualified.",
+  "excluded": "Rejected timing diagnostic and local/generated fixtures are outside this source-only payload."
+}
