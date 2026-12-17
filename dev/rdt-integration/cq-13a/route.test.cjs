@@ -72,7 +72,50 @@ async function check(uncertain) {
     assert.equal(await t.enroll(2), uncertain ? 'UNKNOWN_DENY' : 'COMMITTED');
     assert.equal(slot(),previous);
 }
+// Characterization of the pinned baseline. Run with a fixed CQ-10 directory.
+// This tests parser and store boundaries, not the extension lifecycle.
+async function characterizeReload(directory) {
+    const {compose} = require('./compose.cjs');
+    const {moduleLocation} = require('../test/compose.cjs');
+    const content = compose(directory, 'content');
+    const {start,end} = moduleLocation(content, 'chat-read-core');
+    const loaded = {exports:{}};
+    new Function('module','exports','require',content.slice(start,end))(loaded,loaded.exports,require);
+    const core = loaded.exports;
+    for (const present of [true,false]) {
+        const item = {continuation:'synthetic-next'};
+        if (present) item.timeoutMs = 1000;
+        const payload = {continuationContents:{liveChatContinuation:{
+            continuations:[{reloadContinuationData:item}]
+        }}};
+        const info = core.extractContinuationInfoFromResponse(payload);
+        assert.equal(info.type,'reloadContinuationData');
+        assert.equal(info.timeoutMs,present ? 1000 : null);
+        const validation = core.validateLiveChatReadResponse(payload);
+        assert.equal(validation.ok,present);
+        if (!present) assert.equal(validation.errorType,'invalid_timeout');
+        const t = await seed();
+        const bound = t.bound(1);
+        const key = first + ':READ:1';
+        assert.equal(await bound.claim({key,current}),'COMMITTED');
+        assert.equal(await bound.beforeDispatch({key,current}),'COMMITTED');
+        const result = await bound.settle({key,delay:info.timeoutMs,
+            normalLiveProof:validation.ok ? current : undefined});
+        assert.equal(result,present ? 'COMMITTED' : 'UNKNOWN_DENY');
+        if (!present) await bound.unknown(key);
+        const slot = t.db.rows.get('@global').active;
+        assert.equal(slot === null,present);
+        t.tick(30000);
+        assert.equal(await t.store.data(data(2,{targetId:'other-synthetic-video'})),'COMMITTED');
+        assert.equal(await t.finish(2),'COMMITTED');
+        assert.equal(await t.enroll(2),present ? 'COMMITTED' : 'UNKNOWN_DENY');
+        assert.equal(t.db.rows.get('@global').active,slot);
+    }
+    console.log('Pinned reload timing and registration outcomes reproduced');
+}
+
 (async () => {
+    if (process.argv[2]) await characterizeReload(process.argv[2]);
     await check(false);
     await check(true);
     console.log('Same-document registration controls passed');
