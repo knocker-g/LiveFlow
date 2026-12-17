@@ -1,0 +1,46 @@
+{
+  "bundles": {
+    "content": {
+      "before": "aba49743521e0e07be002652a13d0f661193f1b2147cfaba3ce6df5d8bdf990e",
+      "after": "28ecd4f34545cd971869055117bd09d2a3a0a7c819f5a6cfa93d3aff89d3572f"
+    },
+    "worker": {
+      "before": "0d35be08f4e2ac1ffc79a6e1148d0f2c84cbfc32d295b1c6a6e244400a14ad57",
+      "after": "bf152deb9b647cfead6a97a64d8b135a5fee1d62fec82f6d6687dae8bf58511c"
+    }
+  },
+  "modules": {
+    "content/acquisition-owner.js": {
+      "before": "59e7b9d61eb506e99777082b74e37690dde311315cd1f9b4bd5b701953f4164a",
+      "after": "12f303c9431f12efc2b91aa33836462ddbdeb5a408860c5c5175ea70c0d1e6f9"
+    },
+    "content/dev-b-authority.js": {
+      "before": "3c481dd2fe61786f68fd71f5e4d14a2bb11a3921ac5749606b69482ef2b65b33",
+      "after": "f9fd844af13686c949b396d96d8837368d5d2a9a86a6add9a63790fc4937ab43"
+    },
+    "content/dev-d-accounting.js": {
+      "before": "58ea1fa77172fe9451bdb2845d5740ac810568246daf7a9af6bee30dcf5199ea",
+      "after": "9e49023e053fe05f255276171bd4ff483c2834e1f0d932c4cca004a86cd216e9"
+    },
+    "content/dev-d-client.js": {
+      "before": "fad1f44a3f4da80e2fa3de599c3d11129cbaa02766c16d9c9983c8376103ba1d",
+      "after": "9af29ea7693d5517be2c3b86fcd7496c0e2f265a1422c8fa2312de34a9d72076"
+    },
+    "content/dev-d-reconcile.js": {
+      "before": "dea2a875cc5c65beab5304665046109d8325564344bb5274bb9a8776d9656f44",
+      "after": "fd128de3ec2d5ae868d24778bd0e68345d603756921488481cb4ec505794464c"
+    },
+    "content/production-content.js": {
+      "before": "da9cdecf43aece1407419f925b9cfaf147ce6b9d7837087ac77e906467f9305d",
+      "after": "e9b755a77c6779e66037a22fbf516f0952343872b86e07ef2a5c376d35ad80e6"
+    },
+    "worker/dev-b-authority.js": {
+      "before": "4cb6da7521ab0d77c03f90eaef99dcf1c7d1a4429e4b54c432de32d480f19dce",
+      "after": "f1edc793f661f225474631fd224874975f0dcd7991fe845578f70734eec69b22"
+    },
+    "worker/persistent-store.js": {
+      "before": "fe7324f3ba8e2a00048a4b75970ad8c7f65fd197b272e3fe38b83caa190b86d5",
+      "after": "acad83c025e9c86598c48fd7f7edb42bc6444581d911a8976c8c8be49cfbdb9e"
+    }
+  }
+}
