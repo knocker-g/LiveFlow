@@ -1,0 +1,35 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {apply,sha}=require('./compose.cjs');
+const result=apply(fs.readFileSync(process.argv[2],'utf8'));
+assert.equal(sha(result),'f3fc0088cdde8a0e611637769d7b598d50f0260f3d4fdbf0efe9246cf48ebe5f');
+new vm.Script(result);
+function section(start,end){
+ const i=result.indexOf(start),j=result.indexOf(end,i);
+ assert.ok(i>=0&&j>i);
+ return result.slice(i,j);
+}
+const parse=vm.runInNewContext(section('function targetFromURL(raw){','\n')+';targetFromURL',{URL});
+assert.equal(parse(undefined),undefined);
+assert.equal(parse('invalid'),undefined);
+const root=['https:','','www.youtube.com',''].join('/');
+assert.equal(parse(root),null);
+assert.equal(parse(root+'watch?v=a&v=b'),undefined);
+const create=vm.runInNewContext(section('function createNavigationReadiness(','function createReconciler(')+'createNavigationReadiness');
+const navigation=create({observeTarget:()=>parse(root+'watch?v=a')},{});
+const activeNavigation=navigation.observed(),active={};
+const ctx={activeNavigation,active,retired:active,activeBinding:{mode:'live',targetId:'a'},attempt:{navigation:activeNavigation},navigation};
+const returning=vm.runInNewContext(section('function returningLive(nav)','// Timing only: one unstarted Watch')+'returningLive',ctx);
+assert.equal(returning(activeNavigation),false);
+navigation.sample(null);
+const next=navigation.sample('a','yt-navigate-finish');
+assert.equal(returning(next),true);
+ctx.retired=null;assert.equal(returning(next),false);ctx.retired=active;
+ctx.activeBinding.mode='replay';assert.equal(returning(next),false);ctx.activeBinding.mode='live';
+ctx.attempt.navigation=next;assert.equal(returning(next),false);
+assert.equal(navigation.sample(undefined),null);
+assert.equal(navigation.observed(),null);
+const transition=vm.runInNewContext(section('function classifySameTargetChatModeTransition(','function computeReplayAccountingLoss(')+'classifySameTargetChatModeTransition');
+assert.equal(transition({previousMode:'live',nextMode:'replay',previousTargetIdentity:'same',nextTargetIdentity:'same'}),'LIVE_TO_REPLAY');
+if(process.argv[3])fs.writeFileSync(process.argv[3],result,{flag:'wx'});
+console.log('PASS',sha(result));
