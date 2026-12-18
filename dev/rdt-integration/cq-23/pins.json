@@ -1,0 +1,10 @@
+{
+  "content": {
+    "before": "770f4d12df847dfa151e4311f639fe79e2f8c06883c741681bf97ce39ccb42af",
+    "after": "698cdf80a99b2989d656b2c6f9bf3d682e6a81e50a5970e60b392a6ad7d0ef7a"
+  },
+  "worker": {
+    "before": "c30a82e7d5f70c80399894bb1127a7128bc2c5e2afc46013513d38b923091fdb",
+    "after": "c30a82e7d5f70c80399894bb1127a7128bc2c5e2afc46013513d38b923091fdb"
+  }
+}
