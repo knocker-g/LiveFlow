@@ -1,0 +1,12 @@
+﻿'use strict';
+const a=require('node:assert/strict'),{apply,sha}=require('./compose.cjs'),base=require('../cq-25/compose.cjs');
+const dist=process.argv[2],source=apply(base.candidate('content',dist).result);
+a.equal(sha(source),'59339bee3086bbe6b49870c650e39d1d8226e2f2ae1012ee5b6980a6a7288682');
+a.equal(sha(base.candidate('worker',dist).result),'c30a82e7d5f70c80399894bb1127a7128bc2c5e2afc46013513d38b923091fdb');
+const phase=new Function('privateLive','f','let phase;'+source.match(/phase = privateLive && f\.adActive === true[^;]*;/)[0]+'return phase');
+const gate=new Function('phase','accepted','resume','flight','const privateLive=true,canResumeGap=()=>resume&&!flight, retirementAudit=false,pendingFault=false,dReadyWaiter=null,gapSeen=false,gapSuspended=false,gapInvalidated=false,terminalizing=false,origins={isDelivering:()=>false},readTimer=null;'+source.match(/function canFenceLiveTransport\(\) \{[^}]+\}/)[0]+'return canFenceLiveTransport()');
+const ad=phase(true,{adActive:true,seeking:false});
+a.equal(ad,'LIVE_AD');a.ok(gate(ad,1,true,false));a.ok(gate('HIDDEN',1,true,false));
+for(const f of [{paused:true,adActive:false},{ready:false},{adActive:true,seeking:true}])a.ok(!gate(phase(true,f),1,true,false));
+a.ok(!gate(ad,0,true,false));a.ok(!gate(ad,1,false,false));a.ok(!gate(ad,1,true,true));
+console.log('Composition and isolated suspension predicates OK');
