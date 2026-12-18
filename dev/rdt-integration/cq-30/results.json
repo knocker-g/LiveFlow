@@ -1,0 +1,167 @@
+{
+  "lifeLong": {
+    "baseline": [
+      105,
+      105
+    ],
+    "read": 105,
+    "animation": 105,
+    "active": null,
+    "settled": 105
+  },
+  "lifeN283": {
+    "baseline": [
+      5,
+      5
+    ],
+    "read": 5,
+    "animation": 5,
+    "active": null,
+    "settled": 5
+  },
+  "lifeN286": {
+    "baseline": [
+      34,
+      4
+    ],
+    "read": 34,
+    "animation": 4,
+    "active": null,
+    "settled": 34
+  },
+  "lifeN291": {
+    "baseline": [
+      4,
+      1
+    ],
+    "read": 4,
+    "animation": 4,
+    "active": null,
+    "settled": 4
+  },
+  "lifeNAdBody": {
+    "baseline": [
+      3,
+      2
+    ],
+    "read": 3,
+    "animation": 2,
+    "active": null,
+    "settled": 3
+  },
+  "lifeNDvr": {
+    "baseline": [
+      1,
+      1
+    ],
+    "read": 4,
+    "animation": 4,
+    "active": null,
+    "settled": 4
+  },
+  "lifeNInflight": {
+    "baseline": [
+      3,
+      2
+    ],
+    "read": 3,
+    "animation": 2,
+    "active": null,
+    "settled": 3
+  },
+  "lifeNMix": {
+    "baseline": [
+      8,
+      5
+    ],
+    "read": 8,
+    "animation": 5,
+    "active": null,
+    "settled": 8
+  },
+  "lifeNNoResponse": {
+    "baseline": null,
+    "read": 2,
+    "animation": 1,
+    "active": {
+      "stage": "DISPATCHING",
+      "classification": "EMISSION_UNKNOWN"
+    },
+    "settled": 1
+  },
+  "lifeNSeekBody": {
+    "baseline": [
+      2,
+      1
+    ],
+    "read": 3,
+    "animation": 2,
+    "active": null,
+    "settled": 3
+  },
+  "lifeNSpa": {
+    "baseline": [
+      21,
+      21
+    ],
+    "read": 21,
+    "animation": 21,
+    "active": null,
+    "settled": 21
+  },
+  "lifeRepeat": {
+    "baseline": [
+      10,
+      10
+    ],
+    "read": 10,
+    "animation": 10,
+    "active": null,
+    "settled": 10
+  },
+  "n295": {
+    "baseline": [
+      0,
+      0
+    ],
+    "read": 2,
+    "animation": 2,
+    "active": null,
+    "settled": 2
+  },
+  "n295Invalid": {
+    "baseline": null,
+    "read": 0,
+    "animation": 0,
+    "active": null,
+    "settled": 0
+  },
+  "n295Late": {
+    "baseline": null,
+    "read": 0,
+    "animation": 0,
+    "active": null,
+    "settled": 0
+  },
+  "n295Nav": {
+    "baseline": null,
+    "read": 0,
+    "animation": 0,
+    "active": null,
+    "settled": 0
+  },
+  "n295Repeat": {
+    "baseline": null,
+    "read": 2,
+    "animation": 2,
+    "active": null,
+    "settled": 2
+  },
+  "lifeClose-green": "identical",
+  "lifeNav-green": "identical",
+  "afterbg-green": "identical",
+  "raid-green": "identical",
+  "replay-results": "identical",
+  "lifeShort-green": 2,
+  "lifeExtended-green": 2
+}
