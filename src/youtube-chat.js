@@ -1424,7 +1424,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         ad:['AD','','movingAd'],reset:['⋯','shortPrepare','movingReset'],auto:['⋯','shortAuto','movingAuto'],
         unknown:['―','','movingUnknown'],none:['―','movingNone','movingNone'],stop:['⚠','shortStop','movingStop']
     });
+    // What is read out, and what has words to open. A restart is over at once, so there is nothing to open.
     const NOTIFY=new Set(['ad','reset','auto','unknown','none','stop']);
+    const OPENS=new Set(['ad','auto','unknown','none','stop']);
     function displayState(){
         if(busy&&!flowing)return 'reset';
         if(message==='movingStop')return 'stop';
@@ -1439,10 +1441,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         return flowing?'flow':'wait';
     }
     function toggleDetail(event){
-        if(disposed||!mounted||mounted.state!==event.currentTarget||!NOTIFY.has(mounted.bar.dataset.state))return;
+        if(event.isTrusted!==true||disposed||!mounted||mounted.state!==event.currentTarget||!OPENS.has(mounted.bar.dataset.state))return;
         const name=mounted.bar.dataset.state;
         reloadOffer=null;
-        if(name==='stop'&&event.isTrusted!==true)return;
         detailKey=detailKey?'':name;
         if(detailKey==='stop'&&canReload())reloadOffer={target:noticeTarget,owner,revision};
         paint();
@@ -1623,16 +1624,35 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 outline-offset: 1px;
             }
             #${MANAGEMENT_BAR_ID} .liveflow-state {
+                display: flex;
                 flex: 1 1 0;
+                align-items: center;
+                justify-content: center;
+                gap: 5px;
                 min-width: 0;
                 overflow: hidden;
                 padding: 0 2px;
                 font-size: 13px;
-                text-align: center;
-                text-overflow: ellipsis;
                 white-space: nowrap;
             }
+            #${MANAGEMENT_BAR_ID} .liveflow-state-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
             #${MANAGEMENT_BAR_ID} .liveflow-state:disabled { cursor: default; }
+            #${MANAGEMENT_BAR_ID} button:hover:enabled { background: color-mix(in srgb, currentColor 9%, transparent); }
+            #${MANAGEMENT_BAR_ID}[data-detail="true"] .liveflow-state { background: color-mix(in srgb, currentColor 14%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-info { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-opens="true"] .liveflow-info {
+                display: block;
+                flex: 0 0 auto;
+                box-sizing: border-box;
+                width: 15px;
+                height: 15px;
+                border: 1.5px solid currentColor;
+                border-radius: 50%;
+                font: 700 10px/12px Roboto, Arial, sans-serif;
+                text-align: center;
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-info::before { content: 'i'; }
+            #${MANAGEMENT_BAR_ID}[data-detail="true"] .liveflow-info::before { content: '×'; }
             #${MANAGEMENT_BAR_ID} .liveflow-reload { display: none; }
             #${MANAGEMENT_BAR_ID}[data-reload="true"] .liveflow-reload {
                 display: flex;
@@ -1698,7 +1718,13 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const state=document.createElement('button'), stateText=document.createTextNode('');
         state.type='button';
         state.className='liveflow-state';
-        state.append(stateText);
+        // The sign beside the words is drawn by CSS alone. It is there only while there is something to open.
+        const words=document.createElement('span'), sign=document.createElement('span');
+        words.className='liveflow-state-words';
+        words.append(stateText);
+        sign.className='liveflow-info';
+        sign.setAttribute('aria-hidden','true');
+        state.append(words,sign);
         state.addEventListener('click',toggleDetail);
 
         const reset=document.createElement('button');
@@ -1711,6 +1737,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         // The live region holds important notices only. It becomes visible on request.
         const status=document.createElement('span'), text=document.createTextNode('');
         status.className='liveflow-detail';
+        status.id=MANAGEMENT_BAR_ID+'-detail';
+        state.setAttribute('aria-controls',status.id);
         status.setAttribute('role','status');
         status.setAttribute('aria-live','polite');
         status.append(text);
@@ -1730,7 +1758,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const {bar,toggle,label} = mounted;
         const currentTarget=target();
         if(noticeTarget!==currentTarget){clearNotice();noticeTarget=currentTarget;}
-        const name=displayState(), [glyph,short,full]=VIEW[name], important=NOTIFY.has(name);
+        const name=displayState(), [glyph,short,full]=VIEW[name], important=NOTIFY.has(name), opens=OPENS.has(name);
         if(detailKey&&detailKey!==name)detailKey='';
         if(reloadOffer&&(detailKey!=='stop'||reloadOffer.owner!==owner||!!recovering()))reloadOffer=null;
         const set=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value);};
@@ -1741,7 +1769,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(mounted.stateText.data!==shown)mounted.stateText.data=shown;
         set(mounted.state,'aria-label',described);set(mounted.state,'title',described);
         set(mounted.state,'aria-expanded',String(!!detailKey));
-        if(mounted.state.disabled===important)mounted.state.disabled=!important;
+        if(bar.dataset.opens!==String(opens))bar.dataset.opens=String(opens);
+        if(mounted.state.disabled===opens)mounted.state.disabled=!opens;
         if(mounted.text.data!==(important?described:''))mounted.text.data=important?described:'';
         mounted.reset.disabled=navigating||busy||!loaded||!enabled||!owner||!!recovering();
         if(mounted.reset.getAttribute('aria-busy')!==String(busy))mounted.reset.setAttribute('aria-busy',String(busy));
