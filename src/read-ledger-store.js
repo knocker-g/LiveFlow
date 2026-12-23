@@ -864,6 +864,8 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     return transact([GLOBAL],(rows,put)=>{
        const g=rows.get(GLOBAL),t=clock(g);
        if(t===null)return null;
+       // The delays of a former Worker run beside it, each in full, and not one after the other.
+       for(const s of [g.schedule,g.gate,...(g.paces??[])])left(s,t);
        const rest=Math.ceil(left(g.hold,t)),{hold,...others}=g;
        if(hold)put(GLOBAL,rest>0?{...g,hold:{...hold,incarnation,at:t,delay:rest}}:others);
        return rest;
