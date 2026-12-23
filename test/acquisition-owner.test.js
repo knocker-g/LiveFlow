@@ -1,0 +1,199 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict');
+const { op, until, turn, world, visit, chat } = require('./fixtures/authority-world.js');
+const A = require('../src/read-authority.js');
+const { createSuccessorOwner } = require('../src/acquisition-owner.js');
+const { createAccounting, READ_REQUEST_POLICY } = require('../src/read-accounting.js');
+const responsePolicy = require('../src/response-policy.js');
+const core = require('../src/chat-read-core.js'), control = require('../src/replay-control-plane-core.js');
+
+// The owner of one admitted page, joined the way the page side joins it: its reads go through the accounting to the Worker's ledger.
+async function acquire(w, tab, n, reply, page) {
+    const v = await visit(w, tab, n, { live: false, page }), { channel, candidate, page: { realm, document } } = v;
+    Object.assign(v, { requests: [], batches: [], ticket: A.mint(candidate) });
+    const connected = () => !channel.closed;
+    const accounting = createAccounting({ store: v.ledger, now: () => w.now, responsePolicy, requestPolicy: READ_REQUEST_POLICY });
+    const transport = accounting.transport({ epoch: op(n), mode: 'live', captureOperation: () => ({ store: v.ledger, portCurrent: connected, current: connected,
+        eligible: () => connected() && A.observation(candidate, channel, true) === 'READY',
+        send(url, init, enter) { enter?.(); v.requests.push({ url, ...init, body: JSON.parse(init.body), at: w.now }); return reply(v.requests.length); } }) });
+    v.config = { sourceObservation: () => A.observation(candidate, channel), document, route: channel.route, readFacts: () => A.ownerFacts(candidate, () => 0), readPendingCount: () => 0,
+        clock: realm.performance, timers: realm, entropy: bytes => crypto.getRandomValues(bytes), AbortController, transport, core, control,
+        provenance: { connect(port) { v.port = port; }, onParserAudit() {} }, onBatch: messages => v.batches.push(messages.map(m => m.message)) };
+    v.owner = createSuccessorOwner(v.config, v.ticket);
+    A.bindOwner(candidate, v.port.readLifetime().owner);
+    v.admit = async () => {
+        const start = v.start = v.owner.openBootstrap(channel);
+        assert.equal(start.consumePermit({ operationId: start.operationId, route: channel.route }), true);
+        assert.equal(await A.prepareTransport(channel, candidate, v.port, () => true), true);
+        assert.equal(start.receive(A.envelope(candidate, start.operationId)), true);
+        assert.equal(A.confirmAdmission(channel, candidate, v.port), true);
+    };
+    // Lets the clock run until the owner has nothing in flight.
+    v.run = async ms => { await w.go(ms); await until(() => !v.owner.status().inFlight, 'the end of the read'); };
+    return v;
+}
+const ok = body => Promise.resolve(new Response(JSON.stringify(body)));
+const running = async (reply = i => ok(chat('made-up-' + i, ['comment ' + i]))) => { const w = world(), v = await acquire(w, 1, 1, reply); await v.admit(); return { w, v }; };
+const stopped = async (w, v, reason) => {
+    const { length } = v.requests;
+    assert.equal(v.owner.status().phase, 'TERMINAL'); assert.equal(v.owner.status().reason, reason);
+    v.owner.synchronize(); await w.go(3600e3); await turn();
+    assert.equal(v.requests.length, length, 'no more reads');
+};
+
+test('one admission makes one owner', async () => {
+    const w = world(), v = await acquire(w, 1, 1, () => ok(chat('x')));
+    assert.ok(v.owner);
+    assert.equal(createSuccessorOwner(v.config, v.ticket), null, 'the same ticket again');
+    assert.equal(createSuccessorOwner(v.config, Object.freeze({})), null, 'a made-up ticket');
+    assert.equal(createSuccessorOwner(v.config, undefined), null, 'no ticket');
+    assert.equal(A.mint(v.candidate), null, 'a second ticket');
+    assert.equal(A.bindOwner(v.candidate, {}), false, 'a second owner');
+});
+
+test('a ticket belongs to its page, and trying it elsewhere uses it up', async () => {
+    const w = world(), other = await visit(w, 2, 2, { live: false });
+    await w.go(200);
+    const one = await visit(w, 1, 1, { live: false }), ticket = A.mint(one.candidate);
+    assert.equal(createSuccessorOwner({ document: other.page.document, route: other.channel.route }, ticket), null);
+    assert.equal(createSuccessorOwner({ document: one.page.document, route: one.channel.route }, ticket), null);
+});
+
+test('the data of one answer admits one page once', async () => {
+    const w = world(), v = await visit(w, 1, 1, { live: false }), ask = change => A.admit({ realm: v.page.realm, route: v.channel.route, result: v.data.result, operationId: op(1), replayScope: v.scope, ...change });
+    assert.equal(ask({ result: structuredClone(v.data.result) }), null, 'a copy of the answer');
+    assert.equal(ask({ operationId: op(2) }), null, 'another operation');
+    assert.equal(ask({ route: { ...v.channel.route, tabId: 9 } }), null, 'another page');
+    v.page.state.url = 'https://www.youtube.com/watch?v=video-two';
+    assert.equal(ask({}), null, 'another video');
+    assert.equal(A.mint(v.candidate), null);
+});
+
+test('no read before the start is admitted, and the start is taken once', async () => {
+    const w = world(), v = await acquire(w, 1, 1, () => ok(chat('x')));
+    v.owner.synchronize(); await w.go(1000);
+    const start = v.owner.openBootstrap(v.channel), route = v.channel.route;
+    assert.equal(v.owner.openBootstrap(v.channel), null);
+    assert.equal(start.consumePermit({ operationId: op(9), route }), null, 'another operation');
+    assert.equal(start.consumePermit({ operationId: start.operationId, route: { ...route, tabId: 9 } }), null, 'another page');
+    assert.equal(start.receive(A.envelope(v.candidate, start.operationId)), false, 'before the permit');
+    assert.equal(start.consumePermit({ operationId: start.operationId, route }), true);
+    assert.equal(start.consumePermit({ operationId: start.operationId, route }), null, 'the permit again');
+    assert.deepEqual(v.requests, []);
+    await w.go(5000);
+    assert.equal(start.receive(A.envelope(v.candidate, start.operationId)), false, 'too late');
+    await stopped(w, v, 'DEADLINE_EXPIRED');
+});
+
+test('reads one after the other, each with the token of the last answer and at its time', async () => {
+    const { w, v } = await running();
+    for (let i = 0; i < 4; i++) await v.run(i ? 1000 : 0);
+    assert.deepEqual(v.requests.map(r => r.at), [1000, 2000, 3000, 4000]);
+    assert.deepEqual(v.requests.map(r => r.body.continuation), ['made-up-0', 'made-up-1', 'made-up-2', 'made-up-3']);
+    assert.deepEqual(v.batches, [['comment 1'], ['comment 2'], ['comment 3'], ['comment 4']]);
+    for (const r of v.requests) {
+        assert.equal(r.url, '/youtubei/v1/live_chat/get_live_chat?prettyPrint=false'); assert.equal(r.method, 'POST'); assert.equal(r.credentials, 'omit');
+        assert.deepEqual(r.headers, { 'Content-Type': 'application/json' }); assert.deepEqual(Object.keys(r.body).sort(), ['context', 'continuation']);
+    }
+    const actions = v.pair.toWorker.filter(m => m.kind === 'D_ACCOUNT').map(m => m.action);
+    assert.deepEqual(actions, Array(4).fill(['CLAIM', 'BEGIN', 'INVOCATION', 'SETTLE']).flat());
+});
+
+test('an answer that is slow is waited for, not asked for again', async () => {
+    let finish;
+    const { w, v } = await running(() => new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(chat('made-up-1', ['late'])))); }));
+    await w.go(0); await until(() => v.requests.length === 1, 'the read');
+    await w.go(30000); v.owner.synchronize(); await w.go(30000);
+    assert.equal(v.requests.length, 1);
+    finish(); await v.run(0);
+    assert.deepEqual(v.batches, [['late']]);
+});
+
+test('a token that came before is not sent again', async () => {
+    const { w, v } = await running(() => ok(chat('made-up-0')));
+    await v.run(0);
+    await stopped(w, v, 'CURSOR_REPEATED');
+});
+
+test('a read that failed is not repeated, and its place stays taken for every tab', async () => {
+    const { w, v } = await running(() => Promise.reject(Error('made up')));
+    await v.run(0);
+    await stopped(w, v, 'READ_FAILED');
+    assert.ok(v.pair.toWorker.some(m => m.action === 'UNKNOWN'));
+    const other = await visit(w, 2, 2);
+    assert.equal(await other.ledger.claim({ key: other.read(1) }), 'NO_DEBIT');
+});
+
+test('an answer that is no chat, or an error, ends the reading', async () => {
+    for (const [reply, reason] of [[() => ok({}), 'READ_FAILED'], [() => Promise.resolve(new Response('no', { status: 500 })), 'HTTP_ERROR'], [() => Promise.resolve(new Response('{')), 'READ_FAILED']]) {
+        const { w, v } = await running(reply);
+        await v.run(0);
+        await stopped(w, v, reason);
+        assert.deepEqual(v.batches, []);
+    }
+});
+
+test('an owner whose video changed reads no more; the next one starts by its own admission', async () => {
+    const { w, v } = await running();
+    await v.run(0);
+    w.target = 'video-two'; v.page.state.url = 'https://www.youtube.com/watch?v=video-two';
+    v.owner.synchronize();
+    await stopped(w, v, 'CURRENTNESS_INVALID');
+    A.retire(v.candidate);
+    assert.equal(A.inspect(v.candidate), null); assert.equal(A.mint(v.candidate), null);
+    // The old generation is over in the Worker too.
+    await until(() => v.pair.toWorker.some(m => m.kind === 'D_SOURCE_REVOKED'), 'the revocation');
+    assert.equal(await v.ledger.claim({ key: op(1) + ':READ:99' }), 'UNKNOWN_DENY');
+    const next = await acquire(w, 1, 2, i => ok(chat('second-' + i, ['second'])), v.page);
+    await next.admit(); await next.run(0);
+    assert.equal(next.requests[0].body.continuation, 'made-up-0'); assert.deepEqual(next.batches, [['second']]);
+    assert.equal(v.requests.length, 1);
+});
+
+test('comments that arrive after the video changed are not shown', async () => {
+    let finish;
+    const { w, v } = await running(() => new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(chat('made-up-1', ['old video'])))); }));
+    await w.go(0); await until(() => v.requests.length === 1, 'the read');
+    v.page.state.url = 'https://www.youtube.com/watch?v=video-two';
+    finish(); await v.run(0);
+    assert.equal(v.owner.status().phase, 'TERMINAL'); assert.deepEqual(v.batches, []);
+});
+
+test('a lost connection ends the reading: nothing is sent over a new one', async () => {
+    const { w, v } = await running();
+    await v.run(0);
+    v.pair.lose(); v.owner.synchronize();
+    await stopped(w, v, 'CURRENTNESS_INVALID');
+    const channel = await A.connectDataChannel(v.page.api, v.page.document);
+    assert.notEqual(channel, v.channel); assert.equal(channel.closed, false);
+    assert.equal(A.observation(v.candidate, channel), 'INVALID');
+    assert.equal(await channel.bound(op(1)).claim({ key: op(1) + ':READ:9' }), 'UNKNOWN_DENY');
+});
+
+test('no read starts during an ad, and reading goes on after it', async () => {
+    const { w, v } = await running();
+    await v.run(0);
+    v.page.state.ad = true; v.owner.synchronize();
+    await v.run(20000);
+    assert.equal(v.requests.length, 1); assert.equal(v.owner.status().phase, 'LIVE_AD');
+    v.page.state.ad = false; v.owner.synchronize();
+    await v.run(0);
+    assert.equal(v.requests.length, 2);
+});
+
+test('a cancelled owner stays cancelled', async () => {
+    const { w, v } = await running();
+    await v.run(0);
+    assert.equal(v.owner.cancel(), true); assert.equal(v.owner.cancel(), false);
+    await stopped(w, v, 'CANCELLED');
+    assert.equal(v.owner.openBootstrap(v.channel), null);
+});
+
+test('the transport takes the two chat reads only, without credentials', async () => {
+    const w = world(), v = await acquire(w, 1, 1, () => ok(chat('x')));
+    const good = { method: 'POST', credentials: 'omit', headers: {}, body: { context: { client: { clientName: 1 } }, continuation: 'x' } }, url = '/youtubei/v1/live_chat/get_live_chat?prettyPrint=false';
+    for (const [why, to, init] of [['another address', '/youtubei/v1/live_chat/send_message?prettyPrint=false', good], ['another site', 'https://example.com' + url, good], ['the replay address for a live page', url.replace('chat?', 'chat_replay?'), good],
+        ['a GET', url, { ...good, method: 'GET' }], ['credentials', url, { ...good, credentials: 'include' }]]) await assert.rejects(v.config.transport(to, init), /FIXED_READ_ONLY/, why);
+    await assert.rejects(v.config.transport(url, { ...good, body: { ...good.body, params: 'x' } }), /BODY_INVALID/);
+    assert.deepEqual(v.requests, []);
+});

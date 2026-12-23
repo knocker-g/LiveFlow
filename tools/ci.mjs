@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 export const baseline = [
     'test/ci.test.mjs', 'test/product-build.test.mjs', 'test/read-only-safety.test.js', 'test/bootstrap-extractor.test.js',
     'test/replay-control-plane-core.test.js', 'test/image-budget.test.js', 'test/image-pipeline.test.js', 'test/image-setting.test.js',
-    'test/settings.test.js', 'test/renderer-lifecycle-seam.test.js'
+    'test/settings.test.js', 'test/renderer-lifecycle-seam.test.js', 'test/read-authority-worker.test.js', 'test/acquisition-owner.test.js'
 ];
 const isTest = name => /^test\/[^/]+\.test\.(?:js|mjs)$/.test(name);
 const code = name => /^(?:src|popup|tools|test)\/.*\.(?:js|mjs)$/.test(name);
