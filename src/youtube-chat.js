@@ -1521,7 +1521,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         paint();
     });
     function onClick(event) {
-        if (disposed || !loaded || !mounted?.bar.isConnected ||
+        // A click made by the page is not a choice of the viewer.
+        if (event.isTrusted !== true || disposed || !loaded || !mounted?.bar.isConnected ||
             mounted.toggle !== event.currentTarget) return;
         const current = placement();
         if (!current || mounted.bar.parentNode !== current.parent || mounted.bar.nextSibling !== current.before) return;
