@@ -161,7 +161,7 @@ test('the wait that the server asked for is never made shorter: seconds, all thr
     const none = { read: () => { throw Error('not asked'); } };
     for (const [after, date, wait] of [['300', undefined, 300000], ['0', undefined, 60000], ['120, 300', undefined, 300000], ['9'.repeat(400), undefined, 2147483647], ['2147484', undefined, 2147483647],
         [soon, day, 300000], ['Wednesday, 01-Jan-25 00:05:00 GMT', day, 300000], ['Wed Jan  1 00:05:00 2025', day, 300000], [soon, 'Wednesday, 01-Jan-25 00:00:00 GMT', 300000],
-        ['Tue, 31 Dec 2024 00:00:00 GMT', day, 60000], ['-5', undefined, 60000], ['1.5', undefined, 60000], ['Wed, 31 Feb 2025 00:05:00 GMT', day, 60000], ['Wed, 01 Jan 2025 25:05:00 GMT', day, 60000], ['', day, 60000]])
+        ['Sunday, 06-Nov-94 08:49:37 GMT', day, 60000], ['Tue, 31 Dec 2024 00:00:00 GMT', day, 60000], ['-5', undefined, 60000], ['1.5', undefined, 60000], ['Wed, 31 Feb 2025 00:05:00 GMT', day, 60000], ['Wed, 01 Jan 2025 25:05:00 GMT', day, 60000], ['', day, 60000]])
         assert.equal(holdOf(headers(after, date), none), wait, String(after).slice(0, 40));
     assert.equal(holdOf(undefined, none), 60000); assert.equal(holdOf({ get() { throw Error('made up'); } }, none), 60000);
 });
