@@ -39,7 +39,9 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 
 - After a seek or an ad there can be about 20 seconds without comments, because YouTube sets the time of the next read.
 - After more than eight videos in a short time, the comments of the next one start late.
-- With LiveFlow in two or more tabs, the reads take turns, so each tab has times without comments. Four live tabs are read about every 20 seconds each; with a past stream among them it takes longer.
+- With LiveFlow in two or more tabs, the reads take turns, so each tab has times without comments. Four tabs are read about every 20 seconds each.
+- When YouTube answers with an error or the connection breaks, every tab stops reading for about a minute, or for the time YouTube asks for when that is longer, and then goes on by itself. After a page was closed or left in the middle of a read, the next page can also take about a minute to start.
+- When the first read after that fails again, or YouTube refuses the read, that page has to be reloaded.
 - "⚠ Reload" on the bar means that LiveFlow stopped reading to be safe. Press it to see why. You can then reload the page after a confirmation. It never reloads by itself.
 - When a live stream ends and becomes a past stream, the page may have to be reloaded.
 
