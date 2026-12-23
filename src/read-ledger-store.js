@@ -1,11 +1,12 @@
 'use strict';
 // The Worker's durable ledger of every DATA and READ. No refund, authority, expiry, or network here.
+// Of a long chain of settled READs only the last two are kept whole; the rest is one number that keeps them used.
 // The database keeps its first name: a new name would start an empty ledger and lose the shared timing.
 const DB='liveflow-d-secure-v1-accounting',STORE='operations',GLOBAL='@global';
 const same=(a,b)=>a&&b&&['tabId','frameId','documentId'].every(k=>a[k]===b[k]);
 const routeOK=r=>r&&Number.isSafeInteger(r.tabId)&&r.tabId>=0&&r.frameId===0&&typeof r.documentId==='string'&&/^(?:[a-f\d]{32}|[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i.test(r.documentId);
 const opOK=s=>typeof s==='string'&&/^[a-f\d]{32}$/.test(s);
-function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.randomUUID?.()}){
+function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.randomUUID?.(),session=()=>null,keyRange=globalThis.IDBKeyRange}){
  let lastTime=-1,clockFault=false;const resumedDelays=new Map();
  async function open(){
   return new Promise((resolve,reject)=>{
@@ -51,7 +52,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
   });
  }
  async function transact(keys,change,readOnly=false){try{const db=await open();return await new Promise(resolve=>{let answer='UNKNOWN_DENY',tx;try{tx=db.transaction(STORE,readOnly?'readonly':'readwrite',{durability:'strict'});tx.oncomplete=()=>{db.close();resolve(answer);};
-   tx.onabort=tx.onerror=()=>{db.close();resolve('UNKNOWN_DENY');};if(!readOnly&&tx.durability!=='strict'){tx.abort();return;}const s=tx.objectStore(STORE),rows=new Map();let remaining=keys.length;for(const key of keys){const get=s.get(key);get.onsuccess=()=>{rows.set(key,get.result);if(--remaining===0)try{answer=change(rows,(k,v)=>s.put(v,k),(k,visit)=>{const pending=s.get(k);pending.onsuccess=()=>{try{visit(pending.result,v=>{answer=v;});}catch{tx.abort();}};});}catch{tx.abort();}};}}catch{db.close();resolve('UNKNOWN_DENY');}});}catch{return 'UNKNOWN_DENY';}}
+   tx.onabort=tx.onerror=()=>{db.close();resolve('UNKNOWN_DENY');};if(!readOnly&&tx.durability!=='strict'){tx.abort();return;}const s=tx.objectStore(STORE),rows=new Map();let remaining=keys.length;for(const key of keys){const get=s.get(key);get.onsuccess=()=>{rows.set(key,get.result);if(--remaining===0)try{answer=change(rows,(k,v)=>s.put(v,k),(k,visit)=>{const pending=s.get(k);pending.onsuccess=()=>{try{visit(pending.result,v=>{answer=v;});}catch{tx.abort();}};},k=>s.delete(k));}catch{tx.abort();}};}}catch{db.close();resolve('UNKNOWN_DENY');}});}catch{return 'UNKNOWN_DENY';}}
  const key=(r,g,o)=>JSON.stringify([r.tabId,r.frameId,r.documentId,g,o]);
  const transportKey=(r,g)=>JSON.stringify(['@r6-transport',r.tabId,r.frameId,r.documentId,g]);
  const TRACKED=26;
@@ -64,7 +65,44 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         opOK(row.sourceId)&&typeof row.dataClosed==='boolean'&&Number.isSafeInteger(row.writes)&&
         Number.isSafeInteger(row.closed)&&row.closed>=0&&row.writes>=row.closed&&
         (row.open===null ? row.writes===row.closed : typeof row.open==='string'&&
-            row.open.startsWith(generation+':READ:')&&row.writes===row.closed+1);
+            row.open.startsWith(generation+':READ:')&&row.writes===row.closed+1)&&
+        (row.folded===undefined||Number.isSafeInteger(row.folded.through)&&row.folded.through>0&&
+            row.folded.through<row.closed&&serialOf(row.folded.last,generation)!==null);
+ }
+ // The number of an ordinary READ operation of this generation. They only go up.
+ function serialOf(operation,generation){
+    const m=typeof operation==='string'&&operation.startsWith(generation+':READ:')&&/^[1-9][0-9]*$/.exec(operation.slice(generation.length+6));
+    return m&&Number.isSafeInteger(Number(m[0]))?Number(m[0]):null;
+ }
+ // A READ that ended, and stands in the chain where its transport epoch says. Both hold for good once they hold:
+ // a closed row is never written again and a cutover is only added after the last READ.
+ const endedRead=(row,route,generation)=>row?.kind==='READ'&&row.version===1&&row.state==='SPENT'&&row.stage==='CLOSED'&&
+    row.generation===generation&&same(row.route,route)&&['NO_EMISSION_PROVEN','LOCAL_SETTLED_REMOTE_UNKNOWN'].includes(row.classification);
+ function inChain(read,operation,binding,cuts){
+    const epoch=read.transportEpoch;
+    if(!Number.isSafeInteger(epoch)||epoch<1||epoch>binding.epoch||
+       epoch>1&&read.coverageIndex<=cuts[epoch-2]?.writes)return false;
+    if(epoch===binding.epoch)return read.transportBinding===binding.binding&&read.incarnation===binding.incarnation;
+    const cut=cuts[epoch-1];
+    return !!cut&&read.coverageIndex<=cut.writes&&(read.coverageIndex!==cut.writes||operation===cut.last)&&
+       read.transportBinding===cut.from&&read.incarnation===cut.fromIncarnation;
+ }
+ // Replaces the record of the READ two before the new one by its place in the chain. The last two stay whole: the next
+ // claim, a settlement, a replacement of the transport and a closure read them. A record that does not fit stays, and
+ // with it every later one of this generation, so a closure that would have been refused is still refused.
+ function foldRead({route,generation,coverage,binding,put,get,drop}){
+    const through=coverage.writes-2,folded=coverage.folded,last=binding.coveragePrevious;
+    if(through<1||(folded?.through??0)!==through-1)return;
+    get(key(route,generation,last),latest=>{
+       const operation=latest?.coverageIndex===through+1?latest.coveragePrevious:null;
+       if(serialOf(operation,generation)===null)return;
+       get(key(route,generation,operation),row=>{
+          if(!endedRead(row,route,generation)||row.coverageIndex!==through||row.coveragePrevious!==(folded?.last??null)||
+             !bindingOK(row.transportBinding)||!inChain(row,operation,binding,cutovers(coverage)))return;
+          drop(key(route,generation,operation));
+          put(coverageKey(route,generation),{...coverage,folded:{through,last:operation}});
+       });
+    });
  }
  const pointerKey=r=>JSON.stringify(['@r8-current',r.tabId,r.frameId,r.documentId]);
  const pointerIs=(row,route,generation)=>row?.version===1&&row.kind==='R8_CURRENT'&&
@@ -330,7 +368,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
                 dataPolicy: 'D9R_PLUS', sourceId, ...(recovery ? {} : {targetId}), followed: false, result: 'RESERVED'});
             put(marker, {version:1,kind:'R6_TRANSPORT',route:{...route},generation:operationId,state:'PENDING',continuityVersion:TRACKED,pointerSnapshot:incumbent===undefined?null:incumbent.generation});
             put(coverage,{kind:'D26_COVERAGE',version:1,route:{...route},generation:operationId,sourceId,
-                                dataClosed:false,writes:0,closed:0,open:null,
+                                dataClosed:false,writes:0,closed:0,open:null,session:session(),
                 ...(cleanCoverage&&!recovery?{cleanParent:{from:cleanFrom,source:sourceId,target:targetId,
                     binding:rows.get(cleanBinding).binding,epoch:rows.get(cleanBinding).epoch,incarnation}}:{})});
             put(slot, {...budget, active: {key: op, incarnation,...(cleanCoverage?{cleanRecovery:true}:{})}});
@@ -416,6 +454,9 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
       policyOK(originalBinding.policy);
   const startCurrent=(rows,current)=>authorized(rows)&&rows.get(proofKey).state==='ACTIVE'&&
       pointerIs(rows.get(pointer),route,generation)&&current?.()===true;
+  // The record of a folded READ is gone; its number still says that it was used.
+  const foldedAway=(coverage,operation)=>coverage?.folded!==undefined&&
+      !(serialOf(operation,generation)>serialOf(coverage.folded.last,generation));
   const valid=r=>r?.version===1&&r.kind==='READ'&&r.state==='SPENT'&&r.generation===generation&&same(r.route,route);
   function operationKey(operation){return typeof operation==='string'&&operation.length>0&&operation.length<=256?key(route,generation,operation):null;}
   async function finish(operation,action,delay,proof,closeRevoked,normalLiveProof,localCurrent,derived){
@@ -492,7 +533,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
    async claim({key:operation,predecessor,episode,current}){const k=operationKey(operation);if(!k)return 'UNKNOWN_DENY';
     const p=predecessor===undefined?null:operationKey(predecessor);
     if(episode!==undefined&&(!p||!Number.isSafeInteger(episode)||episode<1)||predecessor!==undefined&&(!p||p===k||typeof current!=='function'))return 'UNKNOWN_DENY';
-    const d=key(route,generation,'DATA');return transact(p?[GLOBAL,d,k,p,proofKey,pointer,coverKey,'@d9r-data-budget']:[GLOBAL,d,k,proofKey,pointer,coverKey,'@d9r-data-budget'],(rows,put)=>{const g=rows.get(GLOBAL),t=clock(g),data=rows.get(d);if(!startCurrent(rows,current))return 'UNKNOWN_DENY';if(t===null||data?.version!==1||data.kind!=='DATA'||data.state!=='SPENT'||data.dataPolicy!=='D9R_PLUS'||data.result!=='READY'||data.generation!==generation||!same(data.route,route)){return 'UNKNOWN_DENY';}if(rows.get(k)!==undefined)return 'ALREADY_SPENT';if(p&&!current())return 'UNKNOWN_DENY';
+    const d=key(route,generation,'DATA');return transact(p?[GLOBAL,d,k,p,proofKey,pointer,coverKey,'@d9r-data-budget']:[GLOBAL,d,k,proofKey,pointer,coverKey,'@d9r-data-budget'],(rows,put,get,drop)=>{const g=rows.get(GLOBAL),t=clock(g),data=rows.get(d);if(!startCurrent(rows,current))return 'UNKNOWN_DENY';if(t===null||data?.version!==1||data.kind!=='DATA'||data.state!=='SPENT'||data.dataPolicy!=='D9R_PLUS'||data.result!=='READY'||data.generation!==generation||!same(data.route,route)){return 'UNKNOWN_DENY';}if(rows.get(k)!==undefined||foldedAway(rows.get(coverKey),operation))return 'ALREADY_SPENT';if(p&&!current())return 'UNKNOWN_DENY';
     if(g.active!==null||rows.get('@d9r-data-budget')?.active?.cleanRecovery===true)return 'NO_DEBIT';
     let schedule=g.schedule;
     if(!ready(g,t)){
@@ -516,7 +557,9 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     if(tracked){
         if(!coverageOK(coverage,route,generation)||!coverage.dataClosed||coverage.sealed||coverage.open!==null||
            coverage.sourceId!==data.sourceId||coverage.writes===Number.MAX_SAFE_INTEGER)return 'UNKNOWN_DENY';
-        put(coverKey,{...coverage,writes:coverage.writes+1,open:operation});
+        const next={...coverage,writes:coverage.writes+1,open:operation};
+        put(coverKey,next);
+        foldRead({route,generation,coverage:next,binding:{...rows.get(proofKey),coveragePrevious:rows.get(proofKey).lastOperation},put,get,drop});
     }
     put(proofKey,{...rows.get(proofKey),lastOperation:operation});
     put(k,{version:1,kind:'READ',route:{...route},generation,state:'SPENT',stage:'RESERVED',incarnation,...(!tracked?{}:{coverageIndex:coverage.writes+1,coveragePrevious:rows.get(proofKey).lastOperation}),transportEpoch:originalBinding.epoch,transportBinding:originalBinding.id,classification:'LOCAL_FLIGHT_ACTIVE',...(schedule!==g.schedule?{earlyWindow:schedule.id}:{})});put(GLOBAL,{...g,schedule,active:k});return 'COMMITTED';});},
@@ -619,37 +662,28 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         }
         if(!last)return row.writes===0?finish():'UNKNOWN_DENY';
        const cuts=cutovers(row);
-       function exactHistorical(read,operation){
-          const epoch=read.transportEpoch;
-          if(!Number.isSafeInteger(epoch)||epoch<1||epoch>binding.epoch||
-             epoch>1&&read.coverageIndex<=cuts[epoch-2].writes)return false;
-          if(epoch===binding.epoch)return read.transportBinding===binding.binding&&read.incarnation===binding.incarnation;
-          const cut=cuts[epoch-1];
-          return read.coverageIndex<=cut.writes&&(read.coverageIndex!==cut.writes||operation===cut.last)&&
-             read.transportBinding===cut.from&&read.incarnation===cut.fromIncarnation;
-       }
+       const exact=(read,operation)=>inChain(read,operation,binding,cuts);
        function terminal(row,operation){
-          return row?.kind==='READ'&&row.version===1&&row.state==='SPENT'&&row.stage==='CLOSED'&&
-             row.generation===generation&&same(row.route,route)&&Number.isSafeInteger(row.transportEpoch)&&
+          return endedRead(row,route,generation)&&Number.isSafeInteger(row.transportEpoch)&&
              row.transportEpoch>0&&row.transportEpoch<=binding.epoch&&bindingOK(row.transportBinding)&&
-             typeof row.incarnation==='string'&&
-             (!authenticated||exactHistorical(row,operation))&&
-             ['NO_EMISSION_PROVEN','LOCAL_SETTLED_REMOTE_UNKNOWN'].includes(row.classification);
+             typeof row.incarnation==='string'&&(!authenticated||exact(row,operation));
        }
-       function visit(row,operation,ordinal,done){
-          if(!terminal(row,operation)||row.coverageIndex!==ordinal){done('UNKNOWN_DENY');return;}
-          const previous=row.coveragePrevious;
-          if(ordinal===1){done(previous===null?finish():'UNKNOWN_DENY');return;}
+       // Down the chain from the READ with this number, to the first one or to the folded part.
+       function below(previous,ordinal,done){
+          if(ordinal===0){done(previous===null?finish():'UNKNOWN_DENY');return;}
           if(typeof previous!=='string'||!previous.startsWith(generation+':READ:')){done('UNKNOWN_DENY');return;}
-          get(key(route,generation,previous),(prior,complete)=>visit(prior,previous,ordinal-1,complete));
+          if(row.folded?.through===ordinal){done(previous===row.folded.last?finish():'UNKNOWN_DENY');return;}
+          get(key(route,generation,previous),(prior,complete)=>{
+             if(!terminal(prior,previous)||prior.coverageIndex!==ordinal){complete('UNKNOWN_DENY');return;}
+             below(prior.coveragePrevious,ordinal-1,complete);
+          });
        }
        const tail=rows.get(last);
        if(row.writes<1||!first.lastOperation.startsWith(generation+':READ:')||!terminal(tail,first.lastOperation)||tail.coverageIndex!==row.writes||
-          (authenticated?!exactHistorical(tail,first.lastOperation):tail.incarnation!==binding.incarnation||tail.transportEpoch!==binding.epoch||tail.transportBinding!==binding.binding))return 'UNKNOWN_DENY';
-       if(row.writes===1)return tail.coveragePrevious===null?finish():'UNKNOWN_DENY';
-       if(typeof tail.coveragePrevious!=='string'||!tail.coveragePrevious.startsWith(generation+':READ:'))return 'UNKNOWN_DENY';
-       get(key(route,generation,tail.coveragePrevious),(prior,done)=>visit(prior,tail.coveragePrevious,row.writes-1,done));
-       return 'UNKNOWN_DENY';
+          (authenticated?!exact(tail,first.lastOperation):tail.incarnation!==binding.incarnation||tail.transportEpoch!==binding.epoch||tail.transportBinding!==binding.binding))return 'UNKNOWN_DENY';
+       let result='UNKNOWN_DENY';
+       below(tail.coveragePrevious,row.writes-1,value=>{result=value;});
+       return result;
     },undefined,!authenticated);
  }
  async function sealAuthenticatedClosure(route,generation,proof){
@@ -722,12 +756,57 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        return withKnownPeerRead(global,route,get,()=>withKnownPeerData(budget,route,get,take));
     },undefined,kind==='LOOKUP');
  }
+ // A document of a former browser session, or of a former start of the extension, is gone: its identifier never comes back
+ // and its script can no longer connect. Only that says a document ended; time never does. Its records go when every one
+ // of them is settled. Anything reserved, on its way or of an unknown end stays, with all other records of the document.
+ // null: not finished; the next Worker start goes on, each document being one transaction.
+ async function dropEndedDocuments(current){
+    if(typeof current!=='string'||!current||!keyRange)return null;
+    const range=(...head)=>{const text=JSON.stringify(head).slice(0,-1)+',';return keyRange.bound(text,text+'\uffff');};
+    const ended=row=>row?.kind==='D26_COVERAGE'&&routeOK(row.route)&&row.session!==null&&row.session!==current;
+    const documents=new Map();
+    const all=await collect([range('@d26-coverage')],found=>found[0]);
+    if(all===null)return null;
+    for(const row of all)if(ended(row))documents.set(pointerKey(row.route),row.route);
+    let dropped=0;
+    for(const [pointer,route] of documents){
+       const {tabId,frameId,documentId}=route,parts=[range('@d26-coverage',tabId,frameId,documentId),range(tabId,frameId,documentId),
+          range('@r6-transport',tabId,frameId,documentId)];
+       const done=await collect([...parts,GLOBAL,'@d9r-data-budget',pointer],([covers,operations,transports,g,budget,own],drop)=>{
+          const settled=row=>row?.kind==='DATA'?row.state==='SPENT'&&row.result!=='RESERVED':endedRead(row,route,row?.generation);
+          if(g?.version!==1||g.active!==null&&same(activeRoute(g),route)||budget?.version!==1||
+             typeof budget.active?.key==='string'&&budget.active.key.startsWith(JSON.stringify([tabId,frameId,documentId]).slice(0,-1)+',')||
+             own!==undefined&&!pointerIs(own,route)||
+             !covers.every(row=>ended(row)&&coverageOK(row,route,row.generation)&&row.dataClosed&&row.open===null)||
+             !operations.every(settled)||!transports.every(row=>metaOK(row,route,row?.generation)))return 0;
+          for(const part of [...parts,pointer])drop(part);
+          return 1;
+       },true);
+       if(done===null)return null;
+       dropped+=done;
+    }
+    return dropped;
+ }
+ // One transaction over ranges and single keys. null: it could not be read or written, and nothing changed.
+ async function collect(places,use,write=false){
+    let db;try{db=await open();}catch{return null;}
+    return new Promise(resolve=>{
+       let answer=null,tx;
+       try{
+          tx=db.transaction(STORE,write?'readwrite':'readonly',{durability:'strict'});
+          tx.oncomplete=()=>{db.close();resolve(answer);};tx.onabort=tx.onerror=()=>{db.close();resolve(null);};
+          const s=tx.objectStore(STORE),found=[];let left=places.length;
+          places.forEach((place,i)=>{const q=typeof place==='string'?s.get(place):s.getAll(place);
+             q.onsuccess=()=>{found[i]=q.result;if(--left===0)try{answer=use(found,k=>s.delete(k));}catch{tx.abort();}};});
+       }catch{db.close();resolve(null);}
+    });
+ }
  async function nextWakeDelay(){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);if(t===null||g.active!==null)return null;if(!g.schedule)return 0;const s=g.schedule;if(s.incarnation===incarnation)return Math.max(0,s.delay-(t-s.at));if(!resumedDelays.has(s.id))resumedDelays.set(s.id,t);return Math.max(0,s.delay-(t-resumedDelays.get(s.id)));});}
  const random=globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
  function transportBinding(){
   const id=Array.from(random(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
   return Object.freeze({id,incarnation});
  }
- return Object.freeze({successorIntake,readClosureEnrollment,sealAuthenticatedClosure,readbackAccountingClosure,transportBinding,data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,cleanChildCurrent:dataBudget.cleanChildCurrent,bound,nextWakeDelay,enrollTransport,revokeTransport,readTransport,replaceTransport});
+ return Object.freeze({dropEndedDocuments,successorIntake,readClosureEnrollment,sealAuthenticatedClosure,readbackAccountingClosure,transportBinding,data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,cleanChildCurrent:dataBudget.cleanChildCurrent,bound,nextWakeDelay,enrollTransport,revokeTransport,readTransport,replaceTransport});
 }
 module.exports=Object.freeze({createPersistentStore});

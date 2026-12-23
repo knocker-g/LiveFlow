@@ -708,7 +708,20 @@ function installPersistentDataWorker(api,{indexedDB,workerGlobal=globalThis}){
  if(typeof workerGlobal.performance?.now!=='function'||typeof workerGlobal.crypto?.randomUUID!=='function'||typeof workerGlobal.setTimeout!=='function'||typeof workerGlobal.clearTimeout!=='function'||!indexedDB||typeof indexedDB.open!=='function'){return false;}
  // Capture trusted Worker intrinsics once, never Content/page or wall time.
  const now=workerGlobal.performance.now.bind(workerGlobal.performance),incarnation=workerGlobal.crypto.randomUUID();
- const store=require('./read-ledger-store.js').createPersistentStore({indexedDB,now,incarnation});
- return installDataWorker(api,request=>store.data(request),store,{now,set:workerGlobal.setTimeout.bind(workerGlobal),clear:workerGlobal.clearTimeout.bind(workerGlobal)});
+ let session=null;
+ const store=require('./read-ledger-store.js').createPersistentStore({indexedDB,now,incarnation,session:()=>session});
+ // One identifier for as long as the browser runs and this extension is not reloaded or updated; the browser drops it then,
+ // and no page of before can come back. The first Worker of a session tidies up after the former ones.
+ // Without the identifier nothing is ever tidied.
+ const known=(async()=>{
+  const area=api.storage?.session,key='liveFlowSession';
+  if(!area)return;
+  const kept=(await area.get(key))?.[key];
+  const row=typeof kept?.id==='string'&&kept.id?kept:{id:workerGlobal.crypto.randomUUID(),tidy:false};
+  if(row!==kept)await area.set({[key]:row});
+  session=row.id;
+  if(row.tidy!==true)void store.dropEndedDocuments(row.id).then(done=>done===null?null:area.set({[key]:{id:row.id,tidy:true}})).catch(()=>{});
+ })().catch(()=>{});
+ return installDataWorker(api,async request=>{await known;return store.data(request);},store,{now,set:workerGlobal.setTimeout.bind(workerGlobal),clear:workerGlobal.clearTimeout.bind(workerGlobal)});
 }
 module.exports=Object.freeze({inspectSender, installPersistentDataWorker});
