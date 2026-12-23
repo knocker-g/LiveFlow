@@ -108,8 +108,11 @@ test('a confirmation can be cancelled and dies with a change of the state', asyn
     assert.equal(w.calls.reload, 0);
 });
 
-test('OFF hides the state, keeps the choice and touches no other setting', async () => {
+test('OFF needs a click of the viewer, hides the state, keeps the choice and touches no other setting', async () => {
     const v = await open();
+    v.toggle.fire('click', { isTrusted: false }); await v.settle();
+    assert.equal(v.toggle.textContent, 'LiveFlow ON');
+    assert.deepEqual(v.calls.display, []);
     v.toggle.fire('click'); await v.settle();
     assert.equal(v.toggle.textContent, 'LiveFlow OFF');
     assert.equal(v.toggle.getAttribute('aria-pressed'), 'false');
