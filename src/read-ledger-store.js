@@ -803,10 +803,12 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
  }
  async function nextWakeDelay(){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);if(t===null||g.active!==null)return null;if(!g.schedule)return 0;const s=g.schedule;if(s.incarnation===incarnation)return Math.max(0,s.delay-(t-s.at));if(!resumedDelays.has(s.id))resumedDelays.set(s.id,t);return Math.max(0,s.delay-(t-resumedDelays.get(s.id)));});}
  const random=globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
+ // How long the shared delay has been running, when this Worker started it.
+ async function delayAge(){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);return t===null||g.schedule?.incarnation!==incarnation?null:t-g.schedule.at;},true);}
  function transportBinding(){
   const id=Array.from(random(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
   return Object.freeze({id,incarnation});
  }
- return Object.freeze({dropEndedDocuments,successorIntake,readClosureEnrollment,sealAuthenticatedClosure,readbackAccountingClosure,transportBinding,data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,cleanChildCurrent:dataBudget.cleanChildCurrent,bound,nextWakeDelay,enrollTransport,revokeTransport,readTransport,replaceTransport});
+ return Object.freeze({delayAge,dropEndedDocuments,successorIntake,readClosureEnrollment,sealAuthenticatedClosure,readbackAccountingClosure,transportBinding,data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,cleanChildCurrent:dataBudget.cleanChildCurrent,bound,nextWakeDelay,enrollTransport,revokeTransport,readTransport,replaceTransport});
 }
 module.exports=Object.freeze({createPersistentStore});

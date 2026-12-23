@@ -1,6 +1,7 @@
 'use strict';
 // Several tabs and the one READ they share: who goes next, and that nobody goes earlier than the ledger allows.
 const test = require('node:test'), assert = require('node:assert/strict');
+const { createReadTurns } = require('../src/read-authority-worker.js');
 const { world, visit, turn } = require('./fixtures/authority-world.js');
 
 // A silent one asks for its second read too early, waits, and never answers again.
@@ -68,4 +69,21 @@ test('a tab that is closed while it waits is forgotten', async () => {
     assert.equal(await two.ledger.claim({ key: two.read(1) }), 'NO_DEBIT');
     two.pair.lose(); await w.go(1000);
     await use(one, 2);
+});
+
+test('a read before the shared delay is over is left out while another tab in front waits, unless it costs little', async () => {
+    const port = () => ({ postMessage() {} }), one = port(), two = port(), hidden = port();
+    let left = 10000, age = 10000;
+    const turns = createReadTurns({ nextWakeDelay: async () => left, delayAge: async () => age }, { now: () => 1000, set() {} }, () => {});
+    assert.equal(await turns.yields(one, false, true), false, 'nobody waits');
+    turns.waits(hidden, true);
+    assert.equal(await turns.yields(one, false, true), false, 'only a hidden tab waits');
+    turns.waits(two, false);
+    const late = createReadTurns({ nextWakeDelay: async () => left, delayAge: async () => age }, { now: (t => () => ++t)(0), set() {} }, () => {});
+    late.waits(two, false);
+    assert.equal(await late.yields(one, false, true), true, 'ten seconds would be lost');
+    assert.equal(await late.yields(one, false, false), false, 'an ordinary claim is for the ledger to refuse');
+    age = 5000; assert.equal(await late.yields(one, false, true), false, 'five seconds are fine');
+    age = null; assert.equal(await late.yields(one, false, true), true, 'an unknown age');
+    left = null; assert.equal(await late.yields(one, false, true), false, 'a read is on its way: the ledger refuses');
 });
