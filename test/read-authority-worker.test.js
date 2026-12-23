@@ -175,3 +175,14 @@ test('the delay of the last answer counts in full in a new Worker', async () => 
     await w.go(1);
     assert.equal(await two.ledger.claim({ key: two.read(1) }), 'COMMITTED');
 });
+
+test('a connection the browser closed while it kept the page is lost for the page too', async () => {
+    const w = world(), v = await visit(w, 1, 1), heard = [];
+    v.channel.onWake(kind => heard.push(kind));
+    const open = v.ledger.claim({ key: v.read(1) });
+    v.channel.closedWhileKept(); v.channel.closedWhileKept();
+    assert.deepEqual(heard, ['DISCONNECTED'], 'said once');
+    assert.equal(v.channel.closed, true);
+    assert.equal(await open, 'UNKNOWN_DENY');
+    assert.equal(await v.ledger.claim({ key: v.read(1) }), 'UNKNOWN_DENY');
+});
