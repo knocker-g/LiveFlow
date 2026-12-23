@@ -58,7 +58,7 @@
 | `danmaku-renderer` などの、旧コードの文字列を照合する小項目 | 文字列が変わっただけで挙動を示さない | `management-bar`・`popup`・`image-setting`・`renderer-lifecycle-seam` |
 | 旧 `read-only-safety`（677行） | 大半が旧ページ側取得の文字列照合 | 新しい `read-only-safety`。送信先・認証情報・送信元・注入・ページからの入口・Port・本文の形を確認 |
 
-取得OwnerとWorkerを組み合わせた時刻表の試験は非公開の検証環境にあります。製品Buildそのものを動かし、検証版と同じ入力・同じ時刻で結果を比べます。
+取得OwnerとWorkerの認可・会計は、作り物のページ・Port・データベースの上で本物のコードを動かす公開試験で確かめます（`acquisition-owner`・`read-authority-worker`）。復旧や再生位置まで含む時刻表の試験は非公開の検証環境にあります。製品Buildそのものを動かし、検証版と同じ入力・同じ時刻で結果を比べます。
 
 ## 6. ページから触れる入口
 
