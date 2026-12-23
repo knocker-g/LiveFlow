@@ -115,22 +115,51 @@ test('a token that came before is not sent again', async () => {
     await stopped(w, v, 'CURSOR_REPEATED');
 });
 
-test('a read that failed is not repeated, and its place stays taken for every tab', async () => {
+test('a read that the browser gave up is not repeated, and its place stays taken as long as nothing proves its end', async () => {
     const { w, v } = await running(() => Promise.reject(Error('made up')));
     await v.run(0);
-    await stopped(w, v, 'READ_FAILED');
+    await stopped(w, v, 'READ_CUT');
     assert.ok(v.pair.toWorker.some(m => m.action === 'UNKNOWN'));
     const other = await visit(w, 2, 2);
     assert.equal(await other.ledger.claim({ key: other.read(1) }), 'NO_DEBIT');
 });
 
 test('an answer that is no chat, or an error, ends the reading', async () => {
-    for (const [reply, reason] of [[() => ok({}), 'READ_FAILED'], [() => Promise.resolve(new Response('no', { status: 500 })), 'HTTP_ERROR'], [() => Promise.resolve(new Response('{')), 'READ_FAILED']]) {
+    const error = status => () => Promise.resolve(new Response('no', { status }));
+    for (const [reply, reason] of [[() => ok({}), 'READ_FAILED'], [error(429), 'HTTP_BUSY'], [error(500), 'HTTP_BUSY'], [error(503), 'HTTP_BUSY'], [error(408), 'HTTP_BUSY'],
+        [error(401), 'HTTP_DENIED'], [error(403), 'HTTP_DENIED'], [error(400), 'HTTP_ERROR'], [error(404), 'HTTP_ERROR'], [() => Promise.resolve(new Response('{')), 'READ_FAILED']]) {
         const { w, v } = await running(reply);
         await v.run(0);
         await stopped(w, v, reason);
         assert.deepEqual(v.batches, []);
     }
+});
+
+test('an error that was received to its end is settled as used, and no tab reads for a minute, or longer when the server says so', async () => {
+    for (const [headers, wait] of [[{}, 60000], [{ 'retry-after': '5' }, 60000], [{ 'retry-after': '90' }, 90000], [{ 'retry-after': 'soon' }, 60000],
+        [{ date: 'Wed, 01 Jan 2025 00:00:00 GMT', 'retry-after': 'Wed, 01 Jan 2025 00:02:00 GMT' }, 120000], [{ 'retry-after': 'Wed, 01 Jan 2025 00:02:00 GMT' }, 60000]]) {
+        const { w, v } = await running(() => Promise.resolve(new Response('busy', { status: 429, headers })));
+        await v.run(0);
+        const at = w.now, row = [...w.db.rows().values()].find(r => r.kind === 'READ');
+        assert.deepEqual([row.state, row.stage, row.classification, row.failure], ['SPENT', 'CLOSED', 'LOCAL_SETTLED_REMOTE_UNKNOWN', 'RATE_LIMITED']);
+        assert.equal(v.pair.toWorker.some(m => m.action === 'UNKNOWN'), false);
+        const early = w.page(2), A2 = await A.connectDataChannel(early.api, early.document);
+        assert.equal((await A2.request(op(3), { targetId: w.target }, op(3))).kind, 'WAIT_DATA_BUDGET', 'not even the page is read');
+        await w.go(at + wait - 1 - w.now);
+        assert.equal((await A2.request(op(3), { targetId: w.target }, op(3))).kind, 'WAIT_DATA_BUDGET');
+        await w.go(1);
+        const other = await visit(w, 3, 5);
+        assert.equal(await other.ledger.claim({ key: other.read(1) }), 'COMMITTED', JSON.stringify(headers));
+        assert.equal(v.requests.length, 1);
+    }
+});
+
+test('an error whose body breaks off is not an answer', async () => {
+    const { w, v } = await running(() => Promise.resolve(new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(3)); c.error(Error('made up')); } }), { status: 503 })));
+    await v.run(0);
+    await stopped(w, v, 'READ_CUT');
+    assert.equal([...w.db.rows().values()].find(r => r.kind === 'READ').classification, 'EMISSION_UNKNOWN');
+    assert.notEqual(w.db.rows().get('@global').active, null);
 });
 
 test('an owner whose video changed reads no more; the next one starts by its own admission', async () => {

@@ -133,7 +133,7 @@ function mint(c){const v=candidates.get(c);if(!v||v.claimed||!current(c))return 
 function consume(t,config){const x=tickets.get(t);if(!x||x.used)return false;x.used=true;if(!current(x.c)||config.document!==x.v.document||config.nativeFacts||
      !['tabId','frameId','documentId'].every(k=>config.route?.[k]===x.v.route[k]))return false;
   if(x.v.mode==='live')return Object.freeze({
-      domain:'D_PRIVATE_LIVE_RETIREMENT',operationId:x.v.operationId,ended:x.v.liveScope?.ended,
+      domain:'D_PRIVATE_LIVE_RETIREMENT',operationId:x.v.operationId,ended:x.v.liveScope?.ended,failed:x.v.liveScope?.failed,
       parkableLivePause,
       pauseCurrent:()=>replayReplacementReadiness(x.c,false,true)==='WAIT',
       isOriginalTransport:channel=>x.v.r6Transport
@@ -146,7 +146,7 @@ function consume(t,config){const x=tickets.get(t);if(!x||x.used)return false;x.u
       }
     });
   const samples=new WeakSet();
-  return Object.freeze({domain:'D_PRIVATE_REPLAY',operationId:x.v.operationId,ended:x.v.replayScope.ended,
+  return Object.freeze({domain:'D_PRIVATE_REPLAY',operationId:x.v.operationId,ended:x.v.replayScope.ended,failed:x.v.replayScope.failed,
    isOriginalTransport:channel=>dataReceipts.get(x.v.result)?.channel===channel,
    navigationChanged:(crossWatchOnly=false)=>(x.v.r6Transport||x.v.replayScope.channel()===dataReceipts.get(x.v.result)?.channel)&&
      (crossWatchOnly?x.v.replayScope.liveNavigationChanged():x.v.replayScope.navigated()),
@@ -563,6 +563,24 @@ function sealRetiredAcquisition(candidate,coordinator,receipt,channel,realm,curr
   if(!next.post({kind:'D_D26_START',generation:value.operationId,attempt}))finish(false);
  });
 }
+// Tells the Worker, over a connection of now, that a completely retired generation has nothing on its way in this page.
+// RELEASED: one of its READs has an unknown end, and the place it held is given back after a quarantine. CLEAR: none has.
+function reportEnded(candidate,coordinator,receipt,channel,realm){
+ const value=candidates.get(candidate),proof=coordinator?.recognize(receipt),next=channelControls.get(channel);
+ if(!value||value.live!==false||value.confirmed||proof?.kind!=='FULL_LOCAL_RETIREMENT'||proof.identity!==coordinator.identity||
+    proof.identity.owner!==value.owner||proof.identity.document!==value.document||realm.document!==value.document||
+    !next||channel.closed||!exactRoute(channel.route,value.route)||next.endedPacket)return Promise.resolve(null);
+ const last=value.r6Transport??dataReceipts.get(value.result)?.channel,binding=channelControls.get(last)?.bindings.get(value.operationId);
+ if(!binding)return Promise.resolve('CLEAR');
+ return new Promise(resolve=>{
+  let done=false,timer,removeWake;
+  const finish=status=>{if(done)return;done=true;if(timer!==undefined)realm.clearTimeout(timer);removeWake?.();next.endedPacket=null;resolve(status);};
+  try{timer=realm.setTimeout(()=>finish(null),5000);}catch{finish(null);return;}
+  removeWake=channel.onWake(kind=>{if(kind==='DISCONNECTED')finish(null);});
+  next.endedPacket=packet=>{if(packet.generation===value.operationId)finish(['RELEASED','CLEAR'].includes(packet.status)?packet.status:'DENIED');};
+  if(!next.post({kind:'D_READ_ENDED',generation:value.operationId,epoch:binding.epoch,binding:binding.id}))finish(null);
+ });
+}
 function canHandoffInitial(candidate,previous){
  const value=candidates.get(candidate), row=value?.initialHandoff;
  return !!row&&row.channel===previous&&row.peerClosed&&previous.closed&&!row.started&&!row.spent;
@@ -608,6 +626,8 @@ function handoffInitial(candidate,previous,channel,currentContext,complete){
 }
 function noteLivePeerClose(c){const v=candidates.get(c);if(v?.mode==='live')v.livePeerClosed=true;}
 function livePeerClosed(c){return candidates.get(c)?.livePeerClosed===true;}
+// The connection this owner reads with is gone.
+function transportLost(c){const v=candidates.get(c);return (v?.r6Transport??dataReceipts.get(v?.result)?.channel)?.closed===true;}
 function closeRetiredRead(c){const v=candidates.get(c);if(v?.live===false)v.r6Transport?.close();}
 function bindOwner(c,owner){const v=candidates.get(c);if(!v||v.owner)return false;v.owner=owner;return true;}
 function classifyEnvelope(result) {
@@ -665,7 +685,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
    if(!finishClose(true))return;
    try{port.disconnect();}catch{}
   }
-  function account(binding,generation,action,operation,delay,signal,retainTerminal=false,onSent,predecessor,episode,localOnly,derived,background){if(!binding)return Promise.resolve('UNKNOWN_DENY');const starts=action==='CLAIM'||action==='BEGIN',mode=starts?eligible.get(generation)?.():null;if(closed||!route||starts&&!mode)return Promise.resolve('UNKNOWN_DENY');return new Promise(resolve=>{
+  function account(binding,generation,action,operation,delay,signal,retainTerminal=false,onSent,predecessor,episode,localOnly,derived,background,failure){if(!binding)return Promise.resolve('UNKNOWN_DENY');const starts=action==='CLAIM'||action==='BEGIN',mode=starts?eligible.get(generation)?.():null;if(closed||!route||starts&&!mode)return Promise.resolve('UNKNOWN_DENY');return new Promise(resolve=>{
    const requestId=++accountSequence;
    const stopped=()=>done('UNKNOWN_DENY');
    function done(status){
@@ -675,7 +695,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
    }
    if(signal?.aborted){done('UNKNOWN_DENY');return;}
    signal?.addEventListener('abort',stopped,{once:true});
-   accounts.set(requestId,done);try{port.postMessage({kind:'D_ACCOUNT',requestId,generation,action,operation,epoch:binding.epoch,binding:binding.id,...(starts?{mode}:{}),...(background?{background:true}:{}),...(action==='SETTLE'?{delay,...(localOnly?{localOnly:true}:{}),...(derived?{derived:true}:{}),...(retainTerminal?{retainTerminal:true}:{})}:action==='CLAIM'&&predecessor!==undefined?{predecessor,...(episode===undefined?{}:{episode})}:{})});
+   accounts.set(requestId,done);try{port.postMessage({kind:'D_ACCOUNT',requestId,generation,action,operation,epoch:binding.epoch,binding:binding.id,...(starts?{mode}:{}),...(background?{background:true}:{}),...(action==='FAIL'?{delay,failure}:action==='SETTLE'?{delay,...(localOnly?{localOnly:true}:{}),...(derived?{derived:true}:{}),...(retainTerminal?{retainTerminal:true}:{})}:action==='CLAIM'&&predecessor!==undefined?{predecessor,...(episode===undefined?{}:{episode})}:{})});
    onSent?.();}catch{accounts.delete(requestId);done('UNKNOWN_DENY');}});}
   function settleWithReadback(binding,generation,operation,delay,permit,signal){
    const cancellation=new AbortController();
@@ -708,6 +728,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
    if(route&&['D_D26_CHALLENGE','D_D26_COMMIT','D_D26_HANDOFF_CHALLENGE','D_D26_HANDOFF_COMMIT'].includes(packet?.kind)){
     channelControls.get(channel)?.closurePacket?.(packet);return;
    }
+   if(packet?.kind==='D_READ_ENDED_ACK'){channelControls.get(channel)?.endedPacket?.(packet);return;}
    if(packet?.kind==='D_R6_ENROLL_ACK'){
     const entry=enrollments.get(packet.generation);
     if(entry&&Reflect.ownKeys(packet).length===5&&packet.route&&Reflect.ownKeys(packet.route).length===3&&
@@ -737,16 +758,20 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
       markInvocation(operation){
        const binding=capture();if(closed||!binding)throw Error('READ_PORT_CLOSED');
        port.postMessage({kind:'D_ACCOUNT',requestId:++accountSequence,generation,operation,action:'INVOCATION',epoch:binding.epoch,binding:binding.id});
-      },beforeDispatch:({key,onSent})=>issue(generation,'BEGIN',key,undefined,undefined,false,onSent),noEmission:({key})=>issue(generation,'NO_EMISSION',key),unknown:key=>issue(generation,'UNKNOWN',key)});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
+      },beforeDispatch:({key,onSent})=>issue(generation,'BEGIN',key,undefined,undefined,false,onSent),noEmission:({key})=>issue(generation,'NO_EMISSION',key),fail:({key,delay,failure})=>account(capture(),generation,'FAIL',key,delay,undefined,false,undefined,undefined,undefined,false,false,false,failure),unknown:key=>issue(generation,'UNKNOWN',key),ended(){
+       // The browser closes the port of a page that it takes into memory before it delivers a last word there. A message of its own arrives.
+       const binding=capture();
+       if(binding)try{void Promise.resolve(api.runtime.sendMessage({kind:'D_PAGE_KEPT',generation,epoch:binding.epoch,binding:binding.id})).catch(()=>{});}catch{}
+      }});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
     channelControls.set(channel,{port,eligible,admissions,enrollments,bindings,post(packet){if(closed)return false;try{port.postMessage(packet);return true;}catch{return false;}}});
     openSignal?.removeEventListener('abort',closeLocal);resolve(channel);return;
    }
    if(packet?.kind==='D_DATA_WAIT'){
     const entry=pending.get(packet.operationId);
     if(!entry||!['tabId','frameId','documentId'].every(k=>route[k]===packet.route?.[k])||
-       !['DATA_SLOT_BUSY','DATA_CADENCE_WAIT'].includes(packet.reason))return;
+       !['DATA_SLOT_BUSY','DATA_CADENCE_WAIT','DATA_HOLD_WAIT'].includes(packet.reason))return;
     pending.delete(packet.operationId);used.delete(packet.operationId);
-    entry.done({kind:'WAIT_DATA_BUDGET'});return;
+    entry.done({kind:'WAIT_DATA_BUDGET',...(packet.reason==='DATA_HOLD_WAIT'?{hold:true}:{})});return;
    }
    if(packet?.kind!=='D_RESULT')return;
    const entry=pending.get(packet.operationId);if(!entry){return;}
@@ -787,4 +812,4 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
  });if(!readOnly)contentChannels.set(document,promise);
  void promise.then(value=>{if(!value||value.closed)remove();},remove);return promise;
 }
-module.exports=Object.freeze({observe, observeTarget, admit, needsAdmissionAck, waitAdmission, admissionAckCurrent, admissionBootstrapAllowed, discardAcceptedAdmission, prepareTransport, replaceReadTransport, replayReplacementCurrent, replayReplacementReadiness, activateReplacement, confirmAdmission, revokeAdmission, abandonUnclaimed, current, inspect, mint, consume, ownerFacts, recognizeSample, envelope, retire, closeRetiredRead, bindOwner, noteLivePeerClose, livePeerClosed, connectDataChannel, dataReceiptTime, observation, replayEffectCurrent, liveEnd, sealRetiredAcquisition, canHandoffInitial, consumeLocalInitial, handoffInitial, replayEndedContext, rotateRetiredAcquisitionPort});
+module.exports=Object.freeze({observe, observeTarget, admit, needsAdmissionAck, waitAdmission, admissionAckCurrent, admissionBootstrapAllowed, discardAcceptedAdmission, prepareTransport, replaceReadTransport, replayReplacementCurrent, replayReplacementReadiness, activateReplacement, confirmAdmission, revokeAdmission, abandonUnclaimed, current, inspect, mint, consume, ownerFacts, recognizeSample, envelope, retire, closeRetiredRead, transportLost, bindOwner, noteLivePeerClose, livePeerClosed, connectDataChannel, dataReceiptTime, observation, replayEffectCurrent, liveEnd, sealRetiredAcquisition, reportEnded, canHandoffInitial, consumeLocalInitial, handoffInitial, replayEndedContext, rotateRetiredAcquisitionPort});

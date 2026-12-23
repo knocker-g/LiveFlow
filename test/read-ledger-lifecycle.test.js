@@ -92,7 +92,8 @@ test('a folding that is cut off leaves the ledger as it was', async () => {
     assert.equal(await close(w), 'COMMITTED');
 });
 
-const restart = w => { for (const pair of w.ports) pair.lose(); w.session = {}; w.start(); };
+const doc = tab => String(tab).padStart(32, 'd');
+const restart = (w, gone = [1, 2, 3]) => { for (const pair of w.ports) pair.lose(); for (const tab of gone) w.gone.add(doc(tab)); w.session = {}; w.start(); };
 test('a new browser session drops the settled documents of the former ones, a new Worker does not', async () => {
     const w = world(), v = await visit(w, 1, 1);
     await reads(w, v, 1, 5);
@@ -109,6 +110,18 @@ test('a new browser session drops the settled documents of the former ones, a ne
     assert.equal(await next.ledger.claim({ key: next.read(1) }), 'NO_DEBIT', 'and counts in full');
     await w.go(1000);
     await reads(w, next, 1, 3);
+});
+
+test('the records of a page stay as long as the browser does not say that it is gone, whatever the session says', async () => {
+    const w = world(), v = await visit(w, 1, 1);
+    await reads(w, v, 1, 5);
+    const before = structuredClone(w.db.rows());
+    restart(w, []); await settled();
+    assert.deepEqual(w.db.rows(), before);
+    assert.equal(w.session.liveFlowSession.tidy, false);
+    w.gone.add(doc(1)); w.start(); await settled();
+    assert.equal(rows(w, 'D26_COVERAGE').length, 0);
+    assert.equal(w.session.liveFlowSession.tidy, true);
 });
 
 test('a document with anything unsettled stays whole, and so does the place of its read', async () => {

@@ -8,6 +8,10 @@ const routeOK=r=>r&&Number.isSafeInteger(r.tabId)&&r.tabId>=0&&r.frameId===0&&ty
 const opOK=s=>typeof s==='string'&&/^[a-f\d]{32}$/.test(s);
 function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.randomUUID?.(),session=()=>null,keyRange=globalThis.IDBKeyRange}){
  let lastTime=-1,clockFault=false;const resumedDelays=new Map();
+ // After a READ whose end at the server is unknown, or an error answer, no tab reads for at least this long.
+ const HOLD_MS=60000;
+ // What a delay that belongs to the position of one recorded video still asks of the other tabs: the pace of one live chat.
+ const SHARED_MS=5000,PACES=64;
  async function open(){
   return new Promise((resolve,reject)=>{
    let request,denied=false;
@@ -117,6 +121,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     if(!routeOK(route)||key(route,value[3],value[4])!==global.active)throw Error('INVALID_ACTIVE_ROUTE');
     return route;
  }
+ const FAILURES=['RATE_LIMITED','SERVER_ERROR','DENIED','OTHER'];
  const bindingOK=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
  const metaOK=(row,route,generation)=>row?.version===1&&row.kind==='R6_TRANSPORT'&&
     row.generation===generation&&routeOK(row.route)&&Reflect.ownKeys(row.route).length===3&&same(row.route,route)&&[8,TRACKED].includes(row.continuityVersion);
@@ -246,14 +251,36 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         return 'COMMITTED';
     });
  }
- function clock(g){let t;try{t=now();}catch{clockFault=true;return null;}if(clockFault||typeof incarnation!=='string'||!incarnation||!Number.isFinite(t)||t<0||t<lastTime||g?.version!==1||g.clockDomain!=='WORKER_MONOTONIC_V1'||!(g.active===null||typeof g.active==='string')||!(g.schedule===null||g.schedule&&typeof g.schedule.id==='string'&&typeof g.schedule.incarnation==='string'&&Number.isFinite(g.schedule.at)&&g.schedule.at>=0&&Number.isSafeInteger(g.schedule.delay)&&g.schedule.delay>=0&&(g.schedule.earlyUsed===undefined||g.schedule.earlyUsed===true)&&
-    (g.schedule.earlyEpisode===undefined||g.schedule.earlyUsed===true&&Number.isSafeInteger(g.schedule.earlyEpisode)&&g.schedule.earlyEpisode>0)&&
-    (g.schedule.extended===undefined||g.schedule.earlyUsed===true&&g.schedule.extended===true))){clockFault=true;return null;}lastTime=t;return t;}
- function ready(g,t){const s=g.schedule;if(!s)return true;if(s.incarnation===incarnation)return t-s.at>=s.delay;
-  // A new lifetime cannot interpret old performance timestamps. Re-observe the
-  // full RESPONSE-derived delay on this lifetime, never release an active slot.
-  if(!resumedDelays.has(s.id))resumedDelays.set(s.id,t);return t-resumedDelays.get(s.id)>=s.delay;
+ const scheduleOK=s=>s&&typeof s.id==='string'&&typeof s.incarnation==='string'&&Number.isFinite(s.at)&&s.at>=0&&Number.isSafeInteger(s.delay)&&s.delay>=0&&(s.earlyUsed===undefined||s.earlyUsed===true)&&
+    (s.earlyEpisode===undefined||s.earlyUsed===true&&Number.isSafeInteger(s.earlyEpisode)&&s.earlyEpisode>0)&&
+    (s.extended===undefined||s.earlyUsed===true&&s.extended===true);
+ function clock(g){let t;try{t=now();}catch{clockFault=true;return null;}if(clockFault||typeof incarnation!=='string'||!incarnation||!Number.isFinite(t)||t<0||t<lastTime||g?.version!==1||g.clockDomain!=='WORKER_MONOTONIC_V1'||!(g.active===null||typeof g.active==='string')||!(g.schedule===null||scheduleOK(g.schedule))||
+    !(g.gate===undefined||scheduleOK(g.gate))||!(g.hold===undefined||scheduleOK(g.hold))||!(g.paces===undefined||Array.isArray(g.paces)&&g.paces.every(scheduleOK))){clockFault=true;return null;}lastTime=t;return t;}
+ // How much of a delay is left. A new lifetime cannot interpret old performance timestamps. Re-observe the
+ // full delay on this lifetime, never release an active slot.
+ function left(s,t){
+    if(!s)return 0;
+    if(s.incarnation===incarnation)return Math.max(0,s.delay-(t-s.at));
+    if(!resumedDelays.has(s.id))resumedDelays.set(s.id,t);
+    return Math.max(0,s.delay-(t-resumedDelays.get(s.id)));
  }
+ const ready=(s,t)=>left(s,t)===0;
+ const documentPart=route=>JSON.stringify([route.tabId,route.frameId,route.documentId]).slice(0,-1)+',';
+ // The delay that the last answer to this document asked for, wherever it is kept.
+ const ownSchedule=(g,route)=>[g.schedule,...(g.paces??[])].find(s=>s?.id.startsWith(documentPart(route)))??null;
+ // What this document waits for because of the READs of others.
+ const othersSchedule=(g,own)=>g.schedule===own?null:g.gate??g.schedule;
+ const waitOf=(g,t,route)=>{const own=ownSchedule(g,route);return Math.max(left(g.hold,t),left(own,t),left(othersSchedule(g,own),t));};
+ // The record of the shared timing after a READ of this document ended. A delay taken from the position of a recorded
+ // video says nothing about other videos: they wait for it, but not longer than SHARED_MS. The document itself waits in full,
+ // also when another one read in between. Every other delay stays one for all.
+ function timing(g,t,route,schedule,individual){
+    const {gate,paces,schedule:last,...rest}=g,own=documentPart(route);
+    const kept=[...(paces??[]),...(gate&&last?[last]:[])].filter(s=>!s.id.startsWith(own)&&left(s,t)>0).slice(-PACES);
+    return {...rest,schedule,...(individual?{gate:{id:schedule.id,incarnation,at:t,delay:Math.min(SHARED_MS,Math.ceil(left(schedule,t)))}}:{}),...(kept.length?{paces:kept}:{})};
+ }
+ // The quarantine of all tabs. It is only ever made longer, and only observed time ends it.
+ const quarantine=(g,t,id,ms=HOLD_MS)=>({id:'hold:'+id,incarnation,at:t,delay:Math.max(ms,HOLD_MS,Math.ceil(left(g.hold,t)))});
  const dataBudget=(function createDataBudget({transact, clock, key, routeOK, opOK, incarnation, cadence}) {
     const global = '@global', slot = '@d9r-data-budget';
     const empty = {version: 1, active: null, closed: null};
@@ -354,6 +381,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
             if (budget.active) return 'DATA_SLOT_BUSY';
             const wait = delay(budget, now);
             if (wait === null) return 'UNKNOWN_DENY';
+            if (left(rows.get(global).hold, now) > 0) return 'DATA_HOLD_WAIT';
             if (wait > 0) return 'DATA_CADENCE_WAIT';
             if(cleanCoverage){
                 if(!recovery)put(cleanCoverage,{...rows.get(cleanCoverage),followed:true});
@@ -427,7 +455,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         return transact(cleanOnly?[global,slot,cleanCadenceKey]:[global,slot], rows => {
             const now = clock(rows.get(global)), budget = budgetOf(rows);
             if(now===null||!budget||budget.active)return null;
-            const dataDelay=delay(budget,now);
+            const paced=delay(budget,now),dataDelay=paced===null?null:Math.max(paced,left(rows.get(global).hold,now));
             if(dataDelay===null||!cleanOnly)return dataDelay;
             if(rows.get(global).active!==null)return null;
             const prior=rows.get(cleanCadenceKey);
@@ -494,6 +522,14 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     return 'COMMITTED';
    }
    if(action==='NO_EMISSION'){if(row.stage!=='RESERVED'||row.classification!=='LOCAL_FLIGHT_ACTIVE')return 'UNKNOWN_DENY';closeCoverage();put(k,{...row,stage:'CLOSED',classification:'NO_EMISSION_PROVEN'});put(GLOBAL,{...g,active:null});return 'COMMITTED';}
+   // An answer that says error, received to its end. The operation is used up and closed; nothing of it can be asked again.
+   if(action==='FAIL'){
+    if(row.stage!=='DISPATCHING'||row.incarnation!==incarnation||!Number.isSafeInteger(delay)||delay<HOLD_MS||!FAILURES.includes(proof))return 'UNKNOWN_DENY';
+    closeCoverage();
+    put(k,{...row,stage:'CLOSED',classification:'LOCAL_SETTLED_REMOTE_UNKNOWN',failure:proof});
+    put(GLOBAL,{...g,active:null,hold:quarantine(g,t,k,delay)});
+    return 'COMMITTED';
+   }
    if(action==='SETTLE'){if(row.stage!=='DISPATCHING')return 'UNKNOWN_DENY';
    if(localCurrent){
      if(delay!==null||proof||normalLiveProof||!tracked||trackBinding.policy!=='LIVE_READ'||
@@ -521,11 +557,11 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        trackBinding.policy==='LIVE_READ'&&trackBinding.lastOperation===operation&&
        startCurrent(rows,normalLiveProof);
    if(derived&&!retained)return 'UNKNOWN_DENY';
-   closeCoverage();put(k,{...row,stage:'CLOSED',classification:'LOCAL_SETTLED_REMOTE_UNKNOWN',...(derived?{derivedTiming:true}:{}),...(retained?{terminal:{incarnation,at:t,delay}}:{})});const prior=g.schedule;
+   closeCoverage();put(k,{...row,stage:'CLOSED',classification:'LOCAL_SETTLED_REMOTE_UNKNOWN',...(derived?{derivedTiming:true}:{}),...(retained?{terminal:{incarnation,at:t,delay}}:{})});const prior=ownSchedule(g,route);
    const protect=prior?.earlyUsed===true&&prior.incarnation===incarnation&&row.earlyWindow===prior.id;
    const schedule=!protect?{id:k,incarnation,at:t,delay}:
     delay>prior.delay-(t-prior.at)?{...prior,at:t,delay,extended:true}:prior;
-   put(GLOBAL,{...g,active:null,schedule});return 'COMMITTED';}}
+   put(GLOBAL,timing({...g,active:null},t,route,schedule,trackBinding?.policy==='REPLAY_R6'));return 'COMMITTED';}}
    if(action==='UNKNOWN'){put(k,{...row,stage:'UNKNOWN',classification:'EMISSION_UNKNOWN'});return 'UNKNOWN_DENY';}
    return 'UNKNOWN_DENY';
   });}
@@ -535,8 +571,10 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     if(episode!==undefined&&(!p||!Number.isSafeInteger(episode)||episode<1)||predecessor!==undefined&&(!p||p===k||typeof current!=='function'))return 'UNKNOWN_DENY';
     const d=key(route,generation,'DATA');return transact(p?[GLOBAL,d,k,p,proofKey,pointer,coverKey,'@d9r-data-budget']:[GLOBAL,d,k,proofKey,pointer,coverKey,'@d9r-data-budget'],(rows,put,get,drop)=>{const g=rows.get(GLOBAL),t=clock(g),data=rows.get(d);if(!startCurrent(rows,current))return 'UNKNOWN_DENY';if(t===null||data?.version!==1||data.kind!=='DATA'||data.state!=='SPENT'||data.dataPolicy!=='D9R_PLUS'||data.result!=='READY'||data.generation!==generation||!same(data.route,route)){return 'UNKNOWN_DENY';}if(rows.get(k)!==undefined||foldedAway(rows.get(coverKey),operation))return 'ALREADY_SPENT';if(p&&!current())return 'UNKNOWN_DENY';
     if(g.active!==null||rows.get('@d9r-data-budget')?.active?.cleanRecovery===true)return 'NO_DEBIT';
-    let schedule=g.schedule;
-    if(!ready(g,t)){
+    if(!ready(g.hold,t))return 'NO_DEBIT';
+    const own=ownSchedule(g,route);let schedule=own;
+    if(!ready(othersSchedule(g,own),t))return 'NO_DEBIT';
+    if(!ready(own,t)){
      const old=p?rows.get(p):null, terminal=old?.terminal;
      if(!p||schedule.incarnation!==incarnation||
         !valid(old)||old.incarnation!==incarnation||old.stage!=='CLOSED'||
@@ -562,9 +600,11 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         foldRead({route,generation,coverage:next,binding:{...rows.get(proofKey),coveragePrevious:rows.get(proofKey).lastOperation},put,get,drop});
     }
     put(proofKey,{...rows.get(proofKey),lastOperation:operation});
-    put(k,{version:1,kind:'READ',route:{...route},generation,state:'SPENT',stage:'RESERVED',incarnation,...(!tracked?{}:{coverageIndex:coverage.writes+1,coveragePrevious:rows.get(proofKey).lastOperation}),transportEpoch:originalBinding.epoch,transportBinding:originalBinding.id,classification:'LOCAL_FLIGHT_ACTIVE',...(schedule!==g.schedule?{earlyWindow:schedule.id}:{})});put(GLOBAL,{...g,schedule,active:k});return 'COMMITTED';});},
+    put(k,{version:1,kind:'READ',route:{...route},generation,state:'SPENT',stage:'RESERVED',incarnation,...(!tracked?{}:{coverageIndex:coverage.writes+1,coveragePrevious:rows.get(proofKey).lastOperation}),transportEpoch:originalBinding.epoch,transportBinding:originalBinding.id,classification:'LOCAL_FLIGHT_ACTIVE',...(schedule!==own?{earlyWindow:schedule.id}:{})});
+    put(GLOBAL,{...g,active:k,...(schedule===own?{}:own===g.schedule?{schedule}:{paces:g.paces.map(s=>s===own?schedule:s)})});return 'COMMITTED';});},
    beforeDispatch:({key,current,closeRevoked})=>finish(key,'BEGIN',undefined,current,closeRevoked),noEmission:({key})=>finish(key,'NO_EMISSION'),
    settle:({key,delay,retainTerminal,normalLiveProof,localCurrent,derived})=>finish(key,'SETTLE',delay,retainTerminal,undefined,normalLiveProof,localCurrent,derived),unknown:operation=>finish(operation,'UNKNOWN'),
+   fail:({key,delay,failure})=>finish(key,'FAIL',delay,failure),
    closeExcludedFetch:({key,current})=>finish(key,'EXCLUDED_FETCH',undefined,current),
    async terminalReceipt(operation){
     const k=operationKey(operation);
@@ -756,20 +796,93 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        return withKnownPeerRead(global,route,get,()=>withKnownPeerData(budget,route,get,take));
     },undefined,kind==='LOOKUP');
  }
- // A document of a former browser session, or of a former start of the extension, is gone: its identifier never comes back
- // and its script can no longer connect. Only that says a document ended; time never does. Its records go when every one
- // of them is settled. Anything reserved, on its way or of an unknown end stays, with all other records of the document.
- // null: not finished; the next Worker start goes on, each document being one transaction.
- async function dropEndedDocuments(current){
-    if(typeof current!=='string'||!current||!keyRange)return null;
+ // The two parts of an unknown end. The operation: used up, its end unknown, for good; its record stays and no message can
+ // still complete it. The one place that all tabs share: given back after a quarantine, when who held it can hold nothing any
+ // more. Never by time alone: `why` names the proof the caller has.
+ function detach({g,t,put,get,why,then}){
+    const held=g.active,[tabId,frameId,documentId,generation]=JSON.parse(held),route=activeRoute(g);
+    if(!same(route,{tabId,frameId,documentId}))throw Error('INVALID_ACTIVE_ROUTE');
+    get(held,(row,done)=>{
+       const known=row?.version===1&&row.kind==='READ'&&row.state==='SPENT'&&row.generation===generation&&same(row.route,route)&&
+          (row.stage==='CLOSED'?row.classification==='LOCAL_COMPLETE_TIME_HELD':['RESERVED','DISPATCHING','UNKNOWN'].includes(row.stage));
+       if(!known){done('UNKNOWN_DENY');return;}
+       get(transportKey(route,generation),(meta,complete)=>{
+          if(!metaOK(meta,route,generation)||!['ACTIVE','REVOKED'].includes(meta.state)){complete('UNKNOWN_DENY');return;}
+          put(transportKey(route,generation),{...meta,state:'REVOKED'});
+          put(held,row.stage==='CLOSED'?{...row,released:why}:{...row,stage:'UNKNOWN',classification:'EMISSION_UNKNOWN',released:why});
+          put(GLOBAL,{...g,active:null,hold:quarantine(g,t,held)});
+          complete(then);
+       });
+    });
+    return 'UNKNOWN_DENY';
+ }
+ // The page itself says that this generation ended in it completely: nothing on its way, no script left that could read.
+ // RELEASED: a READ of it has an unknown end. CLEAR: none has.
+ function releaseEnded({route,generation,binding,current}){
+    if(!routeOK(route)||!opOK(generation)||!bindingOK(binding?.id)||!Number.isSafeInteger(binding.epoch)||typeof current!=='function')return 'UNKNOWN_DENY';
+    const proofKey=transportKey(route,generation),coverKey=coverageKey(route,generation);
+    return transact([GLOBAL,proofKey,coverKey],(rows,put,get)=>{
+       const g=rows.get(GLOBAL),t=clock(g),meta=rows.get(proofKey),coverage=rows.get(coverKey);
+       if(t===null||current()!==true||!metaOK(meta,route,generation)||!['ACTIVE','REVOKED'].includes(meta.state)||
+          meta.binding!==binding.id||meta.epoch!==binding.epoch||!coverageOK(coverage,route,generation))return 'UNKNOWN_DENY';
+       const holds=g.active!==null&&same(activeRoute(g),route)&&JSON.parse(g.active)[3]===generation;
+       if(holds)return detach({g,t,put,get,why:'LOCAL_END',then:'RELEASED'});
+       if(meta.state==='ACTIVE')put(proofKey,{...meta,state:'REVOKED'});
+       return coverage.open===null?'CLEAR':'RELEASED';
+    });
+ }
+ // Who holds a shared place, for the Worker to ask the browser about.
+ function holders(){
+    return transact([GLOBAL,'@d9r-data-budget'],rows=>{
+       const g=rows.get(GLOBAL),active=rows.get('@d9r-data-budget')?.active??null;
+       if(clock(g)===null)return 'UNKNOWN_DENY';
+       const list=[];
+       if(g.active!==null)list.push({key:g.active,route:activeRoute(g)});
+       if(active!==null){
+          const [tabId,frameId,documentId,generation]=JSON.parse(active.key),route={tabId,frameId,documentId};
+          if(!routeOK(route)||active.key!==key(route,generation,'DATA'))throw Error('INVALID_ACTIVE_ROUTE');
+          list.push({key:active.key,route});
+       }
+       return list;
+    },true);
+ }
+ // The browser said that the document which holds this place does not exist any more.
+ function releaseGone(held){
+    return transact([GLOBAL,'@d9r-data-budget'],(rows,put,get)=>{
+       const g=rows.get(GLOBAL),t=clock(g),budget=rows.get('@d9r-data-budget');
+       if(t===null)return 'UNKNOWN_DENY';
+       if(g.active===held)return detach({g,t,put,get,why:'DOCUMENT_GONE',then:'RELEASED'});
+       if(budget?.version!==1||budget.active?.key!==held)return 'CLEAR';
+       put('@d9r-data-budget',{version:1,active:null,closed:{key:held,incarnation,at:t}});
+       put(GLOBAL,{...g,hold:quarantine(g,t,held)});
+       return 'RELEASED';
+    });
+ }
+ // Keeps what was observed of the quarantine, so that the next lifetime of the Worker goes on from there and not from the start.
+ async function keepHold(){
+    if(await transact([GLOBAL],rows=>rows.get(GLOBAL)?.hold!==undefined,true)!==true)return 0;
+    return transact([GLOBAL],(rows,put)=>{
+       const g=rows.get(GLOBAL),t=clock(g);
+       if(t===null)return null;
+       const rest=Math.ceil(left(g.hold,t)),{hold,...others}=g;
+       if(hold)put(GLOBAL,rest>0?{...g,hold:{...hold,incarnation,at:t,delay:rest}}:others);
+       return rest;
+    });
+ }
+ // The records of a document go when the browser says that it does not exist any more and every one of them is settled.
+ // A new session is only the occasion to ask, never the proof. Anything reserved, on its way or of an unknown end stays,
+ // with all other records of the document. null: not finished; the next Worker start goes on, each document being one transaction.
+ async function dropEndedDocuments(current,gone){
+    if(typeof current!=='string'||!current||!keyRange||typeof gone!=='function')return null;
     const range=(...head)=>{const text=JSON.stringify(head).slice(0,-1)+',';return keyRange.bound(text,text+'\uffff');};
     const ended=row=>row?.kind==='D26_COVERAGE'&&routeOK(row.route)&&row.session!==null&&row.session!==current;
     const documents=new Map();
     const all=await collect([range('@d26-coverage')],found=>found[0]);
     if(all===null)return null;
     for(const row of all)if(ended(row))documents.set(pointerKey(row.route),row.route);
-    let dropped=0;
+    let dropped=0,open=false;
     for(const [pointer,route] of documents){
+       if(await gone(route)!==true){open=true;continue;}
        const {tabId,frameId,documentId}=route,parts=[range('@d26-coverage',tabId,frameId,documentId),range(tabId,frameId,documentId),
           range('@r6-transport',tabId,frameId,documentId)];
        const done=await collect([...parts,GLOBAL,'@d9r-data-budget',pointer],([covers,operations,transports,g,budget,own],drop)=>{
@@ -785,7 +898,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        if(done===null)return null;
        dropped+=done;
     }
-    return dropped;
+    return open?null:dropped;
  }
  // One transaction over ranges and single keys. null: it could not be read or written, and nothing changed.
  async function collect(places,use,write=false){
@@ -801,14 +914,15 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        }catch{db.close();resolve(null);}
     });
  }
- async function nextWakeDelay(){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);if(t===null||g.active!==null)return null;if(!g.schedule)return 0;const s=g.schedule;if(s.incarnation===incarnation)return Math.max(0,s.delay-(t-s.at));if(!resumedDelays.has(s.id))resumedDelays.set(s.id,t);return Math.max(0,s.delay-(t-resumedDelays.get(s.id)));});}
+ // How long each of these documents still waits; null while a READ is on its way.
+ async function waits(routes){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);return t===null||g.active!==null?null:routes.map(route=>waitOf(g,t,route));},true);}
+ // When the next of the waiting documents may go. Without one: when the last answer allows it.
+ async function nextWakeDelay(routes=[]){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);if(t===null||g.active!==null)return null;return routes.length?Math.min(...routes.map(route=>waitOf(g,t,route))):Math.max(left(g.hold,t),left(g.schedule,t));},true);}
  const random=globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
- // How long the shared delay has been running, when this Worker started it.
- async function delayAge(){return transact([GLOBAL],rows=>{const g=rows.get(GLOBAL),t=clock(g);return t===null||g.schedule?.incarnation!==incarnation?null:t-g.schedule.at;},true);}
  function transportBinding(){
   const id=Array.from(random(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
   return Object.freeze({id,incarnation});
  }
- return Object.freeze({delayAge,dropEndedDocuments,successorIntake,readClosureEnrollment,sealAuthenticatedClosure,readbackAccountingClosure,transportBinding,data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,cleanChildCurrent:dataBudget.cleanChildCurrent,bound,nextWakeDelay,enrollTransport,revokeTransport,readTransport,replaceTransport});
+ return Object.freeze({waits,releaseEnded,releaseGone,holders,keepHold,dropEndedDocuments,successorIntake,readClosureEnrollment,sealAuthenticatedClosure,readbackAccountingClosure,transportBinding,data:dataBudget.reserve,finishData:dataBudget.finish,nextDataWakeDelay:dataBudget.nextDataWakeDelay,cleanChildCurrent:dataBudget.cleanChildCurrent,bound,nextWakeDelay,enrollTransport,revokeTransport,readTransport,replaceTransport});
 }
 module.exports=Object.freeze({createPersistentStore});

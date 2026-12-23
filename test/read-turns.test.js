@@ -71,19 +71,26 @@ test('a tab that is closed while it waits is forgotten', async () => {
     await use(one, 2);
 });
 
-test('a read before the shared delay is over is left out while another tab in front waits, unless it costs little', async () => {
-    const port = () => ({ postMessage() {} }), one = port(), two = port(), hidden = port();
-    let left = 10000, age = 10000;
-    const turns = createReadTurns({ nextWakeDelay: async () => left, delayAge: async () => age }, { now: () => 1000, set() {} }, () => {});
-    assert.equal(await turns.yields(one, false, true), false, 'nobody waits');
-    turns.waits(hidden, true);
-    assert.equal(await turns.yields(one, false, true), false, 'only a hidden tab waits');
-    turns.waits(two, false);
-    const late = createReadTurns({ nextWakeDelay: async () => left, delayAge: async () => age }, { now: (t => () => ++t)(0), set() {} }, () => {});
-    late.waits(two, false);
-    assert.equal(await late.yields(one, false, true), true, 'ten seconds would be lost');
-    assert.equal(await late.yields(one, false, false), false, 'an ordinary claim is for the ledger to refuse');
-    age = 5000; assert.equal(await late.yields(one, false, true), false, 'five seconds are fine');
-    age = null; assert.equal(await late.yields(one, false, true), true, 'an unknown age');
-    left = null; assert.equal(await late.yields(one, false, true), false, 'a read is on its way: the ledger refuses');
+test('a read before its own delay is over is left out while another tab in front is about to read', async () => {
+    const port = () => ({ postMessage() {} }), one = port(), two = port(), hidden = port(), waits = { one: 3000, two: 2500, hidden: 0 };
+    let open = true;
+    const make = () => createReadTurns({ waits: async routes => open ? routes.map(route => waits[route]) : null }, { now: (t => () => ++t)(0), set() {} }, () => {});
+    const turns = make();
+    assert.equal(await turns.yields(one, 'one', false, true), false, 'nobody waits');
+    turns.waits(hidden, 'hidden', true);
+    assert.equal(await turns.yields(one, 'one', false, true), false, 'only a hidden tab waits');
+    turns.waits(two, 'two', false);
+    assert.equal(await turns.yields(one, 'one', false, true), true);
+    assert.equal(await turns.yields(one, 'one', false, false), false, 'an ordinary claim is for the ledger to refuse');
+    waits.two = 2501; assert.equal(await turns.yields(one, 'one', false, true), false, 'the other one waits much longer');
+    waits.two = 0; open = false; assert.equal(await turns.yields(one, 'one', false, true), false, 'a read is on its way: the ledger refuses');
+});
+
+test('a tab whose own delay is not over does not hold up the one that is due', async () => {
+    const port = () => ({ postMessage() {} }), one = port(), two = port(), waits = { one: 0, two: 7000 };
+    const turns = createReadTurns({ waits: async routes => routes.map(route => waits[route]) }, { now: (t => () => ++t)(0), set() {} }, () => {});
+    turns.waits(two, 'two', false);
+    assert.equal(await turns.yields(one, 'one', false, false), false);
+    waits.two = 0;
+    assert.equal(await turns.yields(one, 'one', false, false), true);
 });

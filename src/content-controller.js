@@ -37,7 +37,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
  }
  const managementUI=createManagementUI({realm,api,write:ownedWrite,
    target:()=>authority.observeTarget(realm),
-   recovering:()=>!!(current?.parkedReplacement||current?.replacementAttempt),
+   recovering:()=>!!(current?.parkedReplacement||current?.replacementAttempt||reconciler?.restarting()),
    reloadPage:()=>realm.location.reload(),
    validRoute:()=>realm.document===document&&!!authority.observeTarget(realm)});
  const images=createImagePipeline({realm,document,api,status:log.images,target:()=>authority.observeTarget(realm)});
@@ -175,7 +175,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
   const localTicket=authority.mint(candidate);if(!localTicket){if(authority.discardAcceptedAdmission(candidate))reconciler.abandon(candidate);return;}
   // Display only. The unresolved slot itself is neither read back nor changed here.
   const accounting=createAccounting({store:channel.bound(info.operationId),now:()=>realm.performance.now(),responsePolicy,requestPolicy:READ_REQUEST_POLICY,
-   onUnsettled(){record.unsettled=true;}});
+   onUnsettled(){record.unsettled=true;},leaving:()=>kept});
   const key=info.operationId,ownerChannel=channel,record={candidate,accounting,key,ownerChannel,mode:info.mode,bridge:null,coordinator:null,shell:null,ownerPort:null};
    const observation=()=>{
     const linked=channel===ownerChannel||record.readChannel?.closed===false;
@@ -230,13 +230,15 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
    listen(document,type,event=>sourceWake(type,event));
  // The browser may keep the page in memory and bring it back. Its connections do not come back, so they are lost like any
  // other. That is said before the page counts as visible again: a tab that lost its connection while hidden can go on.
+ const sourceWakeOnline=()=>sourceWake('online');
  let kept=false;
- listen(realm,'pagehide',event=>{if(event?.persisted===true)kept=true;else dispose();});
+ listen(realm,'pagehide',event=>{if(event?.persisted===true){kept=true;current?.ownerPort?.abortDisconnectedRead?.();}else dispose();});
  const back=()=>{
   if(!kept)return;
   kept=false;
   for(const lost of new Set([current?.readChannel,channel]))lost?.closedWhileKept();
  };
+ listen(realm,'online',sourceWakeOnline);
  listen(realm,'visibilitychange',()=>{if(!document.hidden)back();sourceWake('visibilitychange');});
  listen(realm,'pageshow',event=>{if(event?.persisted!==true)return;back();sourceWake('pageshow');});
  try{observer=new realm.MutationObserver(sourceWake);observer.observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});}catch{}

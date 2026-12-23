@@ -193,7 +193,7 @@ function reloadDelay(eligible, previous) {
         });
     }
     function finishRetirementAudit(proof, accepted){
-        if(!['PRE_BEGIN_NO_EMISSION_PROVEN','POST_BEGIN_NO_FETCH_PROVEN','BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED','REPLAY_SETTLED_DISCARDED','LIVE_SETTLED_DISCARDED','REPLAY_REJECTED_DISCARDED'].includes(auditProofs.get(proof)?.kind))return false;
+        if(!['PRE_BEGIN_NO_EMISSION_PROVEN','POST_BEGIN_NO_FETCH_PROVEN','BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED','REPLAY_SETTLED_DISCARDED','LIVE_SETTLED_DISCARDED','REPLAY_REJECTED_DISCARDED','READ_FAILED_DISCARDED'].includes(auditProofs.get(proof)?.kind))return false;
         const pending=retirementAudit;
         if(!accepted)readExit.fault();
         if(pending?.proof!==proof)return false;
@@ -295,7 +295,7 @@ function reloadReason(body, consumed) {
             register(operation,epoch,portCurrent,wakeForEpisode){
                 if (!audit||key!==null||flight!==ticket||revoked||epoch!==epochId||
                     typeof operation!=='string'||!operation.startsWith(epoch+':READ:')) return false;
-                key=operation; audit.preBeginRegistered=true; audit.claimPortCurrent=portCurrent; ticket.wakeForEpisode=wakeForEpisode; return true;
+                key=operation; audit.operation=operation; audit.epoch=epoch; audit.preBeginRegistered=true; audit.claimPortCurrent=portCurrent; ticket.wakeForEpisode=wakeForEpisode; return true;
             },
             retired,
             noteClaim(status){
@@ -509,11 +509,16 @@ function reloadReason(body, consumed) {
             reason===audit.rejected.reason&&["REPLAY_NO_FRESH_CHAIN","REPLAY_ALIGNMENT_INVALID","REPLAY_COVERAGE_RESPONSE_INVALID"].includes(reason)&&!ticket.accepted&&origin===null&&
             audit.occurrences===null&&audit.observed&&audit.parser.unknownTail===false&&
             audit.rejected.normalizedOutputs===audit.parser.normalizedOutputs&&audit.rejected.portCurrent() ? audit.rejected : null;
-        if (!complete&&!preBegin&&!discarded) {
+        // Ended for good without an answer: never handed to the network, or given up by the browser, with nothing of it open here.
+        const failed=(privateReplay||privateLive)&&revoked&&phase==='TERMINAL'&&!preBegin&&!alignment&&!discarded&&!rejected&&
+            audit.preBeginRegistered&&['NONE','ENDED'].includes(ticket.request)&&!ticket.accepted&&!audit.observed&&!audit.trace&&
+            !audit.parser&&origin===null&&audit.occurrences===null
+                ? Object.freeze({ticket,owner:originOwner,binding,operation:audit.operation,epoch:audit.epoch}) : null;
+        if (!complete&&!preBegin&&!discarded&&!failed) {
             origins.fault('PARSER_AUDIT_INCOMPLETE');
             if (audit.beginUnresolved||(privateReplay&&audit.preBeginRegistered)) readExit.fault();
         }
-        const outcome = preBegin?(preBegin.outcome==='BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN'?'BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN':preBegin.outcome==='POST_BEGIN_NO_FETCH'?'POST_BEGIN_NO_FETCH_PROVEN':'PRE_BEGIN_NO_EMISSION_PROVEN'):alignment?'INITIAL_ALIGNMENT_DISCARDED':rejected?'REPLAY_REJECTED_DISCARDED':discarded?(ticket.liveNavigation?'LIVE_SETTLED_DISCARDED':'REPLAY_SETTLED_DISCARDED'):ticket.accepted ? 'ACCEPTED'
+        const outcome = preBegin?(preBegin.outcome==='BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN'?'BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN':preBegin.outcome==='POST_BEGIN_NO_FETCH'?'POST_BEGIN_NO_FETCH_PROVEN':'PRE_BEGIN_NO_EMISSION_PROVEN'):alignment?'INITIAL_ALIGNMENT_DISCARDED':rejected?'REPLAY_REJECTED_DISCARDED':failed?'READ_FAILED_DISCARDED':discarded?(ticket.liveNavigation?'LIVE_SETTLED_DISCARDED':'REPLAY_SETTLED_DISCARDED'):ticket.accepted ? 'ACCEPTED'
             : ['READ_INVALIDATED', 'CURRENTNESS_INVALID'].includes(reason) ? 'STALE'
             : ['CANCELLED', 'CURSOR_SPENT_HIDDEN', 'REPLAY_TIMEOUT'].includes(reason) ? 'ABORTED'
             : 'NOT_ACCEPTED';
@@ -521,24 +526,25 @@ function reloadReason(body, consumed) {
             owner: originOwner, document, binding, authorityBinding: audit.authorityBinding,
             acceptedOrigin: origin, occurrences: audit.occurrences, outcome, reason: ticket.accepted ? 'NONE' : reason,
             parser: audit.parser, parserObserved: audit.observed,
-            coverage: discarded?'SETTLED_WITHOUT_PARSER':preBegin?'RETIREMENT_ONLY':complete ? 'COMPLETE' : 'INCOMPLETE',
-            ...(preBegin?{preBegin}:alignment?{alignment}:rejected?{rejected}:discarded?{discarded}:{}) });
-        const proof = Object.freeze({}), receipt = { kind: preBegin||alignment||rejected||discarded?outcome:'AUDIT', state: 'PENDING', event };
+            coverage: failed?'ENDED_WITHOUT_ANSWER':discarded?'SETTLED_WITHOUT_PARSER':preBegin?'RETIREMENT_ONLY':complete ? 'COMPLETE' : 'INCOMPLETE',
+            ...(preBegin?{preBegin}:alignment?{alignment}:rejected?{rejected}:discarded?{discarded}:failed?{failed}:{}) });
+        const proof = Object.freeze({}), receipt = { kind: preBegin||alignment||rejected||discarded||failed?outcome:'AUDIT', state: 'PENDING', event };
         if (auditProofCount < Number.MAX_SAFE_INTEGER) auditProofCount++; else origins.fault('COUNTER_OVERFLOW');
         auditProofs.set(proof, receipt);
         if(pauseNoEmission?.ticket===ticket&&preBegin?.operation===pauseNoEmission.key&&
            preBegin.portCurrent===pauseNoEmission.portCurrent&&
            ['NO_EMISSION_COMMITTED','POST_BEGIN_NO_FETCH'].includes(preBegin.outcome))pauseNoEmission.proof=proof;
-        if((preBegin||alignment||rejected||discarded)&&activity&&!retirementAudit){
+        if((preBegin||alignment||rejected||discarded||failed)&&activity&&!retirementAudit){
             retirementAudit={proof,activity};deferred=true;
-        }else if(preBegin||alignment||rejected||discarded)readExit.fault();
+        }else if(preBegin||alignment||rejected||discarded||failed)readExit.fault();
+        if(failed)try{(privateReplay??privateLive).failed?.(ticket.invoked?ticket.token:undefined);}catch{}
         try {
             const returned = observeSource(() => audit.receive(event, proof));
             if (returned !== null && ['object', 'function'].includes(typeof returned)) { readExit.fault(); receipt.state = 'UNKNOWN'; origins.fault('PARSER_AUDIT_INCOMPLETE'); }
         }
         catch (_) { receipt.state = 'FAILED'; origins.fault('PARSER_AUDIT_RECEIVER_THROWN'); }
         finally {
-            if (receipt.state === 'PENDING') receipt.state = (preBegin||alignment||rejected||discarded||complete && outcome === 'ACCEPTED') &&
+            if (receipt.state === 'PENDING') receipt.state = (preBegin||alignment||rejected||discarded||failed||complete && outcome === 'ACCEPTED') &&
                 origins.status().state === 'OBSERVING' && origin === origins.acceptedOrigin(ticket)
                 ? 'FINAL_DELIVERED' : 'UNKNOWN';
         }
@@ -664,7 +670,8 @@ function reloadReason(body, consumed) {
             if(code!=='REPLAY_NAVIGATION_DRAIN'&&!ownerEnd)flight.drain=null;
             if(!flight.drain&&!Number.isFinite(flight.liveDeadline))try { flight.controller.abort(); } catch { /* Remains invalid. */ }
         }
-        if (flight && !privateReplay && !flight.liveNavigation) finishParserAudit(flight);
+        // A live request that is still open is judged at its own end.
+        if (flight && !privateReplay && !flight.liveNavigation && flight.request!=='OPEN') finishParserAudit(flight);
         terminalFinalized = true;
         return true;
         } finally {
@@ -907,7 +914,7 @@ function reloadReason(body, consumed) {
         const current = cursor;
         // Consume before constructing a controller/body or attempting transport.
         current.state = 'CONSUMED'; spent.add(current.value);
-        const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null };
+        const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null, request: 'NONE', token: current.value };
         flight = ticket; phase = 'READING'; attempts++;
         beginParserAudit(ticket, binding);
         try {
@@ -922,14 +929,17 @@ function reloadReason(body, consumed) {
             };
             if (!currentFlight(ticket)) return;
             if(!await waitReady(ticket))return;
+            if (privateLive) ticket.request = 'OPEN';
             const response = await transport('/youtubei/v1/live_chat/get_live_chat?prettyPrint=false', request);
-            if(!await waitReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
+            if (response.failure) ticket.request = 'ENDED';
+            if(!await waitReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();ticket.request='ENDED';}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
             if (!currentFlight(ticket)) return;
-            if (!core.isSuccessfulHttpStatus(response.status)) { terminal('HTTP_ERROR'); return; }
+            if (!core.isSuccessfulHttpStatus(response.status)) { terminal(httpEnd(response)); return; }
             const bodyActivity = readExit.producers.BODY_PARSE.begin(readRoot);
             if (!bodyActivity) readExit.fault();
             try {
             const payload = await response.json();
+            ticket.request = 'ENDED';
             if(!await waitReady(ticket))return;
             if (!currentFlight(ticket)) return;
             const validation = ticket.reloadValidation?.body.deref()===payload
@@ -972,7 +982,7 @@ function reloadReason(body, consumed) {
             if(privateLive&&resumePending){resumePending=false;}
             publishBatch(messages, occurrences); // Private future Presentation port; never raw cursor/context.
             } finally { if (bodyActivity) readExit.producers.BODY_PARSE.complete(bodyActivity); }
-        } catch (error) { if(error?.localBodySettled===false)readExit.fault(); if (phase !== 'TERMINAL') terminal('READ_FAILED'); }
+        } catch (error) { if(error?.localBodySettled===false)readExit.fault();else ticket.request='ENDED'; if (phase !== 'TERMINAL') terminal(error?.cut===true?'READ_CUT':'READ_FAILED'); }
         finally {
             // Abort does not release flight ownership early; late finally cannot
             // unlock another ticket. This owner never starts an overlapping read.
@@ -988,6 +998,8 @@ function reloadReason(body, consumed) {
             if(pauseNoEmission&&!flight)wakeAfterPauseClose(pauseNoEmission);
         }
     }
+    // Whether a later, separate READ makes sense: a busy server gets over it, a refusal does not.
+    const httpEnd = response => ({RATE_LIMITED:'HTTP_BUSY',SERVER_ERROR:'HTTP_BUSY',DENIED:'HTTP_DENIED'})[response.failure] ?? 'HTTP_ERROR';
     function currentFlight(ticket, path) {
         if (revoked || phase === 'TERMINAL' || flight !== ticket || !ticket.valid || ticket.controller.signal.aborted) return false;
         if (!core.canScheduleNextRead({ generation: ticket.id, currentGeneration: nextTicket,
@@ -2028,7 +2040,7 @@ function reloadReason(body, consumed) {
             const claimed = control.claimAuthorityRequestGrant(requestGrant, type);
             if (!claimed.ok) { terminal('REPLAY_GRANT_INVALID'); return; }
             authority = null;
-            const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null, early, kind: type };
+            const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null, early, kind: type, request: 'NONE', token: claimed.opaqueToken };
             const previous=cadencePredecessor;
             cadencePredecessor=null;
             if(privateReplay&&previous?.ticket.id===ticket.id-1&&previous.owner===originOwner&&
@@ -2077,23 +2089,26 @@ function reloadReason(body, consumed) {
                     }}:{}),
                     credentials: 'omit', signal: requestSignal(ticket, ticket.controller.signal) };
                 if (!currentFlight(ticket, type)) return;
+                if (privateReplay) ticket.request = 'OPEN';
                 const response = await transport('/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false', request);
+                if (response.failure) ticket.request = 'ENDED';
                 ticket.headers=true;
                 if (!privateReplay&&type !== 'REANCHOR') { timers.clearTimeout(timeout); timeout = null; }
                 if (!currentFlight(ticket)) {
                     if (privateReplay && core.isSuccessfulHttpStatus(response.status)) {
                         const discarded=readExit.producers.BODY_PARSE.begin(readRoot);
                         if (!discarded) readExit.fault();
-                        try { adoptDrainedAuthority(ticket, await response.json()); }
+                        try { const drained = await response.json(); ticket.request = 'ENDED'; adoptDrainedAuthority(ticket, drained); }
                         finally { if (discarded) readExit.producers.BODY_PARSE.complete(discarded); }
                     }
                     return;
                 }
-                if (!core.isSuccessfulHttpStatus(response.status)) { terminal('HTTP_ERROR'); return; }
+                if (!core.isSuccessfulHttpStatus(response.status)) { terminal(httpEnd(response)); return; }
                 const bodyActivity = readExit.producers.BODY_PARSE.begin(readRoot);
                 if (!bodyActivity) readExit.fault();
                 try {
                 const payload = await response.json();
+                ticket.request = 'ENDED';
                 if (!currentFlight(ticket)) return;
                 const validation = core.validateReplayChatReadResponse(payload, offset === null
                     ? { requestContinuation: claimed.opaqueToken, consumedContinuations: registry } : null);
@@ -2195,7 +2210,7 @@ function reloadReason(body, consumed) {
                 ticket.cadenceShortened=type!=='REANCHOR'&&delay<validation.effectiveDelayMs;
                 due = at + delay;
                 } finally { if (bodyActivity) readExit.producers.BODY_PARSE.complete(bodyActivity); }
-            } catch (error) { if(error?.localBodySettled===false)readExit.fault(); if (phase !== 'TERMINAL' && ticket.valid) terminal('REPLAY_READ_FAILED'); }
+            } catch (error) { if(error?.localBodySettled===false)readExit.fault();else ticket.request='ENDED'; if (phase !== 'TERMINAL' && ticket.valid) terminal(error?.cut===true?'REPLAY_READ_CUT':'REPLAY_READ_FAILED'); }
             finally {
                 if (timeout !== null) { try { timers.clearTimeout(timeout); } catch { terminal('TIMER_FAILED'); } }
                 if (flight === ticket) flight = null;
