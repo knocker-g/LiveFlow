@@ -1,0 +1,3 @@
+'use strict';
+require('./settings-core.js');require('./overlay-core.js');require('./scheduler-foundations.js');require('./normal-overlap-policy.js');require('./geometry-adapter.js');require('./scheduler-runtime.js');require('./phase5-tuning.js');require('./opportunity-aware-density.js');
+require('./content-controller.js').startD({report:require('./status-log.js').createD1Console(globalThis,'CONTENT'),b2:true,measure:true,api:globalThis.chrome,realm:globalThis,startContent:require('./youtube-chat.js').startContent,createManagementUI:require('./youtube-chat.js').createManagementUI,createBridge:require('./production-content.js').createProductionBridge});
