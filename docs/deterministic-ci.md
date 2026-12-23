@@ -12,7 +12,8 @@ substitute for a committed CI checkpoint. Tests selected from tracked files only
 
 The always-on set covers the package itself (two equal builds, manifest, file
 list, forbidden text), READ-only/security, the fixed page extractor, the Replay
-Control Plane, the shared image budget, the image switch and its carry-over,
+Control Plane, who may read the chat and how often (the Worker's checks and
+ledger, and the acquisition owner), the shared image budget, the avatar switch,
 settings, and the lifecycle of the renderer. Changed tests and reverse transitive literal
 relative dependencies add affected fixtures. Established repo-root reads using
 `readFileSync('tools/...')` or `readFileSync(path.join(root, 'tools/...'))`
