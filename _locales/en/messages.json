@@ -23,15 +23,6 @@
   "appearanceSection": {
     "message": "Text and appearance"
   },
-  "nativeChatSection": {
-    "message": "YouTube chat panel"
-  },
-  "showImages": {
-    "message": "Show images"
-  },
-  "imagesDescription": {
-    "message": "Shows icons and emoji of comments as pictures. To limit traffic, all tabs together load at most 240 images a minute, 10,800 an hour and 48 MB an hour. Images are not stored."
-  },
   "showAvatars": {
     "message": "Show avatars"
   },
@@ -81,13 +72,13 @@
     "message": "Role colors"
   },
   "roleColorsDescription": {
-    "message": "Colors for members, moderators, and channel owners"
+    "message": "Colors members, moderators, and channel owners."
   },
   "specialPresentationMode": {
     "message": "Super Chat cards"
   },
   "specialCardsDescription": {
-    "message": "Applies to Super Chats and Super Stickers"
+    "message": "Applies to Super Chats and Super Stickers."
   },
   "manual": {
     "message": "Manual"
@@ -152,28 +143,13 @@
   "reloadPage": {
     "message": "Reload page"
   },
-  "imagesOn": {
-    "message": "On: images are shown."
-  },
-  "imagesOff": {
-    "message": "Off: no images are loaded."
-  },
-  "imagesFull": {
-    "message": "On (limit reached): the hourly limit is close, so new images wait. They go on as room comes back."
-  },
-  "imagesResting": {
-    "message": "On (waiting): the server is not answering, so images rest for about $MINUTES$ min. Text comments keep flowing.",
-    "placeholders": {
-      "minutes": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
-  },
   "imagesUnavailable": {
-    "message": "Unavailable: the state of images can not be read."
+    "message": "Images are not available right now. Text comments keep flowing."
   },
-  "imagesBlocked": {
-    "message": "On (not available): images can not be loaded. This is checked again by itself. Text comments keep flowing."
+  "otherSection": {
+    "message": "Other"
+  },
+  "showAvatarsDescription": {
+    "message": "Shows the author's avatar next to a comment."
   }
 }

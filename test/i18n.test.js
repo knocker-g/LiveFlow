@@ -15,7 +15,7 @@ const requiredKeys = [
     'liveFlowOff',
     'commentsSection',
     'appearanceSection',
-    'nativeChatSection',
+    'otherSection',
     'chatClosedEnablesLiveFlow',
     'liveFlowOffOpensChat',
     'resetSettings',
@@ -23,7 +23,7 @@ const requiredKeys = [
     'cancel',
     'confirmReset',
     'settingsSaved',
-    'settingsReset', 'showImages', 'imagesDescription', 'imagesOn', 'imagesOff', 'imagesFull', 'imagesResting', 'imagesBlocked',
+    'settingsReset', 'showAvatars', 'showAvatarsDescription', 'settingsLoadFailed',
     'imagesUnavailable', 'restartMoving', 'movingStop', 'reloadPage'
 ];
 

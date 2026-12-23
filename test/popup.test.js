@@ -60,7 +60,7 @@ test('every text comes from the two catalogs and every control has a name and a 
         for (const node of v.document.querySelectorAll('[data-i18n]')) assert.equal(node.textContent, v.text(node.dataset.i18n));
         const controls = [...v.document.querySelectorAll('input'), ...v.document.querySelectorAll('select')];
         assert.deepEqual(controls.map(node => node.dataset.setting).sort(), ['autoEnableLiveFlowWhenNativeChatClosed', 'autoOpenNativeChatWhenLiveFlowDisabled',
-            'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showImages', 'showUsernames', 'specialPresentationMode']);
+            'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showUsernames', 'specialPresentationMode']);
         for (const node of controls) {
             assert.ok(node.getAttribute('aria-label'));
             for (const id of (node.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)) assert.ok(v.get(id), id);
@@ -68,7 +68,12 @@ test('every text comes from the two catalogs and every control has a name and a 
         const all = v.document.body.textContent;
         assert.doesNotMatch(all, /D-SECURE|CQ-?\d|\bDEV\b|隔離|検証|確認の開始|使用済み|used up/i);
         assert.equal(v.setting('showUsernames').checked, false);
-        assert.equal(v.setting('showImages').checked, true);
+        assert.equal(v.setting('showAvatars').checked, true);
+        // Every choice of two is a switch, still a checkbox of the browser: Space, labels and screen readers work as usual.
+        const switches = v.document.querySelectorAll('input').filter(node => node.type === 'checkbox');
+        assert.equal(switches.length, 6);
+        for (const node of switches) assert.deepEqual([node.getAttribute('role'), node.parentNode.tagName], ['switch', 'LABEL']);
+        assert.equal(v.status(), '', 'nothing is told while images work');
     }
 });
 
@@ -94,49 +99,44 @@ test('a change is saved at once and shown only when it is saved', async () => {
     assert.equal(broken.get('save-status').textContent, broken.text('settingsSaveFailed'));
 });
 
-test('OFF of the earlier version is shown as OFF and stays so while other settings change', async () => {
-    const v = await open({ store: { cq43ImagesOff: true } });
-    assert.equal(v.setting('showImages').checked, false);
-    assert.equal(v.status(), v.text('imagesOff'));
+test('switches of earlier versions are neither shown nor followed, and stay where they are', async () => {
+    const v = await open({ store: { cq43ImagesOff: true, [KEY]: { showImages: false, opacityPercent: 60 } } });
+    assert.equal(v.get('setting-showImages'), null);
+    assert.equal(v.setting('showAvatars').checked, true);
     v.setting('showAvatars').checked = false;
     await v.setting('showAvatars').fire('change');
-    assert.equal(v.setting('showImages').checked, false);
-    assert.equal(Object.hasOwn(v.store[KEY], 'showImages'), false);
-    assert.equal(v.asked.length, 0, 'OFF asks nothing');
-    v.setting('showImages').checked = true;
-    await v.setting('showImages').fire('change'); await v.settle();
-    assert.equal(v.store[KEY].showImages, true);
-    assert.equal(v.status(), v.text('imagesOn'));
+    assert.deepEqual([v.store[KEY].showAvatars, v.store[KEY].opacityPercent, v.store.cq43ImagesOff], [false, 60, true]);
+    assert.deepEqual(v.writes.map(Object.keys), [[KEY]]);
 });
 
-test('settings that cannot be read leave the switch for images locked, not ON', async () => {
-    const v = await open({ fail: { get: true } });
-    assert.equal(v.setting('showImages').disabled, true);
-    assert.equal(v.status(), v.text('imagesUnavailable'));
+test('settings that cannot be read lock every control, and open again when they can be read', async () => {
+    const fail = { get: true }, v = await open({ fail, store: { [KEY]: { showAvatars: false } } });
+    const controls = [...v.document.querySelectorAll('input'), ...v.document.querySelectorAll('select')];
+    assert.ok(controls.every(node => node.disabled));
     assert.equal(v.get('save-status').textContent, v.text('settingsLoadFailed'));
+    fail.get = false; await v.refresh();
+    assert.deepEqual([v.setting('showAvatars').disabled, v.setting('showAvatars').checked], [false, false]);
+    assert.equal(v.get('save-status').textContent, '');
 });
 
-test('the state of images follows the record of the budget and the page, and writes nothing', async () => {
-    const record = (requests, bytes, until = 0) => ({ v: 1, m: [[minute(), requests, bytes]], until, step: 0, open: false });
-    for (const [store, page, key] of [[{}, 'OK', 'imagesOn'], [{}, null, 'imagesOn'], [{}, 'FAILING', 'imagesBlocked'], [{ [BUDGET]: { v: 2 } }, 'OK', 'imagesBlocked'],
-        [{ [BUDGET]: record(10260, 5) }, 'OK', 'imagesFull'], [{ [BUDGET]: record(5, 50266112) }, 'OK', 'imagesFull'], [{ [BUDGET]: record(10259, 5) }, 'OK', 'imagesOn']]) {
+test('images are mentioned only when they cannot come for longer, and nothing is written', async () => {
+    const record = (requests, until = 0) => ({ v: 1, m: [[minute(), requests, 5]], until, step: 0, open: false });
+    for (const [store, page, told] of [[{}, 'OK', false], [{}, null, false], [{ [BUDGET]: record(10260) }, 'OK', false],
+        [{}, 'FAILING', true], [{ [BUDGET]: { v: 2 } }, 'OK', true], [{ [BUDGET]: record(5, Date.now() + 90000) }, 'OK', true]]) {
         const v = await open({ store, page });
-        assert.equal(v.status(), v.text(key));
+        assert.equal(v.status(), told ? v.text('imagesUnavailable') : '');
         assert.equal(v.writes.length, 0);
-        assert.deepEqual(JSON.parse(JSON.stringify(v.asked.at(-1))), [7, { kind: 'liveflow-image-state-v1' }, { frameId: 0 }]);
     }
-    const v = await open({ store: { [BUDGET]: record(5, 5, Date.now() + 90000) } });
-    assert.equal(v.status(), v.text('imagesResting').replace('$MINUTES$', '2'));
-    const w = await open({ store: { [BUDGET]: record(10260, 5) } });
-    w.store[BUDGET] = record(10000, 5); await w.refresh();
-    assert.equal(w.status(), w.text('imagesFull'), 'the words do not flicker at the limit');
-    w.store[BUDGET] = record(9000, 5); await w.refresh();
-    assert.equal(w.status(), w.text('imagesOn'));
+    const v = await open({ store: { [BUDGET]: record(5, Date.now() + 90000) } });
+    assert.deepEqual(JSON.parse(JSON.stringify(v.asked.at(-1) ?? [])), [], 'a rest is known without asking the page');
+    v.store[BUDGET] = record(5); await v.refresh();
+    assert.equal(v.status(), '');
+    assert.deepEqual(JSON.parse(JSON.stringify(v.asked.at(-1))), [7, { kind: 'liveflow-image-state-v1' }, { frameId: 0 }]);
 });
 
 test('reset needs its own confirmation, can be cancelled, and leaves the budget alone', async () => {
     const budget = { v: 1, m: [[minute(), 500, 900000]], until: 0, step: 0, open: false };
-    const v = await open({ store: { [KEY]: { opacityPercent: 40, showImages: false }, [BUDGET]: budget } });
+    const v = await open({ store: { [KEY]: { opacityPercent: 40, showAvatars: false }, [BUDGET]: budget } });
     v.get('reset-settings').fire('click');
     assert.equal(v.get('reset-confirmation').hidden, false);
     assert.equal(v.document.activeElement, v.get('cancel-reset'));
@@ -150,14 +150,14 @@ test('reset needs its own confirmation, can be cancelled, and leaves the budget 
     v.get('reset-settings').fire('click');
     await v.get('confirm-reset').fire('click');
     assert.equal(v.store[KEY].opacityPercent, 80);
+    assert.equal(v.setting('showAvatars').checked, true);
     assert.deepEqual(v.store[BUDGET], budget);
     assert.equal(v.get('save-status').textContent, v.text('settingsReset'));
 });
 
 test('a change in another window appears in the open popup', async () => {
     const v = await open();
-    await v.elsewhere({ [KEY]: { showImages: false, opacityPercent: 35 } });
-    assert.equal(v.setting('showImages').checked, false);
+    await v.elsewhere({ [KEY]: { showAvatars: false, opacityPercent: 35 } });
+    assert.equal(v.setting('showAvatars').checked, false);
     assert.equal(v.setting('opacityPercent').value, '35');
-    assert.equal(v.status(), v.text('imagesOff'));
 });

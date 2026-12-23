@@ -71,10 +71,7 @@ test('settings persistence, updates, and reset use one global storage key', asyn
     assert.equal(loaded.showGuest, true);
     const updated = await updateSettings(storage, loaded, { autoOpenNativeChatWhenLiveFlowDisabled: false });
     assert.equal(updated.autoOpenNativeChatWhenLiveFlowDisabled, false);
-    // Images were never chosen here, so no choice about them is written.
-    const { showImages, ...rest } = updated;
-    assert.equal(showImages, true);
-    assert.deepEqual(storage.value(), rest);
+    assert.deepEqual(storage.value(), updated);
     const persisted = await persistSettings(storage, { opacityPercent: 20 });
     assert.equal(persisted.opacityPercent, 20);
     assert.equal(persisted.showGuest, true);
@@ -90,7 +87,7 @@ test('storage absence fails safely to defaults', async () => {
 
 test('only the settings of the popup and of the bar are enabled capabilities', () => {
     assert.deepEqual(Object.keys(CAPABILITIES).sort(), ['autoEnableLiveFlowWhenNativeChatClosed', 'autoOpenNativeChatWhenLiveFlowDisabled',
-        'displayEnabled', 'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showImages',
+        'displayEnabled', 'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars',
         'showUsernames', 'specialPresentationMode']);
     assert.ok(Object.values(CAPABILITIES).every(value => value === true));
 });
