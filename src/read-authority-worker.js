@@ -59,6 +59,55 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   if(cleanAbsence&&state==='DENIED')observeCleanDenial?.();
   return absence?{disposition:'SOURCE_DISCOVERY_ABSENCE'}:lag?{disposition:'PREDECESSOR_TARGET_LAG'}:{result:requiredReplay&&!qualified&&!(cleanParentRequest&&state==='SOURCE_NOT_READY')?null:answer,qualified,settledState:state};},route});
 }
+// Whose turn the shared READ is, among the tabs that asked for it and found it taken. It only ever defers a claim: the
+// ledger alone decides when a READ may start, and nothing here makes one start earlier or lets two run.
+// The tab in front that waited longest goes first. A tab whose turn it is gets a moment to answer; one that is paused,
+// closed or no longer due does not, and the next one goes. A hidden tab lets each waiting tab in front go once.
+const TURN_MS=250;
+function createReadTurns(store,host,wakeAll) {
+    const waiting=new Map();
+    let asked=null,timer=null;
+    const wakeLater=()=>{
+        if(timer!==null)return;
+        timer=host.set(()=>{timer=null;wakeAll();},TURN_MS);
+    };
+    // The longest waiting tab in front that goes before this one.
+    function before(port,own) {
+        let first=null;
+        for(const [other,row] of waiting) {
+            if(other===port||row.hidden||(own.hidden?own.passed.has(other):row.since>=own.since))continue;
+            if(!first||row.since<first.row.since)first={port:other,row};
+        }
+        return first;
+    }
+    return {
+        // True: another tab goes first and this one waits.
+        async yields(port,hidden) {
+            if(!host)return false;
+            const now=host.now(),own=waiting.get(port)??{since:now,hidden,passed:new WeakSet()};
+            own.hidden=hidden;
+            if(!before(port,own)||await store.nextWakeDelay()!==0)return false;
+            for(let next;(next=before(port,own));) {
+                if(asked?.port!==next.port) {
+                    asked={port:next.port,at:host.now()};
+                    try{next.port.postMessage({kind:'D_BUDGET_WAKE',budget:'READ'});}catch{}
+                }
+                if(host.now()-asked.at<TURN_MS){waiting.set(port,own);wakeLater();return true;}
+                waiting.delete(next.port);asked=null;
+            }
+            return false;
+        },
+        waits(port,hidden) {
+            const row=waiting.get(port);
+            if(row)row.hidden=hidden;else waiting.set(port,{since:host?.now()??0,hidden,passed:new WeakSet()});
+        },
+        went(port) {
+            for(const row of waiting.values())if(row.hidden)row.passed.add(port);
+            waiting.delete(port);if(asked?.port===port)asked=null;
+        },
+        left(port){waiting.delete(port);if(asked?.port===port)asked=null;}
+    };
+}
 function createDataWaitQueue(store, host) {
     const queue = new Map();
     let timer = null, timerCleanOnly=false, checking = false, changed = false;
@@ -222,14 +271,15 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
   }catch{return null;}};
  const liveVerifier=makeVerifier('R6_LIVE_READ_TRANSPORT');
  const verifier=makeVerifier('R6_READ_TRANSPORT'), closureVerifier=makeVerifier('D26_CLOSE'), handoffVerifier=makeVerifier('D26_INITIAL_HANDOFF');
- let foregroundWait=null;
  const ports=new Set(),dataQueue=createDataWaitQueue(accountingStore,wakeHost);let wakeTimer=null,wakeAt=Infinity;
- async function planWake(){if(!wakeHost||!accountingStore?.nextWakeDelay)return;let delay;try{delay=await accountingStore.nextWakeDelay();}catch{return;}if(typeof delay!=='number'||!Number.isFinite(delay)||delay<0)return;const at=wakeHost.now()+delay;if(wakeTimer!==null&&wakeAt<=at)return;if(wakeTimer!==null)wakeHost.clear(wakeTimer);wakeAt=at;wakeTimer=wakeHost.set(()=>{wakeTimer=null;wakeAt=Infinity;for(const p of ports)try{p.postMessage({kind:'D_BUDGET_WAKE',budget:'READ'});}catch{}},delay);}
+ async function planWake(){if(!wakeHost||!accountingStore?.nextWakeDelay)return;let delay;try{delay=await accountingStore.nextWakeDelay();}catch{return;}if(typeof delay!=='number'||!Number.isFinite(delay)||delay<0)return;const at=wakeHost.now()+delay;if(wakeTimer!==null&&wakeAt<=at)return;if(wakeTimer!==null)wakeHost.clear(wakeTimer);wakeAt=at;wakeTimer=wakeHost.set(()=>{wakeTimer=null;wakeAt=Infinity;wakeAll();},delay);}
+ function wakeAll(){for(const p of ports)try{p.postMessage({kind:'D_BUDGET_WAKE',budget:'READ'});}catch{}}
+ const turns=createReadTurns(accountingStore,wakeHost,wakeAll);
  api.runtime.onConnect.addListener(port=>{
   const readOnly=port.name==='lf-d-secure-r6-read-v1';
   if(!readOnly&&port.name!=='lf-d-secure-data-v1')return;
   const route=inspectSender(port.sender,api.runtime.id);if(!route){port.disconnect();return;}
-  if(!readOnly)ports.add(port);let challenge=null,closureAttempt=null,handoff=null,initialPending=null,cutoverSerial=null,closed=false,pending=false,offered=null;const spent=new Map();let lastAdmitted=null,lagParent=null,inFlightLag=null,discoveryParent=null,inFlightDiscovery=null,inFlightDiscoveryInitial=null,postWitness=null,witnessInFlight=null,postParent=null,inFlightPost=null;port.onDisconnect.addListener(()=>{closed=true;ports.delete(port);if(foregroundWait===port)foregroundWait=null;dataQueue.remove(port);verifier?.close(port);liveVerifier?.close(port);closureVerifier?.close(port);handoffVerifier?.close(port);
+  if(!readOnly)ports.add(port);let challenge=null,closureAttempt=null,handoff=null,initialPending=null,cutoverSerial=null,closed=false,pending=false,offered=null;const spent=new Map();let lastAdmitted=null,lagParent=null,inFlightLag=null,discoveryParent=null,inFlightDiscovery=null,inFlightDiscoveryInitial=null,postWitness=null,witnessInFlight=null,postParent=null,inFlightPost=null;port.onDisconnect.addListener(()=>{closed=true;ports.delete(port);turns.left(port);dataQueue.remove(port);verifier?.close(port);liveVerifier?.close(port);closureVerifier?.close(port);handoffVerifier?.close(port);
   });
   port.onMessage.addListener(async request=>{
    if(readOnly){
@@ -417,7 +467,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
      !['CLAIM','SETTLE','BEGIN','NO_EMISSION','UNKNOWN','READBACK','EXCLUDED_FETCH','INVOCATION'].includes(request.action)||Reflect.ownKeys(request).some(k=>!['kind','requestId','generation','operation','action','delay','mode','retainTerminal','localOnly','derived','background','predecessor','episode','epoch','binding'].includes(k))){return;}
     if(Object.hasOwn(request,'background')&&!(request.action==='CLAIM'&&request.mode==='live'&&request.background===true))return;
     if(Object.hasOwn(request,'retainTerminal')&&(request.action!=='SETTLE'||request.retainTerminal!==true))return;
-    let status='UNKNOWN_DENY';try{
+    let status='UNKNOWN_DENY',yielded=false;try{
      const generation=spent.get(request.generation);
      const serial=readOnly&&typeof request.operation==='string'&&request.operation.startsWith(request.generation+':READ:')
        ? request.operation.slice(request.generation.length+6) : '';
@@ -490,16 +540,15 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
       if(track&&exact&&request.action==='SETTLE')recovery.settleInvoked=true;
       const retainedSettle=track&&exact&&recovery.invoking&&request.action==='SETTLE'&&request.retainTerminal===true;
       if(!retainedSettle||!recovery.settlement){
-       // A foreground contender gets one head start on an existing READ wake.
-       // This hint can only defer a claim. All accepted claims still use the store.
-       const claim=request.action==='CLAIM';
-       const yieldOnce=claim&&request.background===true&&foregroundWait&&foregroundWait!==port;
-       if(claim&&(yieldOnce||foregroundWait===port))foregroundWait=null;
-       const completion=yieldOnce?'NO_DEBIT':methods[request.action]();
+       const claim=request.action==='CLAIM',hidden=request.background===true;
+       yielded=claim&&await turns.yields(port,hidden);
+       const completion=yielded?'NO_DEBIT':methods[request.action]();
        // Register before yielding so an adjacent READBACK sees this exact SETTLE.
        if(retainedSettle)recovery.settlement=completion;
        status=await completion;
-       if(claim&&!request.background&&status==='NO_DEBIT'&&startCurrent())foregroundWait=port;
+       if(claim&&status==='COMMITTED')turns.went(port);
+       else if(claim&&status==='NO_DEBIT'&&startCurrent())turns.waits(port,hidden);
+       else if(claim)turns.left(port);
       }
       if(track&&status==='COMMITTED'&&request.action==='CLAIM'&&hasEpisode)generation.cadenceEpisode=request.episode;
       if(track&&status==='COMMITTED'&&request.action==='CLAIM')
@@ -513,7 +562,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
     }
     if(request.localOnly===true)return;
     if(status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))dataQueue.wake();
-     if(status==='NO_DEBIT'||status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))void planWake().catch(()=>{});return;
+     if(status==='NO_DEBIT'&&!yielded||status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))void planWake().catch(()=>{});return;
    }
    const predecessorId=request?.predecessorId,transitionFrom=request?.transitionFrom,discovery=request?.discovery;
    const discoveryField=!!request&&Object.hasOwn(request,"discovery");
