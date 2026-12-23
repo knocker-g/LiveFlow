@@ -84,7 +84,7 @@ function createPresentationEvidence({ core, ownerPort, retirement }) {
     }
     function audit(receipt, proof) {
         const e = receipt.event;
-        if (['PRE_BEGIN_NO_EMISSION_PROVEN','POST_BEGIN_NO_FETCH_PROVEN','BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED','REPLAY_SETTLED_DISCARDED','LIVE_SETTLED_DISCARDED','REPLAY_REJECTED_DISCARDED'].includes(receipt.kind)){
+        if (['PRE_BEGIN_NO_EMISSION_PROVEN','POST_BEGIN_NO_FETCH_PROVEN','BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN','INITIAL_ALIGNMENT_DISCARDED','REPLAY_SETTLED_DISCARDED','LIVE_SETTLED_DISCARDED','REPLAY_REJECTED_DISCARDED','READ_FAILED_DISCARDED'].includes(receipt.kind)){
             const excluded=receipt.kind==='INITIAL_ALIGNMENT_DISCARDED'?e.alignment?.normalizedOutputs:receipt.kind==='REPLAY_REJECTED_DISCARDED'?e.rejected?.normalizedOutputs:0;
             if(!Number.isSafeInteger(excluded)||excluded<0||!Number.isSafeInteger(alignmentExcluded+excluded))
                 throw Error('AUDIT_INCOMPLETE');

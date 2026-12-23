@@ -3,8 +3,19 @@
 const {createBodyGuard,FIXTURE_POLICY,READ_REQUEST_POLICY}=require('./request-body-guard.js');
 const core=require('./chat-read-core.js');
 const {createTransport}=require('./read-transport.js');
-const {readBoundedJSON,cancelBody,validResponsePolicy}=require('./response-body.js');
-function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_POLICY,onUnsettled=()=>{}}){
+const {readBoundedJSON,cancelBody,drainBody,validResponsePolicy}=require('./response-body.js');
+// What an answer that says error means, and how long no tab reads after it: 60 seconds, or longer when the server says so.
+const HOLD_MS=60000,LONGEST_MS=2147483647;
+const failureOf=status=>status===429?'RATE_LIMITED':status===408||status>=500&&status<=599?'SERVER_ERROR':status===401||status===403?'DENIED':'OTHER';
+function holdOf(headers){
+ const read=name=>{try{const value=headers?.get(name);return typeof value==='string'?value.trim():'';}catch{return '';}};
+ const text=read('retry-after');let ms=NaN;
+ if(/^\d+$/.test(text))ms=Number(text)*1000;
+ // A date counts from the date of the same answer. Without one it cannot be measured here and is not used.
+ else if(/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(text))ms=Date.parse(text)-Date.parse(read('date'));
+ return Number.isFinite(ms)?Math.min(LONGEST_MS,Math.max(HOLD_MS,Math.ceil(ms))):HOLD_MS;
+}
+function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_POLICY,onUnsettled=()=>{},leaving=()=>false}){
   const attempted=new Set(),waiting=new Map(),monitors=new Map(),unsettledBodies=new Set(),errorBodiesSettled=new Set();let dispatches=0,denied=0;
  async function hold(store,key,current,eligible,begun){if(!current()){if(begun)await store.unknown(key);else await store.noEmission?.({key});return false;}if(eligible())return true;return new Promise(resolve=>waiting.set(key,{store,current,eligible,committed:true,begun,resolve}));}
  async function reserve(store,key,current,eligible){if(attempted.has(key)){return false;}attempted.add(key);
@@ -89,15 +100,23 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
    const {invoked,canDrain,enter,...outgoing}=originalInit;
    const pending=effectBinding.send(url,invoked?outgoing:originalInit,enter);
    invoked?.();
-   const raw=await pending;
+   // A request that the browser gave up has ended in this page. What the server did with it is not known.
+   const raw=await Promise.resolve(pending).catch(e=>{throw Object.assign(Error('REQUEST_CUT',{cause:e}),{localBodySettled:true,cut:true});});
    if(!effectBinding.current()&&!canDrain?.()){
     const localBodySettled=await cancelBody(raw);
     if(!localBodySettled)unsettledBodies.add(epoch);
     throw Object.assign(Error('D_SOURCE_EFFECT_DENIED'),{localBodySettled});
    }
-   if(!(raw.status>=200&&raw.status<300)){if(!await cancelBody(raw)){unsettledBodies.add(epoch);throw Object.assign(Error('ERROR_BODY_CANCELLATION_UNKNOWN'),{localBodySettled:false});}errorBodiesSettled.add(epoch);return {status:raw.status};}
+   if(!(raw.status>=200&&raw.status<300)){
+    // Received to the end: the error itself is the answer to this operation. Else only the end in this page can be known.
+    const whole=await drainBody(raw,responsePolicy,init.signal);
+    if(!whole&&!await cancelBody(raw)){unsettledBodies.add(epoch);throw Object.assign(Error('ERROR_BODY_CANCELLATION_UNKNOWN'),{localBodySettled:false});}
+    errorBodiesSettled.add(epoch);
+    if(!whole)throw Object.assign(Error('ERROR_BODY_INCOMPLETE'),{localBodySettled:true,cut:true});
+    return {status:raw.status,failure:{kind:failureOf(raw.status),delay:holdOf(raw.headers)}};
+   }
    return {status:raw.status,async json(){try{const result=await readBoundedJSON(raw,responsePolicy,{signal:init.signal});return result.payload;}catch(e){
-    if(e.localBodySettled!==true)unsettledBodies.add(epoch);throw e;}}};
+    if(e.localBodySettled!==true)unsettledBodies.add(epoch);else if(['BODY_ABORTED','BODY_CUT'].includes(e.code))e.cut=true;throw e;}}};
   }});monitors.set(epoch,monitor);return async(url,init)=>{
    const captured=captureOperation();
    if(!captured?.store)throw Error('READ_TRANSPORT_UNAVAILABLE');
@@ -181,7 +200,17 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
   dispatches++;let response;const dispatchInit={...dispatchRequest,body:encoded.encodedBody,effectBinding,
    ...(settlementBound?{enter:()=>{retirement.enterInvocation(key,epoch);store.markInvocation(key);},invoked:()=>retirement.noteDispatch(key,epoch,portCurrent),canDrain:()=>retirement.canSettle(key,epoch)}:{})};
   const permitSettlement=()=>settlementBound&&retirement.canSettle(key,epoch);
-  try{if(admittedMode==='replay')startReplayTimeout();response=await monitor.send('A',url,dispatchInit);}catch(e){if(excludeReplayFetch()){await closeExcludedReplayFetch();throw e;}if(liveRetirement&&retirement.discarding())unsettledBodies.add(epoch);if(store.beforeDispatch)onUnsettled();try{await store.unknown(key);}catch{}throw e;}
+  try{if(admittedMode==='replay')startReplayTimeout();response=await monitor.send('A',url,dispatchInit);}catch(e){if(excludeReplayFetch()){await closeExcludedReplayFetch();throw e;}if(liveRetirement&&retirement.discarding())unsettledBodies.add(epoch);if(store.beforeDispatch)onUnsettled();
+   // The page goes into the memory of the browser: this may be the last word it can say.
+   if(e.cut===true&&leaving()&&typeof store.ended==='function')store.ended();
+   else try{await store.unknown(key);}catch{}throw e;}
+  if(response.failure){
+   const {kind,delay}=response.failure;
+   let closed='UNKNOWN_DENY';
+   if(typeof store.fail==='function')try{closed=await store.fail({key,delay,failure:kind});}catch{}
+   if(closed!=='COMMITTED'){if(store.beforeDispatch)onUnsettled();try{await store.unknown(key);}catch{}}
+   return Object.freeze({status:response.status,failure:kind});
+  }
   if(!current()&&!permitSettlement()){
    if(liveRetirement&&retirement.discarding())unsettledBodies.add(epoch);
    await store.unknown(key);
@@ -206,4 +235,4 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
    return settled&&!unsettledBodies.has(epoch)&&![...waiting.keys()].some(k=>k.startsWith(epoch+':READ:'));
   },status:()=>Object.freeze({dispatches,denied,waiting:waiting.size,attempted:attempted.size})});
 }
-module.exports={createAccounting,READ_REQUEST_POLICY};
+module.exports={createAccounting,holdOf,READ_REQUEST_POLICY};

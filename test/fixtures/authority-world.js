@@ -57,8 +57,8 @@ function database() {
 }
 
 function world() {
-    const w = { now: 1000, timers: [], db: database(), scripts: 0, session: {}, sent: [], ports: [], installs: [] };
-    let serial = 0, connect;
+    const w = { now: 1000, timers: [], db: database(), scripts: 0, probes: 0, gone: new Set(), session: {}, sent: [], ports: [], installs: [] };
+    let serial = 0, connect, hear;
     const clock = { performance: { now: () => w.now }, setTimeout: (f, ms) => { w.timers.push({ id: ++serial, at: w.now + ms, f }); return serial; },
         clearTimeout: id => { w.timers = w.timers.filter(t => t.id !== id); } };
     // Moves the clock and runs what is due, in order.
@@ -97,8 +97,18 @@ function world() {
     w.start = () => {
         const { installPersistentDataWorker } = require('../../src/read-authority-worker.js');
         const area = { get: async key => structuredClone({ [key]: w.session[key] }), set: async change => { Object.assign(w.session, structuredClone(change)); } };
-        const api = { runtime: { id: EXTENSION, onConnect: { addListener: f => { connect = f; } } }, storage: { session: area },
-            scripting: { async executeScript(request) { w.scripts++; return [{ frameId: 0, documentId: request.target.documentIds[0], result: w.answer(w.target) }]; } } };
+        const api = { runtime: { id: EXTENSION, onConnect: { addListener: f => { connect = f; } }, onMessage: { addListener: f => { hear = f; } } }, storage: { session: area },
+            scripting: { async executeScript(request) {
+                // The Worker asks whether a Document exists, in the words of Chrome and Edge when it does not. Everything else is the page script.
+                const { tabId, documentIds: [documentId] } = request.target;
+                if (request.world !== 'MAIN') {
+                    w.probes++;
+                    const words = w.words?.(tabId, documentId) ?? (w.gone.has(documentId) ? 'No document with id ' + documentId + ' in tab with id ' + tabId + '.' : null);
+                    if (words) throw Error(words);
+                    return [{ frameId: 0, documentId, result: true }];
+                }
+                w.scripts++; return [{ frameId: 0, documentId: documentId, result: w.answer(w.target) }];
+            } } };
         return installPersistentDataWorker(api, { indexedDB: w.db.indexedDB, workerGlobal: { ...clock, crypto: globalThis.crypto } });
     };
     w.start();
@@ -124,7 +134,9 @@ function world() {
         const document = new Document(), watch = Object.assign(new Element(), { up: document }), player = Object.assign(new Element(), { up: watch }), video = Object.assign(new HTMLMediaElement(), { up: player });
         const realm = { ...clock, document, AbortController, Node, Element, Document, NodeList, DOMTokenList, HTMLIFrameElement, HTMLMediaElement };
         let pair;
-        const api = { runtime: { connect: ({ name }) => (pair = w.port(name, w.sender(tab))).page } };
+        // A page the browser took into its memory: its ports are closed before anything is delivered, and it is no longer frame 0.
+        const api = { runtime: { connect: ({ name }) => (pair = w.port(name, w.sender(tab))).page,
+            sendMessage: async message => { w.sent.push(message); hear(structuredClone(message), w.sender(tab, { frameId: 4, documentLifecycle: 'cached' })); } } };
         return { state, realm, document, api, get pair() { return pair; } };
     };
     return w;

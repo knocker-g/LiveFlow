@@ -82,6 +82,23 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    checkRecoveryClock(row,wait);
   }
   const heldLifetime=300000;
+ // Going on after a READ without an answer, or after the connection to the Worker was lost. The former owner has completely
+ // ended, and the Worker knows it. Then this page starts over like a page just opened: new DATA, a new generation, a new
+ // READ that waits for its turn and for the quarantine. The operation without an answer is not asked again: DATA that would
+ // lead to the very same request is refused, and the page stops as before.
+ const BUSY=['HTTP_BUSY','READ_CUT','REPLAY_READ_CUT','REPLAY_TIMEOUT'];
+ let report=null;
+ const goesOn=()=>!!active&&(activeEnd?.failed===true?BUSY.includes(activeEnd.code)||activeEnd.lost&&!/^HTTP_/.test(activeEnd.code):
+   activeBinding?.mode==='live'&&activeEnd?.code==='CURRENTNESS_INVALID'&&activeEnd.lost);
+ const restarting=()=>goesOn()&&navigation.observed()===activeNavigation&&!(attempt?.restarted===active&&attempt.finished&&attempt.stage!=='ELIGIBLE');
+ // One question for each ended owner, asked again only when the connection was lost before the answer.
+ async function reportOnce(coordinator,receipt){
+  if(report?.owner!==active)report={owner:active,state:null,asked:null};
+  const row=report,connection=dataChannel.connection();
+  if(row.state!==null||!connection||row.asked===connection)return;
+  row.asked=connection;
+  row.state=await authority.reportEnded(active,coordinator,receipt,connection,realm);
+ }
   let disposed=false;
   function dropHeld(){
    const held=attempt?.held;
@@ -293,7 +310,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    if(active){
      if(sameTargetTransition){}
     else if(activeNavigation!==navigationState){}
-    else if(!replayEnd&&authority.current(active)){
+    else if(!replayEnd&&activeEnd?.failed!==true&&!goesOn()&&authority.current(active)){
    return {state:observed.state==='WAIT'?'WAIT':'ACTIVE',candidate:active};
     }
    }
@@ -307,13 +324,15 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
         notice?.(lastSnapshot.target,'movingStop');
      return {state:'UNKNOWN_DENY'};
     }
-    if(readUnsettled?.(active)&&activeNavigation===navigationState&&activeBinding?.targetId===lastSnapshot.target)
+    if(readUnsettled?.(active)&&!goesOn()&&activeNavigation===navigationState&&activeBinding?.targetId===lastSnapshot.target)
         notice?.(lastSnapshot.target,'movingStop');
-    if(activeBinding?.mode==='replay'&&typeof activeEnd?.code==='string'&&/^REPLAY_/.test(activeEnd.code)&&activeEnd.code!=='REPLAY_NAVIGATION_DRAIN'&&
+    if(activeBinding?.mode==='replay'&&!goesOn()&&typeof activeEnd?.code==='string'&&/^REPLAY_/.test(activeEnd.code)&&activeEnd.code!=='REPLAY_NAVIGATION_DRAIN'&&
        activeNavigation===navigationState&&activeBinding?.targetId===lastSnapshot.target)
         notice?.(lastSnapshot.target,'movingStop');
     return {state:'WAIT_L1'};
-   }if(readSettled?.(active)!==true){return {state:'WAIT_LOCAL_TRANSPORT'};}if(retired!==active){authority.retire(active);retired=active;authority.closeRetiredRead(active);}}
+   }if(readSettled?.(active)!==true){return {state:'WAIT_LOCAL_TRANSPORT'};}if(retired!==active){authority.retire(active);retired=active;authority.closeRetiredRead(active);}
+   if(activeEnd?.failed===true||readUnsettled?.(active)||goesOn())await reportOnce(coordinator,receipt);
+   if(disposed)return {state:'STALE_GENERATION'};}
      if(replayEnd&&active&&retired===active&&authority.rotateRetiredAcquisitionPort(active,coordinator,receipt,dataChannel.connection())){
       wake();return {state:'WAIT'};
    }
@@ -410,6 +429,14 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     const result=authority.needsAdmissionAck(held.result)?await outcome:outcome;
     return result;
    }
+  if(active&&retired===active&&attempt?.navigation===navigationState&&attempt.restarted!==active&&attempt.finished&&
+     goesOn()&&activeNavigation===navigationState&&['RELEASED','CLEAR'].includes(report?.owner===active&&report.state)&&
+     exact.every(k=>attempt.identity[k]===identity[k])){
+   if(realm.navigator?.onLine===false)return {state:'WAIT_ONLINE'};
+   const sourceId=nextId();
+   attempt={identity,navigation:navigationState,sourceId,operationId:sourceId,connection:dataChannel.connection(),
+    restarted:active,transition:null,stage:'INITIAL',waiting:false,finished:false};
+  }
   if(!attempt||attempt.navigation!==navigationState||!exact.every(k=>attempt.identity[k]===identity[k])||
      sameTargetTransition&&attempt.transition!==transition){
    cancelWaiting();
@@ -491,7 +518,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    // A later source signal can recover a lost Worker wake for a known
    // no-debit operation. Worker/IDB still decide when extraction may run.
    if(candidateAttempt.cleanFrom||candidateAttempt.transition||candidateAttempt.sourceSignal===sourceSignal||!Number.isFinite(now)||
-      now-candidateAttempt.sentAt<100)return {state:'WAIT_DATA_BUDGET'};
+      now-candidateAttempt.sentAt<(candidateAttempt.hold?5000:100))return {state:'WAIT_DATA_BUDGET'};
   }
   candidateAttempt.budgetOpportunity=budgetSignal;
   candidateAttempt.sourceSignal=sourceSignal;
@@ -504,7 +531,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     const outcome=await dataChannel.request(operationId,candidateAttempt.identity,sourceId,candidateAttempt.stage==='INITIAL'&&dataChannel.connection()===candidateAttempt.connection?candidateAttempt.predecessor:undefined,candidateAttempt.transition?.binding.operationId,candidateAttempt.discovery&&(candidateAttempt.stage==="INITIAL"||candidateAttempt.discoveryChild),
      candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom),latest=observeWithSnapshot();
        if(candidateAttempt.cleanFrom)candidateAttempt.inFlight=false;
-    candidateAttempt.waiting=outcome.kind==='WAIT_DATA_BUDGET';
+    candidateAttempt.waiting=outcome.kind==='WAIT_DATA_BUDGET';candidateAttempt.hold=outcome.hold===true;
    candidateAttempt.finished=!candidateAttempt.waiting;
     if(candidateAttempt.cleanFrom&&candidateAttempt.invalid)return {state:'STALE_GENERATION'};
         if(candidateAttempt.cleanFrom&&outcome.kind!=='VALID_DATA'){
@@ -568,11 +595,14 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     bootstrapTargetMatched:result?.targetId===latest.value.targetId,pageStateUsable:!!result?.continuation&&!!result?.context&&['live','replay'].includes(result?.mode)});
    if(!established.ok){return {state:'POLICY_DENIED'};}
     // Why this owner ended. The first reason counts.
-    const end={code:undefined},ended=code=>{if(end.code!==undefined)return;end.code=code;onEnded?.(code);};
+    if(attempt?.restarted&&attempt.restarted===active&&activeEnd?.token!==undefined&&result.continuation===activeEnd.token){
+     notice?.(identity.targetId,'movingStop');return {state:'POLICY_DENIED'};
+    }
+    const end={code:undefined,lost:false,failed:false,token:undefined},ended=code=>{if(end.code!==undefined)return;end.code=code;end.lost=authority.transportLost(c)===true;onEnded?.(code);};
     const needsAck=authority.needsAdmissionAck(result);
     const stamp=needsAck?dataChannel.receiptTime(result,operationId):null;
     const c=authority.admit({realm,route,result,operationId,previous:active,coordinator,receipt,replayScope:Object.freeze({
-     identity,ended,channel:()=>dataChannel.connection(),
+     identity,ended,failed(token){end.failed=true;end.token=token;},channel:()=>dataChannel.connection(),
     navigated(){
         const target=authority.observeTarget(realm);
         return !disposed&&realm.document===identity.document&&target!==undefined&&target!==identity.targetId;
@@ -608,7 +638,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     // Keep attempt intact. Losing the Port never recreates spent DATA.
     return true;
  }
- return Object.freeze({step,route,abandon,modeHint,checkClean,checkDiscovery,invalidateDiscovery,
+ return Object.freeze({step,route,abandon,restarting,modeHint,checkClean,checkDiscovery,invalidateDiscovery,
     observation(candidate,channel){
      if(disposed||candidate!==active)return 'INVALID';
       if(modeTransition?.owner===candidate&&modeTransition.cued){return 'INVALID';}

@@ -217,6 +217,16 @@ function createOccurrenceProvenance({ owner, document, binding, observe, observe
                         return fail(null,'RETIREMENT_AUDIT_UNKNOWN');
                     preBeginTickets.add(e.ticket);preBeginProofs.add(proof);consumed.add(proof);return true;
                 }
+                // A READ without an answer: it ended in the page, and nothing of it was ever parsed.
+                if(kind==='audit'&&receipt.kind==='READ_FAILED_DISCARDED'){
+                    const e=receipt.event,p=e.failed;
+                    if(e.owner!==owner||e.document!==document||e.binding!==binding||p?.owner!==owner||p.binding!==binding||
+                       p.ticket!==e.ticket||preBeginTickets.has(e.ticket)||acceptedTickets.has(e.ticket)||e.acceptedOrigin!==null||
+                       e.parserObserved!==false||e.parser!==null||e.occurrences!==null||e.coverage!=='ENDED_WITHOUT_ANSWER'||
+                       e.outcome!==receipt.kind||!/^[a-f0-9]{32}$/.test(p.epoch)||!p.operation.startsWith(p.epoch+':READ:'))
+                        return fail(null,'RETIREMENT_AUDIT_UNKNOWN');
+                    preBeginTickets.add(e.ticket);preBeginProofs.add(proof);consumed.add(proof);return true;
+                }
                 if(kind==='audit'&&receipt.kind==='REPLAY_REJECTED_DISCARDED'){
                     const e=receipt.event,p=e.rejected;
                     if(e.owner!==owner||e.document!==document||e.binding!==binding||binding.mode!=='replay'||

@@ -30,7 +30,7 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   async consumePermit(){if(used)return false;used=true;try{verdict=await reserve({kind:'DATA_ONLY',operationId,sourceId,targetId,route});
     return verdict==='COMMITTED';}catch{return false;}}});
  return Object.freeze({async run(){const outcome=await courier.dispatch();
-  if(verdict==='DATA_SLOT_BUSY'||verdict==='DATA_CADENCE_WAIT')return {waiting:verdict};
+  if(['DATA_SLOT_BUSY','DATA_CADENCE_WAIT','DATA_HOLD_WAIT'].includes(verdict))return {waiting:verdict};
   if(verdict==='CANCELLED_AFTER_RESERVE'||verdict==='COMMITTED'&&excludedAfterPermit){
    // The original one-use Courier has returned without a permit.
    dispatchExcluded=true;
@@ -59,13 +59,23 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   if(cleanAbsence&&state==='DENIED')observeCleanDenial?.();
   return absence?{disposition:'SOURCE_DISCOVERY_ABSENCE'}:lag?{disposition:'PREDECESSOR_TARGET_LAG'}:{result:requiredReplay&&!qualified&&!(cleanParentRequest&&state==='SOURCE_NOT_READY')?null:answer,qualified,settledState:state};},route});
 }
+// Whether a Document still exists, by the word of the browser and in its exact words only: true, it does not. A page that
+// is kept in memory, one that cannot be reached and any other answer are not an end. The script that is run does nothing.
+async function documentGone(api,{tabId,documentId}) {
+    try{await api.scripting.executeScript({target:{tabId,documentIds:[documentId]},func:()=>true});return false;}
+    catch(error){
+        const said=typeof error?.message==='string'?error.message.replace(/\.$/,''):'';
+        return said==='No tab with id: '+tabId||said==='No document with id '+documentId+' in tab with id '+tabId;
+    }
+}
 // Whose turn the shared READ is, among the tabs that asked for it and found it taken. It only ever defers a claim: the
 // ledger alone decides when a READ may start, and nothing here makes one start earlier or lets two run.
-// The tab in front that waited longest goes first. A tab whose turn it is gets a moment to answer; one that is paused,
-// closed or no longer due does not, and the next one goes. A hidden tab lets each waiting tab in front go once.
-// The ledger lets a tab read once before the shared delay is over, and then the delay starts again for everyone. While
-// another tab in front waits, that is left out unless it costs the others little.
-const TURN_MS=250,EARLY_COST_MS=5000;
+// The tab in front that waited longest goes first, of those whose own delay is over. A tab whose turn it is gets a moment to
+// answer; one that is paused, closed or no longer due does not, and the next one goes. A hidden tab lets each waiting tab in
+// front go once.
+// The ledger lets a tab read once before its own delay is over, and the others then wait again. While another tab in front
+// is about to read, that is left out.
+const TURN_MS=250,SOON_MS=2500;
 function createReadTurns(store,host,wakeAll) {
     const waiting=new Map();
     let asked=null,timer=null;
@@ -73,48 +83,67 @@ function createReadTurns(store,host,wakeAll) {
         if(timer!==null)return;
         timer=host.set(()=>{timer=null;wakeAll();},TURN_MS);
     };
-    // The longest waiting tab in front that goes before this one.
-    function before(port,own) {
-        let first=null;
-        for(const [other,row] of waiting) {
-            if(other===port||row.hidden||(own.hidden?own.passed.has(other):row.since>=own.since))continue;
-            if(!first||row.since<first.row.since)first={port:other,row};
-        }
-        return first;
-    }
     return {
         // True: another tab goes first and this one waits.
-        async yields(port,hidden,early) {
+        async yields(port,route,hidden,early) {
             if(!host)return false;
-            const now=host.now(),own=waiting.get(port)??{since:now,hidden,passed:new WeakSet()};
+            const now=host.now(),own=waiting.get(port)??{route,since:now,hidden,passed:new WeakSet()};
             own.hidden=hidden;
-            if(!before(port,own))return false;
-            const left=await store.nextWakeDelay();
-            if(left!==0){
-                if(!early||!(left>0))return false;
-                const age=await store.delayAge();
-                return !(typeof age==='number'&&age<=EARLY_COST_MS)&&!!before(port,own);
-            }
-            for(let next;(next=before(port,own));) {
-                if(asked?.port!==next.port) {
-                    asked={port:next.port,at:host.now()};
-                    try{next.port.postMessage({kind:'D_BUDGET_WAKE',budget:'READ'});}catch{}
+            // The longest waiting tab in front that goes before this one and may read within the given time.
+            const rows=[...waiting].filter(([other,row])=>other!==port&&!row.hidden);
+            const goes=row=>own.hidden?!own.passed.has(row[0]):row[1].since<own.since;
+            if(!rows.some(goes))return false;
+            const waits=await store.waits([route,...rows.map(([,row])=>row.route)]);
+            if(!Array.isArray(waits))return false;
+            const due=new Map(rows.map(([other],i)=>[other,waits[i+1]]));
+            const before=within=>[...waiting].filter(row=>row[0]!==port&&!row[1].hidden&&goes(row)&&due.get(row[0])<=within)
+                .sort((a,b)=>a[1].since-b[1].since)[0]??null;
+            if(waits[0]!==0)return early===true&&!!before(SOON_MS);
+            for(let next;(next=before(0));) {
+                if(asked?.port!==next[0]) {
+                    asked={port:next[0],at:host.now()};
+                    try{next[0].postMessage({kind:'D_BUDGET_WAKE',budget:'READ'});}catch{}
                 }
                 if(host.now()-asked.at<TURN_MS){waiting.set(port,own);wakeLater();return true;}
-                waiting.delete(next.port);asked=null;
+                waiting.delete(next[0]);asked=null;
             }
             return false;
         },
-        waits(port,hidden) {
+        waits(port,route,hidden) {
             const row=waiting.get(port);
-            if(row)row.hidden=hidden;else waiting.set(port,{since:host?.now()??0,hidden,passed:new WeakSet()});
+            if(row)row.hidden=hidden;else waiting.set(port,{route,since:host?.now()??0,hidden,passed:new WeakSet()});
         },
         went(port) {
             for(const row of waiting.values())if(row.hidden)row.passed.add(port);
             waiting.delete(port);if(asked?.port===port)asked=null;
         },
-        left(port){waiting.delete(port);if(asked?.port===port)asked=null;}
+        left(port){waiting.delete(port);if(asked?.port===port)asked=null;},
+        routes:()=>[...waiting.values()].map(row=>row.route)
     };
+}
+// The shared places that a page which is gone can still hold, given back when the browser confirms that it is gone. It is
+// asked when a tab found a place taken, a few times more while tabs wait, and never on its own.
+const ASK_MS=2000,ASK_AGAIN_MS=10000,ASK_TIMES=6;
+function createHeldPlaces(api,store,host,connected,changed) {
+    let busy=false,askedAt=-Infinity,again=0,timer=null;
+    async function look(fromTimer=false) {
+        if(busy||!host||!store?.holders)return;
+        if(!fromTimer){if(host.now()-askedAt<ASK_MS)return;again=ASK_TIMES;}
+        busy=true;askedAt=host.now();
+        let open=false,released=false;
+        try{
+            const list=await store.holders();
+            for(const held of Array.isArray(list)?list:[]) {
+                // A connected page answers for its own READs.
+                if(connected(held.route))continue;
+                if(await documentGone(api,held.route)!==true){open=true;continue;}
+                if(!connected(held.route)&&await store.releaseGone(held.key)==='RELEASED')released=true;
+            }
+        }catch{}finally{busy=false;}
+        if(released)changed();
+        if(open&&again>0&&timer===null){again--;timer=host.set(()=>{timer=null;void look(true);},ASK_AGAIN_MS);}
+    }
+    return {look:()=>void look()};
 }
 function createDataWaitQueue(store, host) {
     const queue = new Map();
@@ -180,6 +209,7 @@ function createDataWaitQueue(store, host) {
     }
     return {begin, end, remove, wake, hasOther:port=>[...queue.values()].some(row=>row.port!==port&&!row.cleanOnly)};
 }
+const HOLD_STEP_MS=5000;
 function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
  if(installedWorkers.has(api))return false;installedWorkers.add(api);
  const makeVerifier=purpose=>{try{
@@ -279,15 +309,45 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
   }catch{return null;}};
  const liveVerifier=makeVerifier('R6_LIVE_READ_TRANSPORT');
  const verifier=makeVerifier('R6_READ_TRANSPORT'), closureVerifier=makeVerifier('D26_CLOSE'), handoffVerifier=makeVerifier('D26_INITIAL_HANDOFF');
- const ports=new Set(),dataQueue=createDataWaitQueue(accountingStore,wakeHost);let wakeTimer=null,wakeAt=Infinity;
- async function planWake(){if(!wakeHost||!accountingStore?.nextWakeDelay)return;let delay;try{delay=await accountingStore.nextWakeDelay();}catch{return;}if(typeof delay!=='number'||!Number.isFinite(delay)||delay<0)return;const at=wakeHost.now()+delay;if(wakeTimer!==null&&wakeAt<=at)return;if(wakeTimer!==null)wakeHost.clear(wakeTimer);wakeAt=at;wakeTimer=wakeHost.set(()=>{wakeTimer=null;wakeAt=Infinity;wakeAll();},delay);}
+ const ports=new Set(),dataQueue=createDataWaitQueue(accountingStore,wakeHost);let wakeTimer=null,wakeAt=Infinity,holdTimer=null;
+ const connected=route=>[...pages.values()].some(r=>['tabId','frameId','documentId'].every(k=>r[k]===route[k])),pages=new Map();
+ const heldPlaces=createHeldPlaces(api,accountingStore,wakeHost,connected,()=>{dataQueue.wake();void planWake().catch(()=>{});});
+ // While a quarantine runs, what is left of it is written down now and then. The Worker is not kept alive for that.
+ async function watchHold(){
+  if(holdTimer!==null||!wakeHost)return;
+  holdTimer=0;
+  let rest=null;try{rest=await accountingStore.keepHold();}catch{}
+  holdTimer=rest>0?wakeHost.set(()=>{holdTimer=null;void watchHold();},Math.min(HOLD_STEP_MS,rest)):null;
+ }
+ async function planWake(){if(!wakeHost||!accountingStore?.nextWakeDelay)return;void watchHold();let delay;try{delay=await accountingStore.nextWakeDelay(turns.routes());}catch{return;}if(typeof delay!=='number'||!Number.isFinite(delay)||delay<0)return;const at=wakeHost.now()+delay;if(wakeTimer!==null&&wakeAt<=at)return;if(wakeTimer!==null)wakeHost.clear(wakeTimer);wakeAt=at;wakeTimer=wakeHost.set(()=>{wakeTimer=null;wakeAt=Infinity;wakeAll();},delay);}
  function wakeAll(){for(const p of ports)try{p.postMessage({kind:'D_BUDGET_WAKE',budget:'READ'});}catch{}}
  const turns=createReadTurns(accountingStore,wakeHost,wakeAll);
+ // The last word of a page that the browser takes into its memory: its open request ended in it. The browser says which page
+ // speaks, only that page got the binding, and it counts once every connection of the page is closed, so that nothing of
+ // that generation can start any more.
+ const partings=new Map();
+ api.runtime.onMessage?.addListener((request,sender)=>{
+  if(request?.kind!=='D_PAGE_KEPT'||!accountingStore?.releaseEnded)return;
+  // The top frame of a page in that memory has another number. Its Document is the same, and the ledger compares that.
+  const route=inspectSender(sender?.documentLifecycle==='cached'?{id:sender.id,url:sender.url,tab:sender.tab,documentId:sender.documentId,frameId:0}:sender,api.runtime.id);
+  if(!route||Reflect.ownKeys(request).length!==4||!/^[a-f0-9]{32}$/.test(request.generation)||!/^[a-f0-9]{32}$/.test(request.binding))return;
+  const {generation,epoch,binding}=request;
+  const part=()=>{
+   if(connected(route))return;
+   partings.delete(route.documentId);
+   void (async()=>{
+    let status=null;
+    try{status=await accountingStore.releaseEnded({route,generation,binding:{id:binding,epoch},current:()=>!connected(route)});}catch{}
+    if(status==='RELEASED'){dataQueue.wake();void planWake().catch(()=>{});}
+   })();
+  };
+  partings.set(route.documentId,part);part();
+ });
  api.runtime.onConnect.addListener(port=>{
   const readOnly=port.name==='lf-d-secure-r6-read-v1';
   if(!readOnly&&port.name!=='lf-d-secure-data-v1')return;
   const route=inspectSender(port.sender,api.runtime.id);if(!route){port.disconnect();return;}
-  if(!readOnly)ports.add(port);let challenge=null,closureAttempt=null,handoff=null,initialPending=null,cutoverSerial=null,closed=false,pending=false,offered=null;const spent=new Map();let lastAdmitted=null,lagParent=null,inFlightLag=null,discoveryParent=null,inFlightDiscovery=null,inFlightDiscoveryInitial=null,postWitness=null,witnessInFlight=null,postParent=null,inFlightPost=null;port.onDisconnect.addListener(()=>{closed=true;ports.delete(port);turns.left(port);dataQueue.remove(port);verifier?.close(port);liveVerifier?.close(port);closureVerifier?.close(port);handoffVerifier?.close(port);
+  if(!readOnly)ports.add(port);pages.set(port,route);let challenge=null,closureAttempt=null,handoff=null,initialPending=null,cutoverSerial=null,closed=false,pending=false,offered=null;const spent=new Map();let lastAdmitted=null,lagParent=null,inFlightLag=null,discoveryParent=null,inFlightDiscovery=null,inFlightDiscoveryInitial=null,postWitness=null,witnessInFlight=null,postParent=null,inFlightPost=null;port.onDisconnect.addListener(()=>{closed=true;ports.delete(port);pages.delete(port);partings.get(route.documentId)?.();turns.left(port);dataQueue.remove(port);verifier?.close(port);liveVerifier?.close(port);closureVerifier?.close(port);handoffVerifier?.close(port);
   });
   port.onMessage.addListener(async request=>{
    if(readOnly){
@@ -371,6 +431,18 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
           if(closureAttempt&&(closureAttempt.operationId===request.operationId||closureAttempt.child===request.operationId))closureAttempt.cancelled=true;
      dataQueue.remove(port,request.operationId);
     }
+    return;
+   }
+   // The page says that everything of one of its generations ended in it. Which page speaks is the word of the browser, and
+   // which generation the binding that only this page got. Nothing is given back that the ledger does not find held by it.
+   if(request?.kind==='D_READ_ENDED'){
+    if(closed||Reflect.ownKeys(request).length!==4||!/^[a-f0-9]{32}$/.test(request.generation)||!/^[a-f0-9]{32}$/.test(request.binding))return;
+    const {generation}=request,record=spent.get(generation);
+    if(record&&(!record.revoked||offered===generation))return;
+    let status='UNKNOWN_DENY';
+    try{status=await accountingStore.releaseEnded({route,generation,binding:{id:request.binding,epoch:request.epoch},current:()=>!closed});}catch{}
+    if(!closed)try{port.postMessage({kind:'D_READ_ENDED_ACK',generation,status});}catch{}
+    if(status==='RELEASED'){dataQueue.wake();void planWake().catch(()=>{});}
     return;
    }
    if(request?.kind==='D_SOURCE_ADMITTED'||request?.kind==='D_SOURCE_REVOKED'){
@@ -472,8 +544,9 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
    if(request?.kind==='D_ACCOUNT'){
     if(closed||!accountingStore||!Number.isSafeInteger(request.requestId)||request.requestId<1||
      !/^[a-f0-9]{32}$/.test(request.generation)||typeof request.operation!=='string'||!request.operation.length||request.operation.length>256||
-     !['CLAIM','SETTLE','BEGIN','NO_EMISSION','UNKNOWN','READBACK','EXCLUDED_FETCH','INVOCATION'].includes(request.action)||Reflect.ownKeys(request).some(k=>!['kind','requestId','generation','operation','action','delay','mode','retainTerminal','localOnly','derived','background','predecessor','episode','epoch','binding'].includes(k))){return;}
+     !['CLAIM','SETTLE','BEGIN','NO_EMISSION','UNKNOWN','READBACK','EXCLUDED_FETCH','INVOCATION','FAIL'].includes(request.action)||Reflect.ownKeys(request).some(k=>!['kind','requestId','generation','operation','action','delay','mode','retainTerminal','localOnly','derived','background','predecessor','episode','epoch','binding','failure'].includes(k))){return;}
     if(Object.hasOwn(request,'background')&&!(request.action==='CLAIM'&&request.mode==='live'&&request.background===true))return;
+    if(Object.hasOwn(request,'failure')!==(request.action==='FAIL'))return;
     if(Object.hasOwn(request,'retainTerminal')&&(request.action!=='SETTLE'||request.retainTerminal!==true))return;
     let status='UNKNOWN_DENY',yielded=false;try{
      const generation=spent.get(request.generation);
@@ -488,11 +561,17 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
      const starts=request.action==='CLAIM'||request.action==='BEGIN';
      const recovery=generation?.recovery;
      const exact=!!recovery&&recovery.operation===request.operation;
-     const special=['READBACK','EXCLUDED_FETCH','INVOCATION'].includes(request.action);
+     const special=['READBACK','EXCLUDED_FETCH','INVOCATION','FAIL'].includes(request.action);
      const live=generation?.mode==='live';
      const liveRetiring=live&&generation.revoked&&generation.explicitlyRevoked===true;
      const liveInvocation=live&&request.action==='INVOCATION'&&!generation.revoked&&offered===request.generation;
-     if(special){
+     if(request.action==='FAIL'){
+      if(bound&&generation?.admitted&&exact&&Reflect.ownKeys(request).length===9&&recovery.beginCommitted&&recovery.invoking&&
+         !recovery.settleInvoked&&!recovery.closing){
+       recovery.closing=true;
+       status=await bound.fail({key:request.operation,delay:request.delay,failure:request.failure});
+      }
+     }else if(special){
       if(bound&&generation?.admitted&&(generation.mode==='replay'||liveRetiring||liveInvocation)&&exact&&Reflect.ownKeys(request).length===7){
        if(request.action==='INVOCATION'&&recovery.beginCommitted&&!recovery.closing&&!recovery.invoking){
         recovery.invoking=true;
@@ -549,13 +628,13 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
       const retainedSettle=track&&exact&&recovery.invoking&&request.action==='SETTLE'&&request.retainTerminal===true;
       if(!retainedSettle||!recovery.settlement){
        const claim=request.action==='CLAIM',hidden=request.background===true;
-       yielded=claim&&await turns.yields(port,hidden,hasPredecessor);
+       yielded=claim&&await turns.yields(port,route,hidden,hasPredecessor);
        const completion=yielded?'NO_DEBIT':methods[request.action]();
        // Register before yielding so an adjacent READBACK sees this exact SETTLE.
        if(retainedSettle)recovery.settlement=completion;
        status=await completion;
        if(claim&&status==='COMMITTED')turns.went(port);
-       else if(claim&&status==='NO_DEBIT'&&startCurrent())turns.waits(port,hidden);
+       else if(claim&&status==='NO_DEBIT'&&startCurrent()){turns.waits(port,route,hidden);heldPlaces.look();}
        else if(claim)turns.left(port);
       }
       if(track&&status==='COMMITTED'&&request.action==='CLAIM'&&hasEpisode)generation.cadenceEpisode=request.episode;
@@ -569,8 +648,8 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
      port.postMessage({kind:'D_ACCOUNT_RESULT',requestId:request.requestId,status});
     }
     if(request.localOnly===true)return;
-    if(status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))dataQueue.wake();
-     if(status==='NO_DEBIT'&&!yielded||status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))void planWake().catch(()=>{});return;
+    if(status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH','FAIL'].includes(request.action))dataQueue.wake();
+     if(status==='NO_DEBIT'&&!yielded||status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH','FAIL'].includes(request.action))void planWake().catch(()=>{});return;
    }
    const predecessorId=request?.predecessorId,transitionFrom=request?.transitionFrom,discovery=request?.discovery;
    const discoveryField=!!request&&Object.hasOwn(request,"discovery");
@@ -654,6 +733,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
    function wait(reason){
     waiting=true;
     if(!closed)port.postMessage({kind:'D_DATA_WAIT',operationId,route,reason});
+    if(reason==='DATA_HOLD_WAIT')void watchHold();else if(reason==='DATA_SLOT_BUSY')heldPlaces.look();
    }
    let committedLag=null,committedDiscovery=false,committedPost=false;
    function exactLag(proof){
@@ -767,8 +847,8 @@ function installPersistentDataWorker(api,{indexedDB,workerGlobal=globalThis}){
  const now=workerGlobal.performance.now.bind(workerGlobal.performance),incarnation=workerGlobal.crypto.randomUUID();
  let session=null;
  const store=require('./read-ledger-store.js').createPersistentStore({indexedDB,now,incarnation,session:()=>session});
- // One identifier for as long as the browser runs and this extension is not reloaded or updated; the browser drops it then,
- // and no page of before can come back. The first Worker of a session tidies up after the former ones.
+ // One identifier for as long as the browser runs and this extension is not reloaded or updated; the browser drops it then.
+ // The first Worker of a session tidies up after the pages of the former ones that the browser says are gone.
  // Without the identifier nothing is ever tidied.
  const known=(async()=>{
   const area=api.storage?.session,key='liveFlowSession';
@@ -777,8 +857,8 @@ function installPersistentDataWorker(api,{indexedDB,workerGlobal=globalThis}){
   const row=typeof kept?.id==='string'&&kept.id?kept:{id:workerGlobal.crypto.randomUUID(),tidy:false};
   if(row!==kept)await area.set({[key]:row});
   session=row.id;
-  if(row.tidy!==true)void store.dropEndedDocuments(row.id).then(done=>done===null?null:area.set({[key]:{id:row.id,tidy:true}})).catch(()=>{});
+  if(row.tidy!==true)void store.dropEndedDocuments(row.id,route=>documentGone(api,route)).then(done=>done===null?null:area.set({[key]:{id:row.id,tidy:true}})).catch(()=>{});
  })().catch(()=>{});
  return installDataWorker(api,async request=>{await known;return store.data(request);},store,{now,set:workerGlobal.setTimeout.bind(workerGlobal),clear:workerGlobal.clearTimeout.bind(workerGlobal)});
 }
-module.exports=Object.freeze({inspectSender, createReadTurns, installPersistentDataWorker});
+module.exports=Object.freeze({inspectSender, createReadTurns, documentGone, installPersistentDataWorker});
