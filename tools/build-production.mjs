@@ -57,6 +57,20 @@ export function bundle(entry, read = text) {
     return { code, sources: Object.fromEntries(ids.map(name => [name, hash(modules.get(name).source)])) };
 }
 
+// Words that must never reach a package: diagnostics and names of the development, documents of the project, paths of a computer,
+// other ways to send something out, and code made from text.
+const FORBIDDEN = Object.freeze([/LF_D1/, /\bCQ-?\d/, /KNO-\d/, /D-SECURE/, /隔離/, /CLAUDE|AGENTS\.md/, /\.tmp[\\/]/, /[A-Za-z]:[\\/]{1,2}Users/, /\/(?:home|Users)\/\w/,
+    /sourceMappingURL/, /\blocalhost\b|127\.0\.0\.1/, /sendBeacon|XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection/, /\beval\s*\(|new Function\b|importScripts/,
+    /\bdebugger\b/, /document\.cookie|chrome\.(?:cookies|identity|debugger|webRequest|declarativeNetRequest)/, /SAPISID/, /linear\.app/]);
+export function checkTexts(files) {
+    for (const [name, bytes] of Object.entries(files)) {
+        if (name.endsWith('.png')) continue;
+        const content = String(bytes);
+        for (const word of FORBIDDEN) if (word.test(content)) throw Error(`Forbidden text in ${name}: ${word}`);
+    }
+    for (const name of ['popup/popup.html']) if (/<script(?![^>]*\ssrc=)|\son\w+=|https?:/i.test(String(files[name] ?? ''))) throw Error(`Inline or remote code in ${name}`);
+}
+
 // The exact list of package files. A stray file in a source folder stops the build.
 const ASSETS = Object.freeze(['_locales/en/messages.json', '_locales/ja/messages.json',
     'icons/icon128.png', 'icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png',
@@ -82,6 +96,7 @@ export function packageFiles() {
         files[name] = name.endsWith('.png') ? fs.readFileSync(full) : Buffer.from(text(name));
     }
     for (const name of ASSETS) if (!files[name]) throw Error(`Missing package file: ${name}`);
+    checkTexts(files);
     return { files, content: content.sources, worker: worker.sources, version: manifest.version };
 }
 

@@ -1,1 +1,1 @@
-module.exports=Object.freeze({"maxBytes":8388608,"basis":"H1_D8_TEMPORARY_ISOLATED"});
+module.exports=Object.freeze({"maxBytes":8388608,"basis":"FIXED_RESPONSE_LIMIT"});

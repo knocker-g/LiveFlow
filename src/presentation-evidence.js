@@ -1,7 +1,7 @@
 'use strict';
 
 // Dormant in-process evidence composition. No Product ownership or public API.
-function createTenStageCollector({ core, ownerPort, retirement, devReport }) {
+function createPresentationEvidence({ core, ownerPort, retirement }) {
     const stageNames = ['parser', 'classification', 'temporal', 'dueBridge', 'future', 'bridge', 'pending', 'scheduler', 'launch', 'renderer'];
     const keys = ['receivedActions', 'parsed', 'parseFailed', 'parserRetained', 'displayable', 'invalid', 'unsupported',
         'classificationRetained', 'dueClassified', 'futureClassified', 'beforeStartFiltered', 'temporalInvalid',
@@ -44,10 +44,8 @@ function createTenStageCollector({ core, ownerPort, retirement, devReport }) {
     for (const kind of ['audit', 'transition', 'temporal', 'content', 'item', 'evaluation', 'renderer'])
         for (const prefix of ['SOURCE_FAULT_', 'SOURCE_NOTIFICATION_MISSING_', 'SOURCE_UNKNOWN_']) fixedFaults.add(prefix + kind);
     const fault = reason => {
-        const first = faults.size === 0;
         const code = fixedFaults.has(reason) ? reason : 'COLLECTOR_FAILED';
         faults.add(code);
-        if (first)try { devReport?.('COLLECTOR_FIRST_FAULT','DENIED_POLICY',code); } catch {}
     };
     function plus(target, key, amount) {
         if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(target[key] + amount)) { fault('COUNTER_OVERFLOW'); return; }
@@ -92,7 +90,6 @@ function createTenStageCollector({ core, ownerPort, retirement, devReport }) {
                 throw Error('AUDIT_INCOMPLETE');
             if(audited.has(e.ticket)||!retirement.consume('audit',proof)||
                 ownerPort.finishRetirementAudit?.(proof,true)!==true)throw Error('RETIREMENT_AUDIT');
-            if(receipt.kind==='BEGIN_UNCOMMITTED_NO_EMISSION_PROVEN')devReport?.('RETIREMENT','PASS','C2_PROOF_CONSUMED');
             alignmentExcluded+=excluded;audited.add(e.ticket);
             return;
         }
@@ -180,12 +177,6 @@ function createTenStageCollector({ core, ownerPort, retirement, devReport }) {
         }
     }
     function rejected(kind, code, entry, source, proof) {
-        if (!faults.size && devReport) try {
-            devReport('COLLECTOR_REJECTION', 'DENIED_POLICY', kind.toUpperCase() + '_' + code);
-            devReport('COLLECTOR_DRAIN_ENTRY', 'DENIED_POLICY', entry);
-            const phase = source ? source.devPhase?.(proof) ?? 'BOUND_PHASE_UNKNOWN' : 'UNBOUND';
-            devReport('COLLECTOR_SOURCE_PHASE', 'DENIED_POLICY', phase);
-        } catch { /* Diagnostics cannot alter the proof verdict. */ }
         return Error('PROOF_UNFINALIZED_OR_FOREIGN');
     }
     function drain(entry) {
@@ -297,7 +288,7 @@ function createTenStageCollector({ core, ownerPort, retirement, devReport }) {
             status: coverage && ledger.valid ? partial ? 'PARTIAL' : 'CONSERVED' : 'INCOMPLETE', stages,
             ledger, observedCounts: Object.freeze(counts), missingSources: Object.freeze(missing), faults: Object.freeze([...faults]),
             acceptedResponses: responses, alignmentExcluded, outerActions, observedFuturePromotions: observedPromotions,
-            unassigned, unresolved, activeNative, retainedDiagnosticRecords: records.size, retired,
+            unassigned, unresolved, activeNative, retainedRecords: records.size, retired,
             scopeClosure: 'NOT_IMPLEMENTED' });
     }
     function retireComplete(entry = 'REGISTRY_RETIRE') {
@@ -399,4 +390,4 @@ function createTenStageCollector({ core, ownerPort, retirement, devReport }) {
         retainsItem: item => items.has(item),
         isDelivering: () => [...sources.values()].some(source => source.isDelivering()) });
 }
-module.exports = Object.freeze({ createTenStageCollector });
+module.exports = Object.freeze({ createPresentationEvidence });

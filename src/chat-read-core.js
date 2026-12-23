@@ -172,7 +172,6 @@
         return [];
     }
 
-    const sourceLedger = typeof module !== 'undefined' && module.exports ? require('./source-ledger.js') : null;
     function extractChatMessages(response, trace) {
         const liveChat = response?.continuationContents?.liveChatContinuation;
         const source = liveChat?.actions;
@@ -196,7 +195,6 @@
             }
             const slot = trace?.slots ? beginParserSlot(trace, index) : null;
             const result = parseChatAction(action);
-            if (trace?.mode === 'live') sourceLedger?.action(action, result.length);
             if (trace) {
                 incrementTrace(trace, 'completedLeafActions');
                 if (result.length) incrementTrace(trace, 'normalizedOutputs', result.length);
@@ -210,7 +208,6 @@
             return result;
         });
         if (trace && visited !== observeTraceLength(trace, actions)) failTrace(trace, 'NON_DENSE_ACTIONS');
-        if (trace?.mode === 'live') sourceLedger?.answer(visited);
         return messages;
     }
 
@@ -984,23 +981,23 @@
         return '';
     }
 
-    function validatePlayerSeekOffset(currentTimeSeconds, durationSeconds, note) {
-        if (!Number.isFinite(currentTimeSeconds)) { note?.('POSITION_NONFINITE'); return null; }
-        if (currentTimeSeconds < 0) { note?.('POSITION_NEGATIVE'); return null; }
+    function validatePlayerSeekOffset(currentTimeSeconds, durationSeconds) {
+        if (!Number.isFinite(currentTimeSeconds)) return null;
+        if (currentTimeSeconds < 0) return null;
         if (Number.isFinite(durationSeconds)) {
-            if (durationSeconds < 0) { note?.('DURATION_INVALID'); return null; }
-            if (currentTimeSeconds > durationSeconds) { note?.('POSITION_OVER_DURATION'); return null; }
+            if (durationSeconds < 0) return null;
+            if (currentTimeSeconds > durationSeconds) return null;
         }
         const offsetMsec = Math.floor(currentTimeSeconds * 1000);
         if (Number.isSafeInteger(offsetMsec) && offsetMsec >= 0) return offsetMsec;
-        note?.('POSITION_UNSAFE_MILLISECONDS'); return null;
+        return null;
     }
 
-    function getPlayerSeekDiagnosticNotSentReason({ armed, ready, consumed, inFlight, productionRequestInFlight, diagnosticLocked,
+    function getPlayerSeekNotSentReason({ armed, ready, consumed, inFlight, productionRequestInFlight, singleFlightLocked,
         mode, runtimeEnabled, hidden, navigationPending, armedLifecycleGeneration, currentLifecycleGeneration,
         armedRevision, currentRevision, targetMatches, targetCurrent, videoPresent, seeking, offsetValid } = {}) {
         if (consumed === true) return 'AUTHORITY_CONSUMED';
-        if (inFlight === true || diagnosticLocked === true) return 'DIAGNOSTIC_IN_FLIGHT';
+        if (inFlight === true || singleFlightLocked === true) return 'DIAGNOSTIC_IN_FLIGHT';
         if (armed !== true) return 'NOT_ARMED';
         if (ready !== true) return 'NOT_READY';
         if (armedLifecycleGeneration !== currentLifecycleGeneration || armedRevision !== currentRevision || navigationPending === true) return 'STALE_LIFECYCLE';
@@ -1014,11 +1011,11 @@
         return 'NONE';
     }
 
-    function canRunPlayerSeekDiagnostic(state = {}) {
-        return getPlayerSeekDiagnosticNotSentReason(state) === 'NONE';
+    function canRunPlayerSeek(state = {}) {
+        return getPlayerSeekNotSentReason(state) === 'NONE';
     }
 
-    function summarizePlayerSeekDiagnosticResponse(response, targetOffsetMsec, toleranceMsec = 2000) {
+    function summarizePlayerSeekResponse(response, targetOffsetMsec, toleranceMsec = 2000) {
         const liveChat = response?.continuationContents?.liveChatContinuation;
         const actions = liveChat?.actions;
         const continuations = liveChat?.continuations;
@@ -1069,7 +1066,7 @@
         return minimum <= targetOffsetMsec + nearAfterMsec ? 'NEAR_AFTER_TARGET' : 'FAR_AFTER_TARGET';
     }
 
-    function classifyDiagnosticGapMsec(gapMsec) {
+    function classifyGapMsec(gapMsec) {
         if (!Number.isFinite(gapMsec) || gapMsec < 0) return 'UNKNOWN';
         if (gapMsec <= 2000) return 'IMMEDIATE';
         if (gapMsec <= 10000) return 'SHORT_GAP';
@@ -1092,8 +1089,8 @@
         const after = offsets.filter((value) => value >= targetOffsetMsec);
         const nearestBefore = before.length ? Math.max(...before) : null;
         const nearestAfter = after.length ? Math.min(...after) : null;
-        const nearestBeforeTargetClass = nearestBefore === null ? 'NONE' : classifyDiagnosticGapMsec(targetOffsetMsec - nearestBefore);
-        const nearestAfterTargetClass = nearestAfter === null ? 'NONE' : classifyDiagnosticGapMsec(nearestAfter - targetOffsetMsec);
+        const nearestBeforeTargetClass = nearestBefore === null ? 'NONE' : classifyGapMsec(targetOffsetMsec - nearestBefore);
+        const nearestAfterTargetClass = nearestAfter === null ? 'NONE' : classifyGapMsec(nearestAfter - targetOffsetMsec);
         let targetBracketGapClass = 'NONE';
         if (nearestBefore !== null && nearestAfter !== null) {
             const bracketGap = nearestAfter - nearestBefore;
@@ -1295,7 +1292,7 @@
             responseFirstMessageRelation: classifyReplayMessageRelation(offsets[0], currentTimeSeconds),
             responseLastMessageRelation: classifyReplayMessageRelation(offsets[offsets.length - 1], currentTimeSeconds),
             responseCoverageProgress,
-            acquisitionLeadClass: maximum <= nowMsec ? 'NONE' : classifyDiagnosticGapMsec(maximum - nowMsec)
+            acquisitionLeadClass: maximum <= nowMsec ? 'NONE' : classifyGapMsec(maximum - nowMsec)
         });
     }
 
@@ -1468,7 +1465,7 @@
         return input.sequenceCurrent === true && input.generationCurrent === true && input.revisionCurrent === true &&
             input.lifecycleCurrent === true && input.targetCurrent === true && input.modeReplay === true &&
             input.visible === true && input.navigationPending === false && input.adActive === false &&
-            input.seekActive === false && input.reanchorActive === false && input.diagnosticLock === false &&
+            input.seekActive === false && input.reanchorActive === false && input.singleFlightLock === false &&
             input.controlSuspended === false && input.videoCurrent === true && input.mediaPaused === false &&
             input.mediaEnded === false && input.mediaSeeking === false && input.playerTimingValid === true &&
             input.mediaTimeAdvanced === true;
@@ -1563,7 +1560,7 @@
         return 'UNKNOWN';
     }
 
-    function classifyReplayDiagnosticCount(count, kind = 'TOTAL', maximumPending = 100) {
+    function classifyPendingCount(count, kind = 'TOTAL', maximumPending = 100) {
         if (!Number.isInteger(count) || count < 0 || !Number.isInteger(maximumPending) || maximumPending <= 0) return 'UNKNOWN';
         if (kind === 'TOTAL') {
             if (count === 0) return 'EMPTY';
@@ -1589,9 +1586,9 @@
         }
         return Object.freeze({
             known: true,
-            totalPendingClass: classifyReplayDiagnosticCount(messages.length, 'TOTAL', maximumPending),
-            dueCountClass: classifyReplayDiagnosticCount(dueCount, 'ITEMS', maximumPending),
-            nearFutureCountClass: classifyReplayDiagnosticCount(nearFutureCount, 'ITEMS', maximumPending),
+            totalPendingClass: classifyPendingCount(messages.length, 'TOTAL', maximumPending),
+            dueCountClass: classifyPendingCount(dueCount, 'ITEMS', maximumPending),
+            nearFutureCountClass: classifyPendingCount(nearFutureCount, 'ITEMS', maximumPending),
             nearestFutureClass: classifyNearestReplayFuture(messages, currentTimeSeconds)
         });
     }
@@ -1697,12 +1694,12 @@
         return count;
     }
 
-    function finalizePlayerSeekDiagnosticState(state) {
+    function finalizePlayerSeekState(state) {
         if (state && typeof state === 'object') state.inFlight = false;
         return state;
     }
 
-    function canAcceptReplaySchemaDiagnostic({ armed, observed, mode, armedLifecycleGeneration, currentLifecycleGeneration, armedRevision, currentRevision, responseRevision, armedTargetIdentity, currentTargetIdentity, readGeneration, currentReadGeneration, aborted, navigationPending, targetCurrent } = {}) {
+    function canAcceptReplaySchema({ armed, observed, mode, armedLifecycleGeneration, currentLifecycleGeneration, armedRevision, currentRevision, responseRevision, armedTargetIdentity, currentTargetIdentity, readGeneration, currentReadGeneration, aborted, navigationPending, targetCurrent } = {}) {
         return armed === true && observed !== true && mode === 'replay' &&
             armedLifecycleGeneration === currentLifecycleGeneration &&
             armedRevision === currentRevision && responseRevision === currentRevision &&
@@ -1859,9 +1856,9 @@
         classifyPlayerSeekContinuationPresence,
         extractPlayerSeekContinuation,
         validatePlayerSeekOffset,
-        canRunPlayerSeekDiagnostic,
-        getPlayerSeekDiagnosticNotSentReason,
-        summarizePlayerSeekDiagnosticResponse,
+        canRunPlayerSeek,
+        getPlayerSeekNotSentReason,
+        summarizePlayerSeekResponse,
         classifyReplayReanchorCoverage,
         summarizeReplayTargetHole,
         summarizeReplayDisplayableTargetHole,
@@ -1893,7 +1890,7 @@
         evaluateReplayNormalResume,
         transitionReplayEarlyResumeSuppression,
         transitionReplayRunwayDepletionEpisode,
-        classifyReplayDiagnosticCount,
+        classifyPendingCount,
         summarizeReplayTemporalAvailability,
         compareReplayTemporalCoverage,
         evaluateReplayTemporalStarvation,
@@ -1901,8 +1898,8 @@
         evaluateReplayHypotheticalRescue,
         authorizeReplayReadStart,
         countNewReplayMessageIdentities,
-        finalizePlayerSeekDiagnosticState,
-        canAcceptReplaySchemaDiagnostic,
+        finalizePlayerSeekState,
+        canAcceptReplaySchema,
         validateReplayChatReadResponse,
         selectReplayDueMessages,
         selectBoundedReplayDueMessages,

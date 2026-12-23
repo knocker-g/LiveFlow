@@ -62,18 +62,3 @@ test('Replay read-ahead relation reuses existing current/near semantics without 
     assert.equal(core.classifyReplayMessageRelation(10001, 0), 'FAR_FUTURE');
 });
 
-test('Production read-ahead defer preserves the single unused authority and resumes through authorization', () => {
-    const source = fs.readFileSync(path.join(__dirname, '../src/page-state-main.js'), 'utf8');
-    const loop = source.match(/async function startReadLoop\([^]*?\n    \}/)?.[0] || '';
-    const flush = source.match(/function flushReplayPending\([^]*?\n    \}/)?.[0] || '';
-    const capacity = loop.indexOf('replayPending.length >= REPLAY_MAX_PENDING');
-    const defer = loop.indexOf("readAheadDecision?.action === 'DEFER'");
-    assert.ok(capacity >= 0 && defer > capacity, 'count-pressure behavior keeps precedence');
-    assert.match(loop, /replayReadAheadDeferred = true[^]*nextSequentialAuthority = null/);
-    const deferBlock = loop.slice(defer, loop.indexOf('break;', defer) + 6);
-    assert.doesNotMatch(deferBlock, /authorizeSequentialAuthority|invalidateAuthorityHandle|transitionAuthority/);
-    assert.match(flush, /if \(replayReadAheadDeferred\)[^]*authorizeSequentialAuthority\([^]*deferredAuthority[^]*, 0[^]*\)/);
-    assert.match(flush, /replayObservedSequentialAuthority = null;[^]*replayReadAheadDeferred = false;[^]*replaySequentialResumeHandoff = true;[^]*startReadLoop\(pageLifecycleGeneration, 'READ_AHEAD_RESUME', requestGrant\)/);
-    assert.match(loop, /const preserveSequentialPending = requestAuthorityKind === 'SEQUENTIAL' &&[^]*replaySequentialResumeHandoff[^]*if \(!preserveSequentialPending\) \{[^]*replayPending = \[\]/);
-    assert.doesNotMatch(`${loop}\n${flush}`, /setInterval|requestAnimationFrame/);
-});

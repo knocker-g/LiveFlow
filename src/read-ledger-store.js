@@ -1,10 +1,11 @@
 'use strict';
-// Isolated DEV Worker accounting. No refund, authority mint, expiry, or network.
+// The Worker's durable ledger of every DATA and READ. No refund, authority, expiry, or network here.
+// The database keeps its first name: a new name would start an empty ledger and lose the shared timing.
 const DB='liveflow-d-secure-v1-accounting',STORE='operations',GLOBAL='@global';
 const same=(a,b)=>a&&b&&['tabId','frameId','documentId'].every(k=>a[k]===b[k]);
 const routeOK=r=>r&&Number.isSafeInteger(r.tabId)&&r.tabId>=0&&r.frameId===0&&typeof r.documentId==='string'&&/^(?:[a-f\d]{32}|[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i.test(r.documentId);
 const opOK=s=>typeof s==='string'&&/^[a-f\d]{32}$/.test(s);
-function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.randomUUID?.(),report=()=>{}}){
+function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.randomUUID?.()}){
  let lastTime=-1,clockFault=false;const resumedDelays=new Map();
  async function open(){
   return new Promise((resolve,reject)=>{
@@ -49,8 +50,8 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
    };
   });
  }
- async function transact(keys,change,trace=()=>{},readOnly=false,observe){let opened=false;try{const db=await open();opened=true;return await new Promise(resolve=>{let answer='UNKNOWN_DENY',tx;try{tx=db.transaction(STORE,readOnly?'readonly':'readwrite',{durability:'strict'});tx.oncomplete=()=>{db.close();resolve(answer);observe?.(answer==='COMMITTED'?'TX_COMMITTED':'TX_DENIED',answer!=='COMMITTED');};
-   tx.onabort=tx.onerror=event=>{observe?.(event?.type==='error'?'TX_ERROR':'TX_ABORT',true);trace('DATA_STORE','ERROR_UNEXPECTED','STORE_TRANSACTION_FAILED');db.close();resolve('UNKNOWN_DENY');};if(!readOnly&&tx.durability!=='strict'){trace('DATA_STORE','DENIED_POLICY','STORE_DURABILITY_UNAVAILABLE');tx.abort();return;}const s=tx.objectStore(STORE),rows=new Map();let remaining=keys.length;for(const key of keys){const get=s.get(key);get.onsuccess=()=>{rows.set(key,get.result);if(--remaining===0)try{answer=change(rows,(k,v)=>s.put(v,k),(k,visit)=>{const pending=s.get(k);pending.onsuccess=()=>{try{visit(pending.result,v=>{answer=v;});}catch{tx.abort();}};});}catch{tx.abort();}};}}catch{observe?.('TX_EXCEPTION',true);trace('DATA_STORE','ERROR_UNEXPECTED','STORE_TRANSACTION_FAILED');db.close();resolve('UNKNOWN_DENY');}});}catch{observe?.(opened?'TX_EXCEPTION':'OPEN_FAILURE',true);trace('DATA_STORE','ERROR_UNEXPECTED',opened?'STORE_TRANSACTION_FAILED':'STORE_OPEN_FAILED');return 'UNKNOWN_DENY';}}
+ async function transact(keys,change,readOnly=false){try{const db=await open();return await new Promise(resolve=>{let answer='UNKNOWN_DENY',tx;try{tx=db.transaction(STORE,readOnly?'readonly':'readwrite',{durability:'strict'});tx.oncomplete=()=>{db.close();resolve(answer);};
+   tx.onabort=tx.onerror=()=>{db.close();resolve('UNKNOWN_DENY');};if(!readOnly&&tx.durability!=='strict'){tx.abort();return;}const s=tx.objectStore(STORE),rows=new Map();let remaining=keys.length;for(const key of keys){const get=s.get(key);get.onsuccess=()=>{rows.set(key,get.result);if(--remaining===0)try{answer=change(rows,(k,v)=>s.put(v,k),(k,visit)=>{const pending=s.get(k);pending.onsuccess=()=>{try{visit(pending.result,v=>{answer=v;});}catch{tx.abort();}};});}catch{tx.abort();}};}}catch{db.close();resolve('UNKNOWN_DENY');}});}catch{return 'UNKNOWN_DENY';}}
  const key=(r,g,o)=>JSON.stringify([r.tabId,r.frameId,r.documentId,g,o]);
  const transportKey=(r,g)=>JSON.stringify(['@r6-transport',r.tabId,r.frameId,r.documentId,g]);
  const TRACKED=26;
@@ -161,7 +162,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         const row=rows.get(proofKey);
         return current()===true&&pointerIs(rows.get(pointer),route,generation)&&recoveryRow(row,route,generation)
            ? {lastOperation:row.lastOperation,binding:row.binding}:'UNKNOWN_DENY';
-    },undefined,true);
+    },true);
     if(first==='UNKNOWN_DENY')return first;
     const previous=key(route,generation,first.lastOperation);
     return transact([proofKey,pointer,data,previous,GLOBAL],rows=>{
@@ -174,7 +175,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         if(row.policy==='LIVE_READ'&&(old.transportEpoch!==row.epoch||old.transportBinding!==row.binding||
            old.incarnation!==row.incarnation))return 'UNKNOWN_DENY';
         return {epoch:row.epoch,binding:row.binding,verifier:row.verifier,lastOperation:row.lastOperation,policy:row.policy};
-    },undefined,true);
+    },true);
  }
  function replaceTransport({route,generation,expectedEpoch,expectedBinding,binding,lastOperation,policy,current}){
     if(!routeOK(route)||!opOK(generation)||!(expectedEpoch===1||policy==="LIVE_READ"&&Number.isSafeInteger(expectedEpoch)&&expectedEpoch>1)||
@@ -248,7 +249,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         return row?.version === 1 && row.kind === 'DATA' && row.state === 'SPENT' &&
             row.generation === operation && same(row.route, route) && row.dataPolicy === 'D9R_PLUS';
     }
-    function reserve({route, operationId, sourceId, targetId, allowPredecessorLag, allowDiscovery, retiredDebit, cleanFrom, cleanAdmission, current}, trace) {
+    function reserve({route, operationId, sourceId, targetId, allowPredecessorLag, allowDiscovery, retiredDebit, cleanFrom, cleanAdmission, current}) {
         if (!routeOK(route) || !opOK(operationId) || !opOK(sourceId) ||
             typeof targetId !== 'string' || !targetId || targetId.length > 1024) return 'UNKNOWN_DENY';
         const op = id(route, operationId), parent = id(route, sourceId), recovery = parent !== op;
@@ -334,7 +335,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
                     binding:rows.get(cleanBinding).binding,epoch:rows.get(cleanBinding).epoch,incarnation}}:{})});
             put(slot, {...budget, active: {key: op, incarnation,...(cleanCoverage?{cleanRecovery:true}:{})}});
             return 'COMMITTED';
-        }, trace);
+        });
     }
     function cleanChildCurrent({route,sourceId,targetId,operationId,cleanFrom,state,current}){
         if(!routeOK(route)||!opOK(sourceId)||!opOK(operationId)||!opOK(cleanFrom)||
@@ -356,7 +357,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
                 c.sourceId===sourceId&&c.result===state&&metaOK(nextBinding,route,operationId)&&
                 nextBinding.state==='PENDING'&&nextBinding.pointerSnapshot===cleanFrom&&
                 (state==='READY'||active?.key===child&&active.incarnation===incarnation)?'COMMITTED':'UNKNOWN_DENY';
-        },undefined,true);
+        },true);
     }
     function finish({route, operationId, result, completedAt}) {
         if (!routeOK(route) || !opOK(operationId) || !Number.isFinite(completedAt) || completedAt < 0 ||
@@ -417,15 +418,15 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
       pointerIs(rows.get(pointer),route,generation)&&current?.()===true;
   const valid=r=>r?.version===1&&r.kind==='READ'&&r.state==='SPENT'&&r.generation===generation&&same(r.route,route);
   function operationKey(operation){return typeof operation==='string'&&operation.length>0&&operation.length<=256?key(route,generation,operation):null;}
-  async function finish(operation,action,delay,proof,closeRevoked,normalLiveProof,observe,localCurrent,derived){
-   let detail;const deny=reason=>{detail=reason;return 'UNKNOWN_DENY';};const k=operationKey(operation);if(!k)return 'UNKNOWN_DENY';return transact(action==='BEGIN'||normalLiveProof||localCurrent?[GLOBAL,k,proofKey,pointer,coverKey]:[GLOBAL,k,proofKey,coverKey],(rows,put,get)=>{const g=rows.get(GLOBAL),t=clock(g),row=rows.get(k);if(t===null)return deny('CLOCK');
-   if(!valid(row))return deny('ROW');
-   if(!historical(row))return deny(row.incarnation!==incarnation?'INCARNATION':'HISTORICAL_BINDING');
-   if(g.active!==k)return deny('ACTIVE_SLOT');
+  async function finish(operation,action,delay,proof,closeRevoked,normalLiveProof,localCurrent,derived){
+   const k=operationKey(operation);if(!k)return 'UNKNOWN_DENY';return transact(action==='BEGIN'||normalLiveProof||localCurrent?[GLOBAL,k,proofKey,pointer,coverKey]:[GLOBAL,k,proofKey,coverKey],(rows,put,get)=>{const g=rows.get(GLOBAL),t=clock(g),row=rows.get(k);if(t===null)return 'UNKNOWN_DENY';
+   if(!valid(row))return 'UNKNOWN_DENY';
+   if(!historical(row))return 'UNKNOWN_DENY';
+   if(g.active!==k)return 'UNKNOWN_DENY';
    const coverage=rows.get(coverKey);
    const trackBinding=rows.get(proofKey);
    const tracked=trackBinding?.continuityVersion===TRACKED||row.coverageIndex!==undefined;
-   if(tracked&&(!metaOK(trackBinding,route,generation)||trackBinding.continuityVersion!==TRACKED||row.coverageIndex!==coverage?.writes||!coverageOK(coverage,route,generation)||!coverage.dataClosed||coverage.sealed||coverage.open!==operation))return deny('COVERAGE');
+   if(tracked&&(!metaOK(trackBinding,route,generation)||trackBinding.continuityVersion!==TRACKED||row.coverageIndex!==coverage?.writes||!coverageOK(coverage,route,generation)||!coverage.dataClosed||coverage.sealed||coverage.open!==operation))return 'UNKNOWN_DENY';
    function closeCoverage(){
        if(tracked)put(coverKey,{...coverage,closed:coverage.closed+1,open:null});
    }
@@ -452,24 +453,24 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     return 'COMMITTED';
    }
    if(action==='NO_EMISSION'){if(row.stage!=='RESERVED'||row.classification!=='LOCAL_FLIGHT_ACTIVE')return 'UNKNOWN_DENY';closeCoverage();put(k,{...row,stage:'CLOSED',classification:'NO_EMISSION_PROVEN'});put(GLOBAL,{...g,active:null});return 'COMMITTED';}
-   if(action==='SETTLE'){if(row.stage!=='DISPATCHING')return deny('STAGE');
+   if(action==='SETTLE'){if(row.stage!=='DISPATCHING')return 'UNKNOWN_DENY';
    if(localCurrent){
      if(delay!==null||proof||normalLiveProof||!tracked||trackBinding.policy!=='LIVE_READ'||
-        trackBinding.lastOperation!==operation||!startCurrent(rows,localCurrent))return deny('BINDING');
+        trackBinding.lastOperation!==operation||!startCurrent(rows,localCurrent))return 'UNKNOWN_DENY';
      // Existing GLOBAL.active and schedule remain untouched under the same strict transaction.
      // No ordinary terminal marker, no readback or successor qualification.
      closeCoverage();
      put(k,{...row,stage:'CLOSED',classification:'LOCAL_COMPLETE_TIME_HELD'});
      return 'COMMITTED';
    }
-   if(!Number.isSafeInteger(delay)||delay<0)return deny('DELAY');
+   if(!Number.isSafeInteger(delay)||delay<0)return 'UNKNOWN_DENY';
    if(derived){
      const previous=operationKey(row.coveragePrevious);
-     if(!previous||!tracked||proof||!normalLiveProof)return deny('NO_PROOF');
+     if(!previous||!tracked||proof||!normalLiveProof)return 'UNKNOWN_DENY';
      return get(previous,(prior,done)=>{
        if(!terminalEligible(prior,route,generation)||prior.coverageIndex!==row.coverageIndex-1||
           Object.hasOwn(prior,'derivedTiming')||prior.terminal.delay>2147483647||
-          delay!==Math.max(1000,prior.terminal.delay))return done(deny('DELAY'));
+          delay!==Math.max(1000,prior.terminal.delay))return done('UNKNOWN_DENY');
        done(commitSettlement());
      });
    }
@@ -478,22 +479,20 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
    const retained=proof===true||typeof normalLiveProof==='function'&&tracked&&
        trackBinding.policy==='LIVE_READ'&&trackBinding.lastOperation===operation&&
        startCurrent(rows,normalLiveProof);
-   if(derived&&!retained)return deny('NO_PROOF');
-   if(observe&&!retained)detail=!normalLiveProof?'NO_PROOF':trackBinding?.lastOperation!==operation?'LAST_OPERATION':
-     !pointerIs(rows.get(pointer),route,generation)?'POINTER':'NO_MARKER';
+   if(derived&&!retained)return 'UNKNOWN_DENY';
    closeCoverage();put(k,{...row,stage:'CLOSED',classification:'LOCAL_SETTLED_REMOTE_UNKNOWN',...(derived?{derivedTiming:true}:{}),...(retained?{terminal:{incarnation,at:t,delay}}:{})});const prior=g.schedule;
    const protect=prior?.earlyUsed===true&&prior.incarnation===incarnation&&row.earlyWindow===prior.id;
    const schedule=!protect?{id:k,incarnation,at:t,delay}:
     delay>prior.delay-(t-prior.at)?{...prior,at:t,delay,extended:true}:prior;
    put(GLOBAL,{...g,active:null,schedule});return 'COMMITTED';}}
-   if(action==='UNKNOWN'){if(row.stage==='DISPATCHING'||row.stage==='UNKNOWN')report('READ_SETTLEMENT','UNKNOWN','POST_BEGIN_UNKNOWN');put(k,{...row,stage:'UNKNOWN',classification:'EMISSION_UNKNOWN'});return 'UNKNOWN_DENY';}
+   if(action==='UNKNOWN'){put(k,{...row,stage:'UNKNOWN',classification:'EMISSION_UNKNOWN'});return 'UNKNOWN_DENY';}
    return 'UNKNOWN_DENY';
-  },undefined,false,observe?(reason,fault)=>{if(detail)observe(detail,true);observe(reason,fault);}:undefined);}
+  });}
   return Object.freeze({
    async claim({key:operation,predecessor,episode,current}){const k=operationKey(operation);if(!k)return 'UNKNOWN_DENY';
     const p=predecessor===undefined?null:operationKey(predecessor);
     if(episode!==undefined&&(!p||!Number.isSafeInteger(episode)||episode<1)||predecessor!==undefined&&(!p||p===k||typeof current!=='function'))return 'UNKNOWN_DENY';
-    const d=key(route,generation,'DATA');return transact(p?[GLOBAL,d,k,p,proofKey,pointer,coverKey,'@d9r-data-budget']:[GLOBAL,d,k,proofKey,pointer,coverKey,'@d9r-data-budget'],(rows,put)=>{const g=rows.get(GLOBAL),t=clock(g),data=rows.get(d);if(!startCurrent(rows,current))return 'UNKNOWN_DENY';if(t===null||data?.version!==1||data.kind!=='DATA'||data.state!=='SPENT'||data.dataPolicy!=='D9R_PLUS'||data.result!=='READY'||data.generation!==generation||!same(data.route,route)){report('DATA_STORE','UNKNOWN',t===null?'STORE_METADATA_INVALID':data===undefined?'DATA_RECORD_ABSENT':'DATA_RECORD_MISMATCH');return 'UNKNOWN_DENY';}if(rows.get(k)!==undefined)return 'ALREADY_SPENT';if(p&&!current())return 'UNKNOWN_DENY';
+    const d=key(route,generation,'DATA');return transact(p?[GLOBAL,d,k,p,proofKey,pointer,coverKey,'@d9r-data-budget']:[GLOBAL,d,k,proofKey,pointer,coverKey,'@d9r-data-budget'],(rows,put)=>{const g=rows.get(GLOBAL),t=clock(g),data=rows.get(d);if(!startCurrent(rows,current))return 'UNKNOWN_DENY';if(t===null||data?.version!==1||data.kind!=='DATA'||data.state!=='SPENT'||data.dataPolicy!=='D9R_PLUS'||data.result!=='READY'||data.generation!==generation||!same(data.route,route)){return 'UNKNOWN_DENY';}if(rows.get(k)!==undefined)return 'ALREADY_SPENT';if(p&&!current())return 'UNKNOWN_DENY';
     if(g.active!==null||rows.get('@d9r-data-budget')?.active?.cleanRecovery===true)return 'NO_DEBIT';
     let schedule=g.schedule;
     if(!ready(g,t)){
@@ -522,7 +521,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     put(proofKey,{...rows.get(proofKey),lastOperation:operation});
     put(k,{version:1,kind:'READ',route:{...route},generation,state:'SPENT',stage:'RESERVED',incarnation,...(!tracked?{}:{coverageIndex:coverage.writes+1,coveragePrevious:rows.get(proofKey).lastOperation}),transportEpoch:originalBinding.epoch,transportBinding:originalBinding.id,classification:'LOCAL_FLIGHT_ACTIVE',...(schedule!==g.schedule?{earlyWindow:schedule.id}:{})});put(GLOBAL,{...g,schedule,active:k});return 'COMMITTED';});},
    beforeDispatch:({key,current,closeRevoked})=>finish(key,'BEGIN',undefined,current,closeRevoked),noEmission:({key})=>finish(key,'NO_EMISSION'),
-   settle:({key,delay,retainTerminal,normalLiveProof,trace,localCurrent,derived})=>finish(key,'SETTLE',delay,retainTerminal,undefined,normalLiveProof,trace,localCurrent,derived),unknown:operation=>finish(operation,'UNKNOWN'),
+   settle:({key,delay,retainTerminal,normalLiveProof,localCurrent,derived})=>finish(key,'SETTLE',delay,retainTerminal,undefined,normalLiveProof,localCurrent,derived),unknown:operation=>finish(operation,'UNKNOWN'),
    closeExcludedFetch:({key,current})=>finish(key,'EXCLUDED_FETCH',undefined,current),
    async terminalReceipt(operation){
     const k=operationKey(operation);
@@ -534,12 +533,12 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
       row.classification==='LOCAL_SETTLED_REMOTE_UNKNOWN'&&proof?.incarnation===incarnation&&
       Number.isFinite(proof.at)&&proof.at>=0&&Number.isSafeInteger(proof.delay)&&proof.delay>=0
       ? {kind:'TERMINAL_SETTLED',at:proof.at,delay:proof.delay}:'UNKNOWN_DENY';
-    },undefined,true);
+    },true);
    },
    async classify(operation){const k=operationKey(operation);if(!k)return 'EMISSION_UNKNOWN';return transact([k],rows=>{const row=rows.get(k);return valid(row)&&['NO_EMISSION_PROVEN','LOCAL_FLIGHT_ACTIVE','LOCAL_SETTLED_REMOTE_UNKNOWN','EMISSION_UNKNOWN'].includes(row.classification)?row.classification:'EMISSION_UNKNOWN';});}
   });
  }
- // Durable accounting evidence only. This cannot certify Full-L1 or admit an acquisition.
+ // Durable accounting evidence only. This cannot certify a retirement or admit an acquisition.
  function cutovers(row){
     const cut=row?.r7Cutover;
     return Array.isArray(cut)?cut:cut?[cut]:[];
@@ -567,7 +566,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
           ['ACTIVE','REVOKED'].includes(binding.state)&&pointerIs(rows.get(pointerKey(route)),route,generation)&&
           coverageOK(coverage,route,generation)&&!coverage.sealed&&typeof coverage.closureVerifier==='string'
           ? {epoch:binding.epoch,binding:binding.binding,verifier:coverage.closureVerifier}:'UNKNOWN_DENY';
-    },undefined,true);
+    },true);
  }
  async function readbackAccountingClosure(route,generation,authenticated){
     if(!routeOK(route)||!opOK(generation))return 'UNKNOWN_DENY';
@@ -576,7 +575,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        const row=rows.get(coverage), binding=rows.get(transport);
        if(!coverageOK(row,route,generation)||!metaOK(binding,route,generation)|| (binding.lastOperation!==null&&typeof binding.lastOperation!=='string'))return 'UNKNOWN_DENY';
        return {sourceId:row.sourceId,lastOperation:binding.lastOperation};
-    },undefined,true);
+    },true);
     if(first==='UNKNOWN_DENY')return first;
     const data=key(route,generation,'DATA');
     const parent=first.sourceId===generation?null:key(route,first.sourceId,'DATA');

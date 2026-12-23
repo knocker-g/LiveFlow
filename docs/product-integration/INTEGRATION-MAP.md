@@ -35,7 +35,10 @@
 | `dev-full-l1` | `owner-retirement.js` | 移植 |
 | `acquisition-owner`・`replay-control-plane-core`・`private-pending-scope`・`private-lifetime`・`production-content`・`chat-read-core`・`epoch-exit-controller`・`occurrence-provenance`・`owner-terminal-link`・`runtime-source-registry`・`bridge-admission`・`production-manifest` | 同名 | 差分統合 |
 | `youtube-chat`・`overlay-core`・`scheduler-foundations`・`scheduler-runtime`・`scheduler-state-machine`・`geometry-adapter`・`normal-overlap-policy`・`opportunity-aware-density`・`pending-selection`・`phase5-tuning`・`settings-core`・`chat-frame-role-core` | 同名 | 差分統合 |
-| `d1-console`・`source-ledger`・`ten-stage-collector`・`diagnostic-scope-core` | なし | 開発専用。除去（状態を動かしている部分は先に本体へ移す） |
+| `ten-stage-collector` | `presentation-evidence.js` | 退役と定着の判断に使う部分だけを残し、集計出力を除去 |
+| `diagnostic-scope-core` | `evidence-scope-core.js` | 同上。名前は診断でも、世代の一致確認に必要なため残す |
+| `d1-console`・`source-ledger` | なし | 開発専用。除去 |
+| なし | `status-log.js` | 新規。決まった語だけを最大40行まで書く |
 
 ## 3. 製品側から外すもの
 
@@ -46,3 +49,17 @@
 
 - 取得会計のIndexedDB名と、画像予算の保存キーは**検証版のまま**にします。名前を変えると、使った分の記録が別の場所から始まり、予算が初期化されるためです。利用者には見えません。
 - Port名など、Build内で両端が同時に入れ替わる識別子だけを製品用の名前にします。
+
+## 5. 外した試験と、代わりに確かめる場所
+
+| 外したもの | 理由 | 代わり |
+|---|---|---|
+| ページ側取得・旧診断・旧記録装置を調べる試験23本と、その補助ツール | 対象のコードが製品にない | `bootstrap-extractor`・`renderer-lifecycle-seam`・`read-only-safety`（いずれも挙動で確認） |
+| `danmaku-renderer` などの、旧コードの文字列を照合する小項目 | 文字列が変わっただけで挙動を示さない | `management-bar`・`popup`・`image-setting`・`renderer-lifecycle-seam` |
+| 旧 `read-only-safety`（677行） | 大半が旧ページ側取得の文字列照合 | 新しい `read-only-safety`。送信先・認証情報・送信元・注入・ページからの入口・Port・本文の形を確認 |
+
+取得OwnerとWorkerを組み合わせた時刻表の試験は非公開の検証環境にあります。製品Buildそのものを動かし、検証版と同じ入力・同じ時刻で結果を比べます。
+
+## 6. ページから触れる入口
+
+以前の方式にあった `window` の `message` 受信と `postMessage` 送信は、製品にはありません。ページ側で動くのは、Workerが1回だけ注入する固定の抽出関数だけです。

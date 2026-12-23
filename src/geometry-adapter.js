@@ -210,7 +210,7 @@
         });
     }
 
-    // CQ-43G. With a clock, a place that was read longer ago than maxAge is read again. Without one it is kept until a signal, as before.
+    // With a clock, a place that was read longer ago than maxAge is read again. Without one it is kept until a signal, as before.
     function createSubtitleGeometryAdapter({ authority, readGeometry, clock, maxAge = 500 } = {}) {
         if (!authority || typeof authority.update !== 'function' || typeof authority.snapshot !== 'function' || typeof readGeometry !== 'function') return null;
         let dirty = true;

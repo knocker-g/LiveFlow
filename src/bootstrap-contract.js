@@ -91,18 +91,18 @@ function attempt(project) {
     try { return { valid: true, value: project() }; }
     catch (code) { return { valid: false, code: ERRORS.OWNER.includes(code) ? code : 'INVALID_RESULT' }; }
 }
-function validateMainResult(value, diagnosticCodes) {
+function validateMainResult(value, outcomeCodes) {
     // `valid` means schema/budget validity only, including well-shaped ERRORs.
     // It is not source authentication, currentness, a permit or admission.
     return attempt(() => {
         if (data(value, 'status') === 'OK') return success(value);
         exact(value, ['status', 'code']);
         const status = data(value, 'status'), code = data(value, 'code');
-        if (status !== 'ERROR' || (!MAIN_ERRORS.includes(code) && !diagnosticCodes?.includes(code))) fail('INVALID_RESULT');
+        if (status !== 'ERROR' || (!MAIN_ERRORS.includes(code) && !outcomeCodes?.includes(code))) fail('INVALID_RESULT');
         return { status: 'ERROR', code };
     });
 }
-function validateEnvelope(value, diagnosticTrace = undefined) {
+function validateEnvelope(value) {
     // Actual private sender/route equality, deadline and terminal CAS belong to
     // the future owner. A schema-valid OWNER tag is not courier authorization.
     return attempt(() => {
@@ -112,26 +112,17 @@ function validateEnvelope(value, diagnosticTrace = undefined) {
         const route = data(value, 'route');
         exact(route, ['tabId', 'frameId', 'documentId']);
         const tabId = data(route, 'tabId'), documentId = data(route, 'documentId');
-        // Optional private per-call numeric scratch cell; never an admission input.
-        // Keep the original upfront tab/document reads and operand short-circuit.
         if (!Number.isSafeInteger(tabId) || tabId < 0) {
-            try { if (diagnosticTrace) diagnosticTrace[0] = 1; } catch (_) { /* Evidence only. */ }
             fail('INVALID_RESULT');
         }
         if (data(route, 'frameId') !== 0) {
-            try { if (diagnosticTrace) diagnosticTrace[0] = 2; } catch (_) { /* Evidence only. */ }
             fail('INVALID_RESULT');
         }
         if (typeof documentId !== 'string') {
-            try { if (diagnosticTrace) {
-                diagnosticTrace[0] = 3;
-                diagnosticTrace[1] = documentId === undefined ? 1 : documentId === null ? 2 : 3;
-            } } catch (_) { /* Evidence only. */ }
             fail('INVALID_RESULT');
         }
         if (!(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(documentId) ||
             (/^[0-9A-Fa-f]{32}$/.test(documentId) && !/^0{32}$/.test(documentId)))) {
-            try { if (diagnosticTrace) { diagnosticTrace[0] = 3; diagnosticTrace[1] = 4; } } catch (_) { /* Evidence only. */ }
             fail('INVALID_RESULT');
         }
         const raw = data(value, 'result');

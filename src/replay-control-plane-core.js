@@ -74,7 +74,7 @@
     const consumedRegistryRecords = new WeakMap();
     const requestGrantRecords = new WeakMap();
     const generationRecords = new WeakMap();
-    // CQ-42H4. Consumed for this kind: a recovery or bootstrap token once for the owner, a sequential token once per generation.
+    // Consumed for this kind: a recovery or bootstrap token once for the owner, a sequential token once per generation.
     function tokenConsumed(record, kind, opaqueToken, generation = record.generation) {
         const entry = record.tokens.get(opaqueToken);
         return entry !== undefined && (kind !== 'SEQUENTIAL' || entry.recovery || entry.generation === generation);
@@ -116,7 +116,7 @@
             left.targetId === right.targetId && left.generation === right.generation;
     }
 
-    function authorityDiagnostic(authority, currentBinding = null) {
+    function authoritySnapshot(authority, currentBinding = null) {
         const record = authorityRecords.get(authority);
         if (!record) return Object.freeze({
             authorityKind: 'NONE', authorityState: 'INVALID', authorityProvenance: 'UNKNOWN',
@@ -142,8 +142,8 @@
         }
         if (!policyAllows(policyContext, kind, binding, 'CREATE')) return Object.freeze({ ok: false, authority: null, reason: 'POLICY_DENIED' });
         const authority = Object.freeze({
-            diagnostic(currentBinding) { return authorityDiagnostic(authority, currentBinding); },
-            toJSON() { return authorityDiagnostic(authority); }
+            snapshot(currentBinding) { return authoritySnapshot(authority, currentBinding); },
+            toJSON() { return authoritySnapshot(authority); }
         });
         authorityRecords.set(authority, {
             kind, opaqueToken, binding: Object.freeze({ ...binding }), provenance, state: AuthorityState.OBSERVED_UNUSED, policyContext
@@ -162,7 +162,7 @@
         if (action === 'CONSUME') record.state = AuthorityState.CONSUMED;
         else if (action === 'INVALIDATE') record.state = AuthorityState.INVALID;
         else return Object.freeze({ ok: false, reason: 'AUTHORITY_INVALID_TRANSITION' });
-        return Object.freeze({ ok: true, reason: 'NONE', diagnostic: authorityDiagnostic(authority, currentBinding) });
+        return Object.freeze({ ok: true, reason: 'NONE', diagnostic: authoritySnapshot(authority, currentBinding) });
     }
 
     function invalidateAuthority(authority) {
@@ -172,7 +172,7 @@
             return Object.freeze({ ok: false, reason: record.state === AuthorityState.CONSUMED ? 'AUTHORITY_CONSUMED' : 'AUTHORITY_INVALID' });
         }
         record.state = AuthorityState.INVALID;
-        return Object.freeze({ ok: true, reason: 'NONE', diagnostic: authorityDiagnostic(authority) });
+        return Object.freeze({ ok: true, reason: 'NONE', diagnostic: authoritySnapshot(authority) });
     }
 
     function createConsumedAuthorityRegistry(policyContext = null) {
@@ -186,7 +186,7 @@
                 const record = consumedRegistryRecords.get(registry);
                 return typeof opaqueToken === 'string' && opaqueToken.length > 0 && record?.tokens.has(opaqueToken) === true;
             },
-            diagnostic() {
+            snapshot() {
                 const record = consumedRegistryRecords.get(registry);
                 return Object.freeze({ consumedCount: record?.tokens.size || 0, generation: record?.generation || 0, reused: record?.reused || 0 });
             }
@@ -195,7 +195,7 @@
         return registry;
     }
 
-    // CQ-42H4. A possible next generation, made from the claimed grant of the latest recovery request. It changes nothing by itself
+    // A possible next generation, made from the claimed grant of the latest recovery request. It changes nothing by itself
     // and serves one authorization. Only has() is offered: what the next generation would refuse.
     function prepareReplayGeneration({ grant, currentBinding, consumedRegistry } = {}) {
         const record = requestGrantRecords.get(grant), registry = consumedRegistryRecords.get(consumedRegistry);
@@ -235,8 +235,8 @@
         if (registry.tokens.has(record.opaqueToken)) registry.reused++;
         registry.tokens.set(record.opaqueToken, Object.freeze({ generation: target, recovery: record.kind === 'REANCHOR' }));
         const grant = Object.freeze({
-            diagnostic() { return Object.freeze({ authorizedKind: record.kind, state: requestGrantRecords.get(grant)?.claimed ? 'CLAIMED' : 'AUTHORIZED' }); },
-            toJSON() { return this.diagnostic(); }
+            snapshot() { return Object.freeze({ authorizedKind: record.kind, state: requestGrantRecords.get(grant)?.claimed ? 'CLAIMED' : 'AUTHORIZED' }); },
+            toJSON() { return this.snapshot(); }
         });
         const granted = { kind: record.kind, opaqueToken: record.opaqueToken, claimed: false,
             policyContext: record.policyContext, binding: record.binding, registry, generationSpent: false };
@@ -324,10 +324,10 @@
         return 'LONG';
     }
 
-    function evaluateForegroundRetainedDiagnosticEligibility(facts = {}) {
+    function evaluateForegroundRetainedEligibility(facts = {}) {
         const required = ['armed', 'captured', 'hiddenObserved', 'visibleObserved', 'bindingCurrent',
             'ownershipCurrent', 'capabilityAllowed', 'documentVisible', 'noAd', 'noSeek', 'noNavigation',
-            'noReadRequest', 'noReanchorRequest', 'noDiagnosticConflict', 'noDiagnosticRequest',
+            'noReadRequest', 'noReanchorRequest', 'noConflict', 'noRequest',
             'controlStopped', 'tokenAvailable', 'contextAvailable'];
         if (facts.terminal === true || facts.requestCount !== 0) return Object.freeze({ allowed: false, reason: 'ALREADY_CONSUMED' });
         if (required.some((name) => facts[name] !== true)) {
@@ -408,7 +408,7 @@
             // Initial paused media holds the original unused bootstrap, not a saved SEQUENTIAL/grant.
             // MEDIA_PLAY only permits fresh readiness revalidation; authorization remains separate.
             if (['MEDIA_PAUSE', 'MEDIA_PLAY'].includes(event) && facts.initialBootstrap === true) return noOp(state);
-            // CQ-44B. The first request was sent and is drained. Nothing can start before its answer brought an unused authority.
+            // The first request was sent and is drained. Nothing can start before its answer brought an unused authority.
             if (facts.awaitingRecovery === true) {
                 if (event === ReplayEvent.SEEK_STARTED) return result(createReplayState(ReplayPhase.REANCHORING), AuthorityAction.INVALIDATE_ACTIVE, PendingAction.CLEAR);
                 if (event === ReplayEvent.MEDIA_PAUSE) return result(createReplayState(ReplayPhase.SUSPENDED, SuspendedReason.MEDIA_PAUSED, ReplayPhase.REANCHORING), AuthorityAction.KEEP, PendingAction.CLEAR);
@@ -442,7 +442,7 @@
             if (event === ReplayEvent.REANCHOR_SUCCEEDED) return result(createReplayState(ReplayPhase.READING), AuthorityAction.ACCEPT_FRESH_SEQUENTIAL, PendingAction.RECLASSIFY);
             if (event === ReplayEvent.SEEK_STARTED || event === ReplayEvent.SEEK_COMPLETED) return result(state, AuthorityAction.INVALIDATE_ACTIVE, PendingAction.CLEAR);
             if (event === ReplayEvent.REANCHOR_FAILED) return stopped();
-            // CQ-42G P1+. Only an unsent reservation: a request that was sent keeps its own pause rule in the owner.
+            // Only an unsent reservation: a request that was sent keeps its own pause rule in the owner.
             if (event === ReplayEvent.MEDIA_PAUSE && (facts.unsentReservation === true || facts.awaitingRecovery === true)) {
                 return result(createReplayState(ReplayPhase.SUSPENDED, SuspendedReason.MEDIA_PAUSED, ReplayPhase.REANCHORING),
                     facts.unsentReservation === true ? AuthorityAction.RETAIN_ELIGIBLE_REANCHOR : AuthorityAction.KEEP, PendingAction.CLEAR);
@@ -537,11 +537,11 @@
         AuthorityKind, AuthorityState, ReplayPhase, SuspendedReason, CapabilityState, CapabilityName,
         ReplayEvent, AuthorityAction, PendingAction, RequestIntent, TransitionFailure, ShadowMismatch,
         PATH_DEPENDENCIES, createAuthorityBinding, isAuthorityBinding, authorityBindingsEqual,
-        createReplayAuthority, transitionAuthority, invalidateAuthority, authorityDiagnostic,
+        createReplayAuthority, transitionAuthority, invalidateAuthority, authoritySnapshot,
         createOwnerPolicyContext, invalidateOwnerPolicyContext, isOwnerPolicyContextCurrent,
         createConsumedAuthorityRegistry, prepareReplayGeneration, authorizeAuthorityRequest, inspectAuthorityRequestEligibility, claimAuthorityRequestGrant,
         createCapabilitySnapshot, canUseCapabilityPath, classifyForegroundHiddenDurationMs,
-        evaluateForegroundRetainedDiagnosticEligibility,
+        evaluateForegroundRetainedEligibility,
         evaluateForegroundRecoveryEligibility,
         createReplayState, reduceReplayControlState, evaluateInitialReplayAlignment,
         retainSequentialAuthorityForMediaPause, createShadowController

@@ -196,7 +196,6 @@ function rebuildPng(bytes, body) {
     return out;
 }
 
-
 // The position is the bit in the segment record of a JPEG file.
 const jpegSegments = ['JFIF', 'EXIF', 'ICC', 'ADOBE', 'DQT', 'DHT', 'DRI', 'SOF0', 'SOF2', 'SOS', 'EOI', 'COM', 'APP', 'SOF', 'OTHER'];
 const jpegScanLimit = 64;
@@ -385,11 +384,6 @@ function declaredType(response) {
 
 // Names the colour form of a PNG header, so that a refused one can be told apart.
 const pngColors = { 0: ['GRAY', [1, 2, 4, 8, 16]], 2: ['RGB', [8, 16]], 3: ['PALETTE', [1, 2, 4, 8]], 4: ['GRAY_ALPHA', [8, 16]], 6: ['RGBA', [8, 16]] };
-function colorForm({ type, color, depth, chunks }) {
-    if (type !== 'PNG') return 'NONE';
-    const [name, depths] = pngColors[color] ?? ['', []];
-    return !depths.includes(depth) ? 'COLOR_INVALID' : `COLOR_${name}_${depth}` + (chunks >>> chunkNames.indexOf('tRNS') & 1 ? '_TRNS' : '');
-}
 const colorForms = ['COLOR_INVALID', ...Object.values(pngColors).flatMap(([name, depths]) => depths.flatMap(depth => [`COLOR_${name}_${depth}`, `COLOR_${name}_${depth}_TRNS`]))];
 
 // Names the real format. Formats other than PNG and JPEG are never decoded.
@@ -476,12 +470,10 @@ async function readBody(response, url, attempt) {
 }
 
 // `retention` is one pool for both kinds, or one for each kind. `net` may replace the network limits. Every other limit is fixed.
-// Instantiate once per exact Document. The isolated runner injects only fake
-// adapters and the original P3-B private lookup. No adapter is auto-discovered.
-// inspect must be supplied by the existing private owner/presentation boundary.
+// One for each Document. `inspect` comes from the owner of the comments: it tells at every step whether the image is still wanted.
 function createImageHelper(document, dependencies) {
     const { getImageCandidate, inspect, transport, now, setDeadline, clearDeadline,
-        makeAbortController, createObjectURL, revokeObjectURL, decode, attach, diagnose, observe, spend, freed, retention = limits, net = network } = dependencies;
+        makeAbortController, createObjectURL, revokeObjectURL, decode, attach, observe, spend, freed, retention = limits, net = network } = dependencies;
     const starts = [];
     const longest = Math.max(...net.windows.map(([span]) => span));
     const started = Symbol('imageAttemptStarted');
@@ -491,9 +483,8 @@ function createImageHelper(document, dependencies) {
     const shared = { resources: 0, bytes: 0, flying: 0, limit: retention };
     const pools = retention.AVATAR ? { AVATAR: { ...shared, limit: retention.AVATAR }, CUSTOM_EMOJI: { ...shared, limit: retention.CUSTOM_EMOJI } }
         : { AVATAR: shared, CUSTOM_EMOJI: shared };
-    const pooled = name => [...new Set(Object.values(pools))].reduce((sum, pool) => sum + pool[name], 0);
     // `charged` is what counts against the limit. Without a proven end it is the whole reservation.
-    const used = { total: 0, charged: 0, delivered: 0, peakFlying: 0, peaks: net.windows.map(() => 0) };
+    const used = { total: 0, charged: 0 };
 
     function time() {
         let value;
@@ -503,12 +494,9 @@ function createImageHelper(document, dependencies) {
         previousTime = value;
         return value;
     }
-    function note(code) {
-        try { diagnose?.(code); } catch { /* Image diagnostics are optional. */ }
-    }
-    // Fixed words and bounded numbers only.
-    function see(record, step, detail, a = 0, b = 0) {
-        try { observe?.(record, step, detail, a, b); } catch { /* Image diagnostics are optional. */ }
+    // Two facts for the owner of the image: the status of the answer and the size of the file.
+    function see(record, step, value) {
+        try { observe?.(record, step, value); } catch { /* Nothing here depends on it. */ }
     }
     function admission(record, kind) {
         if (!record || (kind !== 'AVATAR' && kind !== 'CUSTOM_EMOJI')) return null;
@@ -526,7 +514,6 @@ function createImageHelper(document, dependencies) {
         }
     }
     function reject(code) {
-        note(code);
         return Object.freeze({ done: Promise.resolve(code), invalidate() {}, present() { return false; } });
     }
     // The first reason that prevents a request now. It reserves and spends nothing.
@@ -535,7 +522,6 @@ function createImageHelper(document, dependencies) {
         if (Object.hasOwn(record, started)) return 'SPENT';
         return capacity(kind).code;
     }
-    const within = (at, span) => { let n = 0; for (let i = starts.length - 1; i >= 0 && at - starts[i] <= span; i--) n++; return n; };
     // The limits alone, for any image of this kind. `wait` is the time until a full window has room again.
     function capacity(kind) {
         const no = (code, wait = 0) => ({ code, wait });
@@ -576,13 +562,11 @@ function createImageHelper(document, dependencies) {
             if (overdue !== undefined) { try { clearDeadline(overdue); } catch { /* It does nothing any more. */ } }
             flights.delete(attempt);
             pool.flying--;
-            used.delivered += attempt.delivered;
             if (attempt.sent) used.charged += attempt.complete ? attempt.delivered : Math.max(limits.bodyBytes, attempt.delivered);
             try { freed?.(); } catch { /* The place is free in any case. */ }
         }
         flights.add(attempt);
         pool.flying++;
-        used.peakFlying = Math.max(used.peakFlying, flights.size);
 
         function matchesCurrent() {
             const current = admission(record, kind);
@@ -592,7 +576,6 @@ function createImageHelper(document, dependencies) {
             if (complete) return;
             complete = true;
             settle(code);
-            note(code);
         }
         function dispose() {
             if (!resource) return;
@@ -600,11 +583,10 @@ function createImageHelper(document, dependencies) {
             resource = null;
             if (url !== null) {
                 // Retain the charge if the underlying release throws.
-                try { revokeObjectURL(url); } catch { note('RELEASE_UNKNOWN'); see(record, 'RELEASED', 'RELEASE_UNKNOWN', pooled('resources')); return; }
+                try { revokeObjectURL(url); } catch { return; }
             }
             pool.resources--;
             pool.bytes -= size;
-            if (url !== null) see(record, 'RELEASED', 'RELEASE_OK', pooled('resources'));
         }
         function invalidate(code = 'STALE') {
             if (!attempt.valid) return;
@@ -613,7 +595,7 @@ function createImageHelper(document, dependencies) {
             attempt.cancelRead?.();
             dispose();
             completeOnce(code);
-            if (!released && overdue === undefined) { try { overdue = setDeadline(() => { note('OVERDUE'); release(); }, limits.deadline); } catch { /* The end itself still frees it. */ } }
+            if (!released && overdue === undefined) { try { overdue = setDeadline(() => { release(); }, limits.deadline); } catch { /* The end itself still frees it. */ } }
         }
         function currentBeforeDeadline() {
             if (!attempt.valid) return false;
@@ -639,7 +621,7 @@ function createImageHelper(document, dependencies) {
                 if (attach(record, resource.url) === true) return attempt.valid;
             } catch { /* Keep image-only fallback. */ }
             invalidate('ATTACH_FAILED');
-            note('ATTACH_FAILED');
+
             return false;
         }
 
@@ -649,8 +631,8 @@ function createImageHelper(document, dependencies) {
             const { url } = resource;
             resource.url = null;
             // An unclear release ends this image. Its charge stays.
-            try { revokeObjectURL(url); } catch { resource = null; note('RELEASE_UNKNOWN'); see(record, 'RELEASED', 'RELEASE_UNKNOWN', pooled('resources')); invalidate(); return false; }
-            see(record, 'RELEASED', 'RELEASE_PARKED', pooled('resources'));
+            try { revokeObjectURL(url); } catch { resource = null; invalidate(); return false; }
+
             return true;
         }
         // A new URL for the parked data. It asks nothing of the network and grants nothing.
@@ -678,8 +660,6 @@ function createImageHelper(document, dependencies) {
                 starts.push(dispatchAt);
                 attempt.sent = true;
                 used.total++;
-                net.windows.forEach(([span], i) => { used.peaks[i] = Math.max(used.peaks[i], within(dispatchAt, span)); });
-                see(record, 'FETCH_STARTED', 'NONE');
                 let response;
                 try {
                     // The opaque first argument is not a Fetch RequestInfo.
@@ -692,8 +672,7 @@ function createImageHelper(document, dependencies) {
                 }
                 let status = 0;
                 try { status = Number.isSafeInteger(response.status) ? response.status : 0; } catch { /* Keep zero. */ }
-                see(record, 'RESPONSE_RECEIVED', responseProblem(response, bound.url) || 'RESPONSE_OK', status, (time() ?? startAt) - startAt);
-                see(record, 'FORMAT', 'DECLARED_' + declaredType(response));
+                see(record, 'RESPONSE_RECEIVED', status);
                 // A late response is still locally disposed by readBody.
                 currentBeforeDeadline();
                 const result = await readBody(response, bound.url, attempt);
@@ -706,21 +685,14 @@ function createImageHelper(document, dependencies) {
                 // The declared type, the real type and the kind must agree.
                 if (body.detail.endsWith('_ACCEPTED') && !acceptedTypes[kind].includes(body.type)) body.detail = 'JPEG_KIND';
                 else if (body.detail.endsWith('_ACCEPTED') && body.type !== result.declared) body.detail = 'FORMAT_MISMATCH';
-                see(record, 'BYTES', 'NONE', result.bytes.length);
-                see(record, 'FORMAT', body.detail);
-                if (body.chunks) {
-                    see(record, 'COLOR', colorForm(body), body.color, body.depth);
-                    see(record, 'CHUNKS', (body.type === 'JPEG' ? 'SEGMENTS_' : 'CHUNKS_') + (body.complete ? 'COMPLETE' : 'PARTIAL'), body.chunks, body.refused);
-                }
+                see(record, 'BYTES', result.bytes.length);
                 // Seen only in emoji files. From here on only the checked copy is used, or nothing.
                 const rebuilt = kind === 'CUSTOM_EMOJI' && !result.problem && result.declared === 'PNG' ? rebuildPng(result.bytes, body) : null;
                 if (rebuilt) {
-                    see(record, 'REBUILD', rebuilt.detail, rebuilt.removed, rebuilt.dropped);
                     result.bytes = rebuilt.bytes;
-                    if (rebuilt.body) { body = rebuilt.body; see(record, 'FORMAT', body.detail); }
+                    if (rebuilt.body) body = rebuilt.body;
                     if (!result.bytes) { invalidate('FORMAT'); return; }
                 }
-                see(record, 'DIMENSIONS', body.width ? 'NONE' : 'UNKNOWN', Math.min(body.width, 1e7), Math.min(body.height, 1e7));
                 if (result.problem || !body.detail.endsWith('_ACCEPTED')) {
                     invalidate('FORMAT');
                     return;
@@ -742,7 +714,7 @@ function createImageHelper(document, dependencies) {
                 // A synchronous adapter invalidation might have already released the reserve.
                 if (!resource) {
                     try { revokeObjectURL(localUrl); } catch {
-                        pool.resources++; pool.bytes += size; note('RELEASE_UNKNOWN');
+                        pool.resources++; pool.bytes += size;
                     }
                     return;
                 }
@@ -751,7 +723,6 @@ function createImageHelper(document, dependencies) {
                 let decoded;
                 try { decoded = await decode(localUrl, controller.signal, body, record); } catch { decoded = false; }
                 if (!currentBeforeDeadline()) return;
-                see(record, 'DECODE', decoded === true ? 'DECODE_OK' : 'DECODE_FAILED', 0, (time() ?? startAt) - startAt);
                 if (decoded !== true) {
                     invalidate('DECODE');
                     return;
@@ -772,10 +743,7 @@ function createImageHelper(document, dependencies) {
         return Object.freeze({ done, invalidate: () => invalidate(), present, park, renew });
     }
 
-    return Object.freeze({ start, refusal, capacity, state: () => Object.freeze({ occupied: flights.size > 0,
-        retained: pooled('resources'), retainedBytes: pooled('bytes'), trackedStarts: starts.length }),
-    usage: () => Object.freeze({ ...used, peaks: [...used.peaks], flying: flights.size, reserved: flights.size * limits.bodyBytes,
-        kept: Object.fromEntries(Object.entries(pools).map(([kind, pool]) => [kind, { images: pool.resources, bytes: pool.bytes }])) }) });
+    return Object.freeze({ start, refusal, capacity, usage: () => Object.freeze({ flying: flights.size }) });
 }
 
-module.exports = {createImageHelper, chunkNames, limits};
+module.exports = Object.freeze({ createImageHelper, limits });

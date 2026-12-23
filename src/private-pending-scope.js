@@ -2,7 +2,7 @@
 
 (function () {
 // Dormant extension-private composition. Dependencies are the actual existing
-// pending-selection, scheduler-runtime and diagnostic-scope-core implementations.
+// pending-selection, scheduler-runtime and evidence-scope-core implementations.
 // No browser listener, public ACK parser or renderer teardown is registered here.
 function createPrivatePendingScope({ document, route, targetId, lifecycle, revision,
     pending, scopeCore, createRuntime, runtimeOptions, runtimeGenerations = false, readRuntimeCoverage,
@@ -26,7 +26,7 @@ function createPrivatePendingScope({ document, route, targetId, lifecycle, revis
     let productDepth = 0, productTerminal = false, draining = false, resuming = false, mutationUnknown = false, receiving = false;
     const productMutationFence = Object.freeze({
         // Immutable original producer choice, established before createRuntime.
-        // This is not terminal-time activation or diagnostic participation.
+        // This is not terminal-time activation or a part of the evidence.
         participates: () => original.terminalPath === 'DEFERRED_PRIVATE',
         enter() { if (!Number.isSafeInteger(++productDepth)) mutationUnknown = true; },
         leave() {
@@ -87,12 +87,12 @@ function createPrivatePendingScope({ document, route, targetId, lifecycle, revis
 
     function matching(items, binding) { return items.filter(item => pending.samePendingOwner(item.pendingOwner, binding)); }
     function scopeEvent(record, kind) {
-        scopes.receive({ diagnosticScopeEpoch: record.epoch, pageLifecycleGeneration: original.lifecycle,
-            diagnosticSequence: ++record.sequence, diagnosticTerminal: kind === 'TERMINAL', kind });
+        scopes.receive({ scopeEpoch: record.epoch, pageLifecycleGeneration: original.lifecycle,
+            eventSequence: ++record.sequence, eventTerminal: kind === 'TERMINAL', kind });
     }
-    let devIssueAttempted=false,devIssuanceClosed=false,devBinding=null,devZero=null;
-    const devReceipts=new WeakMap();
-    // CQ-42H4. The two registries hold the unfinished scopes, at most 64. A scope leaves them only with its own completion proof:
+    let issueAttempted=false,issuanceClosed=false,scopeBinding=null,provenZero=null;
+    const zeroReceipts=new WeakMap();
+    // The two registries hold the unfinished scopes, at most 64. A scope leaves them only with its own completion proof:
     // terminal, its removal verified, no work left, its accounting sealed by a certificate, and outside the archive that the
     // retirement reads. Its handle and token are unknown from then on, so nothing can run on it again. Unproven scopes stay.
     function releaseSettled() {
@@ -109,9 +109,9 @@ function createPrivatePendingScope({ document, route, targetId, lifecycle, revis
         }
     }
     function open() {
-        if(devIssuanceClosed)return null;
+        if(issuanceClosed)return null;
         releaseSettled();
-        devIssueAttempted=true;
+        issueAttempted=true;
         if (arguments.length || !connected || current || records.size >= 64) { collectorFault = true; return null; }
         const binding = pending.clonePendingOwner({ document: original.documentId, target: original.targetId,
             lifecycle: original.lifecycle, revision: original.revision, stream: ++stream });
@@ -322,7 +322,7 @@ function createPrivatePendingScope({ document, route, targetId, lifecycle, revis
         const {record} = operation;
         let before;
         try { before = presentationSnapshot(record); }
-        catch (_) { /* Missing diagnostic evidence does not veto physical cleanup. */ }
+        catch (_) { /* Missing evidence does not veto physical cleanup. */ }
         let result;
         presentationApplying = operation;
         try { result = runtime.removePendingOwner(record.binding); }
@@ -385,21 +385,21 @@ function createPrivatePendingScope({ document, route, targetId, lifecycle, revis
         });
     }
     const view = Object.freeze({
-        devSealNeverIssued(identity,life,read) {
-            if(devZero)return devReceipts.get(devZero)?.identity===identity?devZero:null;
-            if(!connected||!identity||identity.binding!==devBinding||identity.document!==original.document||
-                life.owner!==identity.owner||life.binding!==devBinding||life.document!==original.document||
+        sealNeverIssued(identity,life,read) {
+            if(provenZero)return zeroReceipts.get(provenZero)?.identity===identity?provenZero:null;
+            if(!connected||!identity||identity.binding!==scopeBinding||identity.document!==original.document||
+                life.owner!==identity.owner||life.binding!==scopeBinding||life.document!==original.document||
                 life.phase!=='TERMINAL'||!life.terminalFinalized||life.inFlight||life.delivering||life.pendingFault||
                 life.pendingDelivery||life.terminalizing||life.bootstrapPending||life.readTimerPending||life.deadlinePending||
-                devIssueAttempted||scopes!==null||records.size||operations.size||current||applying||collectorFault||
+                issueAttempted||scopes!==null||records.size||operations.size||current||applying||collectorFault||
                 productDepth||draining||resuming||receiving||mutationUnknown||!runtime.mutationQuiescent()||
                 read.state==='FAULTED'||read.executing||!read.counts||
                 Object.entries(read.counts).some(([k,n])=>n!==(k==='SOURCE_CALLBACK'?1:0)))return null;
-            devIssuanceClosed=true;
-            devZero=Object.freeze({});devReceipts.set(devZero,Object.freeze({identity,kind:'NEVER_ISSUED_TERMINAL'}));
-            return devZero;
+            issuanceClosed=true;
+            provenZero=Object.freeze({});zeroReceipts.set(provenZero,Object.freeze({identity,kind:'NEVER_ISSUED_TERMINAL'}));
+            return provenZero;
         },
-        devRecognizeZero:r=>devReceipts.get(r)||null,
+        recognizeZero:r=>zeroReceipts.get(r)||null,
         open, retire, remove, terminal, status, lease, resolveLease,
         productLease, resolveProductLease, connectLifetime, requestTerminal, drainTerminalRemovals,
         presentationWorkAllowed, withProductReceiver, withPresentationCleanup, presentationCleanupStatus });
@@ -408,7 +408,7 @@ function createPrivatePendingScope({ document, route, targetId, lifecycle, revis
             if (connected || !binding || binding.document !== original.document || binding.targetId !== original.targetId ||
                 binding.lifecycle !== original.lifecycle || binding.revision !== original.revision ||
                 !browserRoute || browserRoute.documentId !== original.documentId || browserRoute.tabId !== original.tabId || browserRoute.frameId !== 0) return null;
-            devBinding=binding; connected = true; return view;
+            scopeBinding=binding; connected = true; return view;
         },
         presentation: Object.freeze({
             enqueue(handle, payload, options) {

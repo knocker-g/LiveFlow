@@ -1,6 +1,6 @@
 'use strict';
 
-// Dormant diagnostic lifetime only. Never authorizes or cancels Product work.
+// The lifetime of the evidence. It never authorizes or cancels work.
 function createPrivateLifetime({ collector, ownerPort, pendingView }) {
     if (typeof collector?.connectLifetime !== 'function' || typeof ownerPort?.readLifetime !== 'function' ||
         typeof pendingView?.connectLifetime !== 'function') return null;

@@ -1,14 +1,9 @@
 'use strict';
-// Isolated DEV admission domain. Never imports/recognizes Native admission samples.
-// Sender transport and DATA receipts are separate from PAGE_OBSERVED video semantics.
-const {captureNativeAccess}=require('./native-facts.js');
+// The Worker side of the read authority: who may connect, which operation may run, and which ledger entry it uses.
 const {validateEnvelope}=require('./bootstrap-contract.js');
 const {createBootstrapCourier}=require('./bootstrap-coordinator.js');
-// Same strict URL predicate as production-content.js:22; not an authority oracle.
-function targetFromURL(raw){try{const u=new URL(raw);if(u.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(u.hostname)||u.port||u.username||u.password)return null;if(u.pathname==='/watch'){const v=u.searchParams.getAll('v');return v.length===1&&v[0]?v[0]:null;}const m=/^\/live\/([^/]+)$/.exec(u.pathname);return m?decodeURIComponent(m[1]):null;}catch{return null;}}
-const candidates=new WeakMap(),tickets=new WeakMap(),samples=new WeakMap(),dataReceipts=new WeakMap();
-const installedWorkers=new WeakSet(),contentChannels=new WeakMap();
-let generation=0;
+const dataReceipts=new WeakMap();
+const installedWorkers=new WeakSet();
 function inspectSender(sender,extensionId){
  try{const route={tabId:sender.tab.id,frameId:sender.frameId,documentId:sender.documentId};
   const u=new URL(sender.url);if(sender.id!==extensionId||route.frameId!==0||u.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(u.hostname)||u.port||u.username||u.password)return null;
@@ -16,38 +11,13 @@ function inspectSender(sender,extensionId){
   return c.valid?Object.freeze(c.value.route):null;
  }catch{return null;}
 }
-function observe(realm,route,snapshot){
- let reason='SOURCE_OBSERVATION_UNKNOWN';
- try{const n=captureNativeAccess(realm),d=realm.document,targetId=targetFromURL(n.url(d));if(snapshot)snapshot.target=targetId; if(!targetId)return {state:'NONWATCH'};
-  function one(receiver,selector,top=false){
-   const list=top?n.queryDocument(receiver,selector):n.query(receiver,selector);
-   const count=n.length(list), isVideo=selector.startsWith('video');
-   if(snapshot&&!isVideo){
-    // Native queries synchronously enumerate descendants of the Document or its
-    // just-selected Watch. Multiple matches are connected to this Document at query time.
-    snapshot[top?'watch':'player']=count===0?'ZERO':count===1?'ONE':'MULTIPLE_SAME_DOCUMENT_CONNECTED';
-   }
-   if(count!==1){reason=top?'WATCH_NOT_UNIQUE':isVideo?'VIDEO_NOT_UNIQUE':'PLAYER_NOT_UNIQUE';throw Error('AMBIGUOUS');}
-   return n.item(list,0);
-  }
-  const watch=one(d,'ytd-watch-flexy',true),player=one(watch,'#movie_player, .html5-video-player'),video=one(player,'video.html5-main-video, video');
-  for(const [x,parent]of [[watch,d],[player,watch],[video,player]])if(n.connected(x)!==true||n.ownerDocument(x)!==d||!n.contains(parent,x)){reason='OWNERSHIP';throw Error('OWNERSHIP');}
-  if(n.closest(player,'ytd-miniplayer')||n.closest(video,'ytd-miniplayer')){reason='MINIPLAYER';throw Error('MINIPLAYER');}
-  const ad=n.hasClass(player,'ad-showing')||n.hasClass(player,'ad-interrupting'),ready=n.readyState(video)>=2&&!n.ended(video);
-  if(snapshot)snapshot.readiness=ad?'AD_WAIT':!ready?'MEDIA_NOT_READY':'MEDIA_READY';
-  const value={document:d,watch,player,video,targetId,route,native:n,visible:!n.hidden(d),ready,adActive:ad,seeking:n.seeking(video),paused:n.paused(video),position:n.position(video),rate:n.rate(video)};
-  return {state:ad||!ready?'WAIT':'READY',value};
- }catch{return {state:'UNKNOWN',reason};}
-}
-function current(c){const v=candidates.get(c);if(!v||!v.live||v.realm.document!==v.document)return false;const s=observe(v.realm,v.route);return ['READY','WAIT'].includes(s.state)&&['document','watch','player','video','targetId'].every(k=>s.value[k]===v[k]);}
-function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,settle,now,predecessorTarget,recoveredReplay,isDiscoveryParent=()=>false,isDiscoveryChild=()=>false,discoveryChildRequest=false,postCurrent=null,observeCleanDenial=null,requiredReplay=false,cleanParentRequest=false,cleanChildCurrent=null,report=()=>{},scope={}}){
+function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,settle,now,predecessorTarget,recoveredReplay,isDiscoveryParent=()=>false,isDiscoveryChild=()=>false,discoveryChildRequest=false,postCurrent=null,observeCleanDenial=null,requiredReplay=false,cleanParentRequest=false,cleanChildCurrent=null}){
  const route=inspectSender(channel?.sender,api?.runtime?.id);if(!route||channel.name!=='lf-d-secure-data-v1'||!/^[a-f0-9]{32}$/.test(operationId))return null;
- let used=false,answer=null,sawEnvelope=false,verdict=null,completedAt=null,barAbsent=false,mainInvoked=false,dispatchExcluded=false,excludedAfterPermit=false;
- report('D_DATA','PASS','DATA_ROUTE_VERIFIED',scope);
- const privateChannel={sender:channel.sender,onDisconnect:channel.onDisconnect,postMessage(packet){sawEnvelope=true;const c=validateEnvelope(packet);
-  if(!c.valid||packet.operationId!==operationId||!['tabId','frameId','documentId'].every(k=>packet.route[k]===route[k])){report('BOOTSTRAP','DENIED_POLICY','DATA_ROUTE_MISMATCH',scope);return;}
-  if(packet.result.status!=='OK'){const {code}=c.value.result;report('BOOTSTRAP',code==='SOURCE_NOT_READY'?'WAIT_EXPECTED':code==='INJECTION_FAILED'||code==='EXTRACTION_EXCEPTION'?'ERROR_UNEXPECTED':'DENIED_POLICY',code,scope);answer=Object.freeze(c.value.result);return;}
-  report('BOOTSTRAP','PASS','NONE',scope);answer=Object.freeze(c.value.result);dataReceipts.set(answer,{operationId,route});}};
+ let used=false,answer=null,verdict=null,completedAt=null,barAbsent=false,mainInvoked=false,dispatchExcluded=false,excludedAfterPermit=false;
+ const privateChannel={sender:channel.sender,onDisconnect:channel.onDisconnect,postMessage(packet){const c=validateEnvelope(packet);
+  if(!c.valid||packet.operationId!==operationId||!['tabId','frameId','documentId'].every(k=>packet.route[k]===route[k])){return;}
+  if(packet.result.status!=='OK'){answer=Object.freeze(c.value.result);return;}
+  answer=Object.freeze(c.value.result);dataReceipts.set(answer,{operationId,route});}};
  const scripting={async executeScript(request){
   if(dispatchExcluded)throw Error('DATA dispatch excluded');
   if(cleanChildCurrent&&!(await cleanChildCurrent('RESERVED'))||postCurrent&&!postCurrent()){excludedAfterPermit=true;throw Error('DATA dispatch excluded');}
@@ -56,13 +26,10 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   completedAt=now();
   return results;
  }};
- const courier=createBootstrapCourier({scripting,extensionId:api.runtime.id,channel:privateChannel,operationId,noteConversationBarAbsence:()=>{barAbsent=true;},trace:(stage,outcome,why)=>report(stage,outcome,why,scope),
-  async consumePermit(){if(used)return false;used=true;try{verdict=await reserve({kind:'DATA_ONLY',operationId,sourceId,targetId,route},(stage,outcome,why)=>report(stage,outcome,why,scope));
-   if(verdict!=='COMMITTED')report('ACCOUNTING',verdict==='UNKNOWN_DENY'?'UNKNOWN':verdict==='DATA_SLOT_BUSY'||verdict==='DATA_CADENCE_WAIT'?'WAIT_EXPECTED':'DENIED_POLICY',verdict,scope);
-   if(verdict==='COMMITTED')report('DATA_STORE','PASS','DATA_COMMITTED',scope);
-    return verdict==='COMMITTED';}catch{report('ACCOUNTING','ERROR_UNEXPECTED','DATA_RESERVE_EXCEPTION',scope);return false;}}});
- return Object.freeze({async run(){report('BOOTSTRAP','STARTED','NONE',scope);const outcome=await courier.dispatch();
-  if(!sawEnvelope&&!answer)report('BOOTSTRAP','UNKNOWN',outcome.status,scope);
+ const courier=createBootstrapCourier({scripting,extensionId:api.runtime.id,channel:privateChannel,operationId,noteConversationBarAbsence:()=>{barAbsent=true;},
+  async consumePermit(){if(used)return false;used=true;try{verdict=await reserve({kind:'DATA_ONLY',operationId,sourceId,targetId,route});
+    return verdict==='COMMITTED';}catch{return false;}}});
+ return Object.freeze({async run(){const outcome=await courier.dispatch();
   if(verdict==='DATA_SLOT_BUSY'||verdict==='DATA_CADENCE_WAIT')return {waiting:verdict};
   if(verdict==='CANCELLED_AFTER_RESERVE'||verdict==='COMMITTED'&&excludedAfterPermit){
    // The original one-use Courier has returned without a permit.
@@ -70,13 +37,13 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
    if(mainInvoked)return {result:null};
    const terminalAt=now();
    if(await settle({route,operationId,result:'DENIED',completedAt:terminalAt})!=='COMMITTED'){
-    report('DATA_STORE','UNKNOWN','DATA_SETTLEMENT_UNKNOWN',scope);return {result:null};
+    return {result:null};
    }
-   report('DATA_STORE','PASS','DATA_LOCAL_SETTLED',scope);return {result:null};
+   return {result:null};
   }
   if(verdict!=='COMMITTED')return {result:answer};
   if(completedAt===null){
-   report('DATA_STORE','UNKNOWN','DATA_SETTLEMENT_UNKNOWN',scope);return {result:null};
+   return {result:null};
   }
   const qualified=(!discoveryChildRequest||isDiscoveryChild()&&answer?.mode==='replay')&&answer?.status==='OK'&&answer.targetId===targetId&&(!requiredReplay&&answer.mode==='live'||answer.mode==='replay'&&(sourceId===operationId||(requiredReplay?cleanChildCurrent&&await cleanChildCurrent('RESERVED'):recoveredReplay()||isDiscoveryChild())));
   const previous=predecessorTarget();
@@ -87,9 +54,8 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   const state=qualified?'READY':lag?'PREDECESSOR_TARGET_LAG':absence?'SOURCE_DISCOVERY_ABSENCE':
    answer?.stage==='MAIN'&&answer.code==='SOURCE_NOT_READY'?'SOURCE_NOT_READY':'DENIED';
   if(await settle({route,operationId,result:state,completedAt})!=='COMMITTED'){
-   report('DATA_STORE','UNKNOWN','DATA_SETTLEMENT_UNKNOWN',scope);return {result:null};
+   return {result:null};
   }
-  report('DATA_STORE','PASS','DATA_LOCAL_SETTLED',scope);
   if(cleanAbsence&&state==='DENIED')observeCleanDenial?.();
   return absence?{disposition:'SOURCE_DISCOVERY_ABSENCE'}:lag?{disposition:'PREDECESSOR_TARGET_LAG'}:{result:requiredReplay&&!qualified&&!(cleanParentRequest&&state==='SOURCE_NOT_READY')?null:answer,qualified,settledState:state};},route});
 }
@@ -134,7 +100,7 @@ function createDataWaitQueue(store, host) {
         let row = queue.get(port);
         if (row && (row.operationId !== operationId || row.sourceId !== sourceId || row.targetId !== targetId)) return null;
         if (!row) {
-            row = {port, operationId, sourceId, targetId, cleanOnly, scope: {}, waiting: false, notified: false};
+            row = {port, operationId, sourceId, targetId, cleanOnly, waiting: false, notified: false};
             queue.set(port, row);
         }
         row.waiting = false;
@@ -157,7 +123,7 @@ function createDataWaitQueue(store, host) {
     }
     return {begin, end, remove, wake, hasOther:port=>[...queue.values()].some(row=>row.port!==port&&!row.cleanOnly)};
 }
-function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report=()=>{}){
+function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
  if(installedWorkers.has(api))return false;installedWorkers.add(api);
  const makeVerifier=purpose=>{try{
   const {incarnation}=accountingStore.transportBinding();
@@ -262,38 +228,34 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
  api.runtime.onConnect.addListener(port=>{
   const readOnly=port.name==='lf-d-secure-r6-read-v1';
   if(!readOnly&&port.name!=='lf-d-secure-data-v1')return;
-  const route=inspectSender(port.sender,api.runtime.id);if(!route){report('ROUTE_VALIDATE','DENIED_POLICY','SENDER_DENIED');port.disconnect();return;}
-  report('ROUTE_VALIDATE','PASS','NONE',port);
+  const route=inspectSender(port.sender,api.runtime.id);if(!route){port.disconnect();return;}
   if(!readOnly)ports.add(port);let challenge=null,closureAttempt=null,handoff=null,initialPending=null,cutoverSerial=null,closed=false,pending=false,offered=null;const spent=new Map();let lastAdmitted=null,lagParent=null,inFlightLag=null,discoveryParent=null,inFlightDiscovery=null,inFlightDiscoveryInitial=null,postWitness=null,witnessInFlight=null,postParent=null,inFlightPost=null;port.onDisconnect.addListener(()=>{closed=true;ports.delete(port);if(foregroundWait===port)foregroundWait=null;dataQueue.remove(port);verifier?.close(port);liveVerifier?.close(port);closureVerifier?.close(port);handoffVerifier?.close(port);
   });
   port.onMessage.addListener(async request=>{
    if(readOnly){
     if(closed)return;
     if(request?.kind==='D_R6_START'){
-     const denied=reason=>report('R7_WORKER','DENIED_POLICY',reason,port);
-     report('R7_WORKER','STARTED','R7_START_RECEIVED',port);
      if(challenge||offered||Reflect.ownKeys(request).length!==3||!/^[a-f0-9]{32}$/.test(request.generation)||
-        !/^[a-f0-9]{32}$/.test(request.attempt))return denied('R7_START_INVALID');
+        !/^[a-f0-9]{32}$/.test(request.attempt))return;
      const current=()=>!closed&&!offered;
      const row={current,generation:request.generation,attempt:request.attempt};
      challenge=row;
      let durable;
      try{durable=await accountingStore.readTransport({route,generation:row.generation,current});}
-     catch{report('R7_WORKER','UNKNOWN','R7_WORKER_LOOKUP_EXCEPTION',port);return;}
-     if(challenge!==row||!current())return denied('R7_CHALLENGE_STALE');
-     if(!durable||typeof durable!=='object')return denied('R7_DURABLE_DENIED');
+     catch{return;}
+     if(challenge!==row||!current())return;
+     if(!durable||typeof durable!=='object')return;
      const suffix=durable.lastOperation.slice(row.generation.length+6);
      if(!durable.lastOperation.startsWith(row.generation+':READ:')||!/^[1-9][0-9]*$/.test(suffix)||
-        !Number.isSafeInteger(Number(suffix)))return denied('R7_DURABLE_SERIAL_DENIED');
+        !Number.isSafeInteger(Number(suffix)))return;
      row.policy=durable.policy;
      row.verifier=row.policy==='LIVE_READ'?liveVerifier:verifier;
      const offer=row.verifier?.issue({port,route,generation:row.generation,attempt:row.attempt,record:durable,current});
-     if(!offer)return denied('R7_CHALLENGE_DENIED');
+     if(!offer)return;
      row.offer=offer;row.lastOperation=durable.lastOperation;row.serial=Number(suffix);
      try{
       port.postMessage({kind:'D_R6_CHALLENGE',offer});
-      report('R7_WORKER','PASS','R7_CHALLENGE_SENT',port);
-     }catch{report('R7_WORKER','UNKNOWN','R7_CHALLENGE_SEND_UNKNOWN',port);}
+     }catch{}
      return;
     }
     if(request?.kind==='D_R6_PROOF'){
@@ -310,9 +272,6 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
      });
 
      const valid=committed&&row.current();
-     if(valid)report('R7_WORKER','PASS','R7_COMMIT_CONFIRMED',port);
-     else if(committed)report('R7_WORKER','DENIED_POLICY','R7_COMMIT_STALE',port);
-     else report('R7_WORKER','UNKNOWN','R7_COMMIT_NOT_CONFIRMED',port);
      if(valid){
       const o=row.offer;
       const shadow={mode:row.policy==='LIVE_READ'?'live':'replay',admitted:true,revoked:false,r6Binding:Object.freeze({policy:row.policy,epoch:o.expectedEpoch+1,id:o.newBinding,incarnation:o.incarnation})};
@@ -448,21 +407,16 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
       record.r6Binding=Object.freeze({policy,epoch:1,id:token.id,incarnation:token.incarnation});
       binding=token.id;
      }
-     try{report('CQ13',binding?'PASS':'UNKNOWN',binding?'ENROLL_OK':enrollment==='COMMITTED'?'ENROLL_CURRENT_LOST':observed.reason,record);}catch{}
-    }catch{try{report('CQ13','UNKNOWN','ENROLL_EXCEPTION',record);}catch{}}
+    }catch{}
     if(!closed)try{port.postMessage({kind:'D_R6_ENROLL_ACK',generation,route,policy,binding});}catch{}
     return;
    }
    if(request?.kind==='D_ACCOUNT'){
     if(closed||!accountingStore||!Number.isSafeInteger(request.requestId)||request.requestId<1||
      !/^[a-f0-9]{32}$/.test(request.generation)||typeof request.operation!=='string'||!request.operation.length||request.operation.length>256||
-     !['CLAIM','SETTLE','BEGIN','NO_EMISSION','UNKNOWN','READBACK','EXCLUDED_FETCH','INVOCATION'].includes(request.action)||Reflect.ownKeys(request).some(k=>!['kind','requestId','generation','operation','action','delay','mode','retainTerminal','localOnly','derived','background','predecessor','episode','epoch','binding'].includes(k))){report('ACCOUNTING','DENIED_POLICY','ACCOUNT_SCHEMA_DENIED',port);return;}
+     !['CLAIM','SETTLE','BEGIN','NO_EMISSION','UNKNOWN','READBACK','EXCLUDED_FETCH','INVOCATION'].includes(request.action)||Reflect.ownKeys(request).some(k=>!['kind','requestId','generation','operation','action','delay','mode','retainTerminal','localOnly','derived','background','predecessor','episode','epoch','binding'].includes(k))){return;}
     if(Object.hasOwn(request,'background')&&!(request.action==='CLAIM'&&request.mode==='live'&&request.background===true))return;
     if(Object.hasOwn(request,'retainTerminal')&&(request.action!=='SETTLE'||request.retainTerminal!==true))return;
-    const trace=readOnly&&lastAdmitted?.mode==='live'&&request.action==='SETTLE'?(reason,fault=false)=>{
-      try{report('CQ13',fault?'UNKNOWN':'PASS',reason,port);}catch{}
-    }:undefined;
-    trace?.('SETTLE_RX');
     let status='UNKNOWN_DENY';try{
      const generation=spent.get(request.generation);
      const serial=readOnly&&typeof request.operation==='string'&&request.operation.startsWith(request.generation+':READ:')
@@ -525,20 +479,11 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
      if(derived&&!(request.derived===true&&!localOnly&&normalLiveProof&&bound&&generation.admitted&&
         !liveRetiring&&startCurrentForSettlement()&&Number.isSafeInteger(request.delay)&&
         request.delay>=1000&&request.delay<=2147483647&&Reflect.ownKeys(request).length===10))throw Error('DENIED');
-     if(trace){
-       if(!bound)trace(!afterCutover?'SERIAL':'BINDING',true);
-       else if(!exact)trace('OPERATION',true);
-       else if(!recovery.beginCommitted)trace('BEGIN_MISSING',true);
-       else if(!recovery.invoking)trace('INVOCATION_MISSING',true);
-       else if(liveRetiring)trace('RETIRING');
-       else if(normalLiveProof)trace('PROOF_READY');
-       else trace(request.retainTerminal?'PROOF_DENIED':'PLAIN',true);
-     }
      function startCurrentForSettlement(){
        return !closed&&!generation.revoked&&offered===request.generation&&generation===lastAdmitted&&
           generation.recovery===recovery&&generation.r6Binding===expected;
      }
-     if(bound&&episodeOK&&(!hasPredecessor||qualifiesPredecessor)&&generation?.admitted&&(!starts||!generation.revoked&&offered===request.generation&&request.mode===generation.mode)){const methods={CLAIM:()=>bound.claim({key:request.operation,predecessor:qualifiesPredecessor?request.predecessor:undefined,episode:hasEpisode?request.episode:undefined,current:cadenceCurrent}),SETTLE:()=>bound.settle({key:request.operation,delay:request.delay,normalLiveProof,derived,localCurrent:localOnly?startCurrentForSettlement:undefined,trace,retainTerminal:request.retainTerminal===true&&exact&&(generation.mode==='replay'||liveRetiring)&&recovery.invoking}),BEGIN:()=>bound.beforeDispatch({key:request.operation,current:startCurrent,closeRevoked}),NO_EMISSION:()=>bound.noEmission({key:request.operation}),UNKNOWN:()=>bound.unknown(request.operation)};const track=(generation.mode==='replay'||live)&&request.operation.startsWith(request.generation+':READ:')&&
+     if(bound&&episodeOK&&(!hasPredecessor||qualifiesPredecessor)&&generation?.admitted&&(!starts||!generation.revoked&&offered===request.generation&&request.mode===generation.mode)){const methods={CLAIM:()=>bound.claim({key:request.operation,predecessor:qualifiesPredecessor?request.predecessor:undefined,episode:hasEpisode?request.episode:undefined,current:cadenceCurrent}),SETTLE:()=>bound.settle({key:request.operation,delay:request.delay,normalLiveProof,derived,localCurrent:localOnly?startCurrentForSettlement:undefined,retainTerminal:request.retainTerminal===true&&exact&&(generation.mode==='replay'||liveRetiring)&&recovery.invoking}),BEGIN:()=>bound.beforeDispatch({key:request.operation,current:startCurrent,closeRevoked}),NO_EMISSION:()=>bound.noEmission({key:request.operation}),UNKNOWN:()=>bound.unknown(request.operation)};const track=(generation.mode==='replay'||live)&&request.operation.startsWith(request.generation+':READ:')&&
        /^[1-9][0-9]*$/.test(request.operation.slice(request.generation.length+6));
       if(live&&request.retainTerminal===true&&(!track||!exact||!recovery.invoking||!liveRetiring&&!normalLiveProof))
        throw Error('LIVE_RETIREMENT_SETTLEMENT_DENIED');
@@ -562,14 +507,10 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
       if(track&&exact&&status==='COMMITTED'&&request.action==='BEGIN')recovery.beginCommitted=true;
      }
      }
-    }catch{trace?.('ACCOUNT_EXCEPTION',true);report('ACCOUNTING','ERROR_UNEXPECTED','ACCOUNT_EXCEPTION',port);}
-    if(status==='CLOSED_NO_EMISSION')report('READ_SETTLEMENT','PASS','X_ATOMIC_SLOT_CLOSED',port);
-    if(request.action==='NO_EMISSION'&&status==='COMMITTED')report('READ_SETTLEMENT','PASS','C2_SLOT_CLOSED',port);
-    if(status==='UNKNOWN_DENY'||status==='ALREADY_SPENT')report('ACCOUNTING',status==='UNKNOWN_DENY'?'UNKNOWN':'DENIED_POLICY',status,port);
+    }catch{}
     if(!closed){
      port.postMessage({kind:'D_ACCOUNT_RESULT',requestId:request.requestId,status});
-     trace?.(status==='COMMITTED'?'ACK_COMMITTED':'ACK_DENIED',status!=='COMMITTED');
-    }else trace?.('ACK_CLOSED',true);
+    }
     if(request.localOnly===true)return;
     if(status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))dataQueue.wake();
      if(status==='NO_DEBIT'||status==='COMMITTED'&&['SETTLE','NO_EMISSION','EXCLUDED_FETCH'].includes(request.action))void planWake().catch(()=>{});return;
@@ -591,7 +532,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
       discoveryField||predecessorId!==undefined||transitionFrom!==undefined))return;
    if(closed||initialPending||pending||!request||Reflect.ownKeys(request).length!==4+Number(predecessorId!==undefined)+Number(transitionFrom!==undefined)+Number(discoveryField)+Number(postField)+Number(cleanField)||
        (discoveryField&&(discovery!==true||predecessorId!==undefined||transitionFrom!==undefined||lastAdmitted!==null))||
-       (predecessorId!==undefined&&(!/^[a-f0-9]{32}$/.test(predecessorId)||request.operationId!==request.sourceId))||request.kind!=='D_DATA'||typeof request.targetId!=='string'||!request.targetId||request.targetId.length>1024||typeof request.sourceId!=='string'||!/^[a-f0-9]{32}$/.test(request.sourceId)||typeof request.operationId!=='string'||!/^[a-f0-9]{32}$/.test(request.operationId)||spent.has(request.operationId)){report('D_DATA','DENIED_POLICY',closed?'DATA_PORT_CLOSED':pending?'DATA_REQUEST_PENDING':spent.has(request?.operationId)?'DATA_ID_REUSED':'DATA_SCHEMA_INVALID');report('BOOTSTRAP','DENIED_POLICY','DATA_REQUEST_DENIED',port);return;}
+       (predecessorId!==undefined&&(!/^[a-f0-9]{32}$/.test(predecessorId)||request.operationId!==request.sourceId))||request.kind!=='D_DATA'||typeof request.targetId!=='string'||!request.targetId||request.targetId.length>1024||typeof request.sourceId!=='string'||!/^[a-f0-9]{32}$/.test(request.sourceId)||typeof request.operationId!=='string'||!/^[a-f0-9]{32}$/.test(request.operationId)||spent.has(request.operationId)){return;}
        const {operationId,sourceId,targetId}=request;
         if(cleanChild)closureAttempt.child=operationId;
     const durableCleanChild=async state=>exactCleanChild()&&await accountingStore.cleanChildCurrent({
@@ -648,7 +589,6 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
    }
    const queued=dataQueue.begin(port,operationId,sourceId,targetId,cleanField);
    if(!queued){port.postMessage({kind:'D_RESULT',operationId,route,result:null});return;}
-   const {scope}=queued;
    const previous=predecessorId===undefined?null:spent.get(predecessorId);
    const exactPredecessor=()=>!closed&&previous&&previous===lastAdmitted&&previous.admitted&&
     ['live','replay'].includes(previous.mode)&&previous.explicitlyRevoked&&previous.revoked?previous:null;
@@ -656,8 +596,6 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
    let waiting=false;
    function wait(reason){
     waiting=true;
-    report('DATA_STORE','WAIT_EXPECTED',reason,scope);
-    if(sourceId!==operationId)report('DATA_STORE','WAIT_EXPECTED','RECOVERY_WAIT_BUDGET',scope);
     if(!closed)port.postMessage({kind:'D_DATA_WAIT',operationId,route,reason});
    }
    let committedLag=null,committedDiscovery=false,committedPost=false;
@@ -668,7 +606,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
      lastAdmitted.revoked&&lastAdmitted.explicitlyRevoked===true;
    }
    const recoveredReplay=()=>exactLag(committedLag);
-   async function claim(input,trace){
+   async function claim(input){
     if(transitionFrom!==undefined&&!exactTransition())return 'UNKNOWN_DENY';
     if(postChild&&!exactPost())return 'UNKNOWN_DENY';
     if(postChild)post.child=operationId;
@@ -687,7 +625,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
          if(cleanField&&(!closureAttempt.sealed||closureAttempt.cancelled))return 'UNKNOWN_DENY';
      if(cleanField&&dataQueue.hasOther(port))return 'DATA_SLOT_BUSY';
      const status=await reserve({...input,current,cleanFrom,cleanAdmission:cleanField?closureAttempt.offer.newBinding:undefined,allowPredecessorLag,allowDiscovery:discoveryChild||postChild,
-      ...(postChild?{retiredDebit:{operationId:post.a,sourceId:old.sourceId,current:exactPost,...(post.revisit?{revisit:true,binding:old.r6Binding}:{})}}:{})},trace);
+      ...(postChild?{retiredDebit:{operationId:post.a,sourceId:old.sourceId,current:exactPost,...(post.revisit?{revisit:true,binding:old.r6Binding}:{})}}:{})});
     if(status==='COMMITTED'){
      if(allowPredecessorLag)committedLag=lag;
      committedDiscovery=discoveryChild;
@@ -699,7 +637,6 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
     if(status==='COMMITTED'){
      if(offered)spent.get(offered).revoked=true;
      offered=null;spent.set(operationId,null);
-     if(sourceId!==operationId)report('DATA_STORE','PASS','RECOVERY_RESERVED',scope);
     }
     if(status==='COMMITTED'&&cleanField&&closureAttempt.cancelled)return closed?'UNKNOWN_DENY':'CANCELLED_AFTER_RESERVE';
      if(status==='COMMITTED'&&postChild&&!exactPost())return post.cancelled&&!closed?'CANCELLED_AFTER_RESERVE':'UNKNOWN_DENY';
@@ -709,12 +646,10 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
     }
     return status;
    }
-   report('D_DATA','STARTED','DATA_RECEIVED',scope);
    function reply(result){
-    report('D_RESULT',result?.status==='OK'?'PASS':result?'DENIED_POLICY':'UNKNOWN',result?'RESULT_GENERATED':'RESULT_NULL',scope);
-    if(closed){report('D_RESULT','UNKNOWN','RESULT_DISCONNECTED',scope);return;}
-    try{port.postMessage({kind:'D_RESULT',operationId,route,result});report('D_RESULT','PASS','RESULT_SENT',scope);}
-    catch(error){report('D_RESULT','ERROR_UNEXPECTED','RESULT_SEND_FAILED',scope);throw error;}
+    if(closed){return;}
+    try{port.postMessage({kind:'D_RESULT',operationId,route,result});}
+    catch(error){throw error;}
    }
    const witnessOwner=lastAdmitted;
    if(!postField&&!discoveryField&&transitionFrom===undefined&&sourceId===operationId&&
@@ -731,8 +666,8 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
         cleanR3={owner:f1.owner,operationId:sourceId,targetId,terminalId:operationId,r3Proof:committedLag};
       },
       isDiscoveryParent:()=>discoveryInitial&&!initialProof.cancelled&&!closed&&lastAdmitted===null||!postChild&&exactPost(),
-      isDiscoveryChild:()=>committedDiscovery&&exactDiscovery()||committedPost&&exactPost(),requiredReplay:transitionFrom!==undefined||cleanField,report,scope});
-    if(!op)report('ROUTE_VALIDATE','DENIED_POLICY','SENDER_DENIED',scope);const outcome=op?await op.run():null;
+      isDiscoveryChild:()=>committedDiscovery&&exactDiscovery()||committedPost&&exactPost(),requiredReplay:transitionFrom!==undefined||cleanField});
+    const outcome=op?await op.run():null;
         if(outcome?.waiting){wait(outcome.waiting);return;}
     if(cleanField&&!cleanChild&&outcome?.settledState==='SOURCE_NOT_READY'&&!closureAttempt.cancelled&&!closed)closureAttempt.terminal=true;
     if(cleanChild&&(!outcome?.qualified||!await durableCleanChild('READY')||!exactCleanChild())){reply(null);return;}
@@ -751,7 +686,6 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
     if(outcome?.disposition==='PREDECESSOR_TARGET_LAG'){
      if(closed||!exactPredecessor()){reply(null);return;}
      lagParent={sourceId,targetId,predecessor:previous,f1:witnessInFlight};
-     report('D_RESULT','WAIT_EXPECTED','PREDECESSOR_TARGET_LAG',scope);
      port.postMessage({kind:'D_RESULT',operationId,route,result:null,disposition:outcome.disposition});
      return;
     }
@@ -765,20 +699,16 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null,report
      if(cleanR3&&exactLag(committedLag)&&!committedLag.f1.cancelled&&exactA(cleanR3.owner))postWitness=cleanR3;
     }
     if(outcome?.qualified===true&&!closed){spent.set(operationId,{targetId:result.targetId,sourceId,mode:result.mode,admitted:false,revoked:false,...(ackRequired?{ackRequired:true,lineage:post,...(cleanChild?{cleanAdmission:durableCleanChild,cleanCurrent:exactCleanChild}:{})}:{})});offered=operationId;}
-   }catch{report('BOOTSTRAP','ERROR_UNEXPECTED','DATA_REPLY_EXCEPTION',scope);if(!closed)reply(null);}finally{if(postChild&&!waiting&&postParent===post)postParent=null;inFlightPost=null;witnessInFlight=null;inFlightLag=null;inFlightDiscovery=null;inFlightDiscoveryInitial=null;pending=false;dataQueue.end(queued,waiting);}
+   }catch{if(!closed)reply(null);}finally{if(postChild&&!waiting&&postParent===post)postParent=null;inFlightPost=null;witnessInFlight=null;inFlightLag=null;inFlightDiscovery=null;inFlightDiscoveryInitial=null;pending=false;dataQueue.end(queued,waiting);}
   });
   port.postMessage({kind:'D_ROUTE',route});
  });return true;
 }
-function installPersistentDataWorker(api,{indexedDB,workerGlobal=globalThis,report=()=>{}}){
- report('WORKER_START','STARTED');
- try{
- if(typeof workerGlobal.performance?.now!=='function'||typeof workerGlobal.crypto?.randomUUID!=='function'||typeof workerGlobal.setTimeout!=='function'||typeof workerGlobal.clearTimeout!=='function'||!indexedDB||typeof indexedDB.open!=='function'){report('WORKER_START','DENIED_POLICY','WORKER_API_UNAVAILABLE');return false;}
+function installPersistentDataWorker(api,{indexedDB,workerGlobal=globalThis}){
+ if(typeof workerGlobal.performance?.now!=='function'||typeof workerGlobal.crypto?.randomUUID!=='function'||typeof workerGlobal.setTimeout!=='function'||typeof workerGlobal.clearTimeout!=='function'||!indexedDB||typeof indexedDB.open!=='function'){return false;}
  // Capture trusted Worker intrinsics once, never Content/page or wall time.
  const now=workerGlobal.performance.now.bind(workerGlobal.performance),incarnation=workerGlobal.crypto.randomUUID();
- const store=require('./read-ledger-store.js').createPersistentStore({indexedDB,now,incarnation,report});
- const installed=installDataWorker(api,(request,trace)=>store.data(request,trace),store,{now,set:workerGlobal.setTimeout.bind(workerGlobal),clear:workerGlobal.clearTimeout.bind(workerGlobal)},report);
- if(installed)report('WORKER_START','PASS');return installed;
- }catch(error){report('WORKER_START','ERROR_UNEXPECTED','STARTUP_EXCEPTION');throw error;}
+ const store=require('./read-ledger-store.js').createPersistentStore({indexedDB,now,incarnation});
+ return installDataWorker(api,request=>store.data(request),store,{now,set:workerGlobal.setTimeout.bind(workerGlobal),clear:workerGlobal.clearTimeout.bind(workerGlobal)});
 }
 module.exports=Object.freeze({inspectSender, installPersistentDataWorker});

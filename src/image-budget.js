@@ -1,5 +1,4 @@
 'use strict';
-// CQ-44A, corrected by CQ-44A2, with the approved limits of CQ-44C: the record is compared by its checked values, never by the order in which storage lists its fields.
 // The one budget for image requests, kept by the Worker for the whole extension: every tab asks here before each request.
 // A page gets a grant for one request, valid for a moment. Limits come back with time; nothing a page, a tab, a video or the user's
 // switch does gives any of it back sooner.
@@ -9,7 +8,8 @@
 // No picture, address, video, comment or author. Requests are written down in blocks before the first of them is granted. A Worker that
 // ends early therefore loses the rest of its block (at most 10 requests and 256 KiB); it never gains any. A record that can not be read counts as used up.
 // Nothing here runs without a request for an image, and nothing keeps the Worker alive.
-const KEY = 'cq44ImageBudget', PORT = 'lf-cq44-image-budget-v1', LOCK = 'cq44ImageBudget';
+// The name of the record stays as it was, so that what is already spent stays spent after an update.
+const KEY = 'cq44ImageBudget', PORT = 'liveflow-image-budget-v1', LOCK = 'cq44ImageBudget';
 const LIMITS = Object.freeze({
     flying: 2, second: 6, minute: 240, hour: 10800, bytes: 50331648, body: 65536,
     // Icons leave this much to stamps. Within that, the icons of a minute follow what is left of the hour and what comes back during it,

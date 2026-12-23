@@ -3,22 +3,17 @@
 const core = require('./chat-read-core.js');
 const control = require('./replay-control-plane-core.js');
 const pending = require('./pending-selection.js');
-const scopeCore = require('./diagnostic-scope-core.js');
+const scopeCore = require('./evidence-scope-core.js');
 const factsCore = require('./native-facts.js');
 const frameCore = require('./chat-frame-role-core.js');
-const { createLiveAcquisitionOwner, createDevSuccessorOwner } = require('./acquisition-owner.js');
-const devAuthority = require('./read-authority.js');
-const { createFullL1 } = require('./owner-retirement.js');
+const { createSuccessorOwner } = require('./acquisition-owner.js');
+const readAuthority = require('./read-authority.js');
+const { createOwnerRetirement } = require('./owner-retirement.js');
 const { createOwnerTerminalLink } = require('./owner-terminal-link.js');
 const { createPrivatePendingScope } = require('./private-pending-scope.js');
-const { createTenStageCollector } = require('./ten-stage-collector.js');
+const { createPresentationEvidence } = require('./presentation-evidence.js');
 const { createPrivateLifetime } = require('./private-lifetime.js');
 const { createRuntimeSourceRegistry } = require('./runtime-source-registry.js');
-const PORT_NAME = 'liveflow-bootstrap-private-v1';
-const installationKey = Symbol.for('LiveFlow.ISOLATED.documentInstallation');
-const replayAssociationPolicy = 'ACCEPTED_Z';
-const liveAssociationPolicy = 'ACCEPTED_LIVE_ZERO_V';
-
 function targetFromURL(raw) {
     try {
         const url = new URL(raw);
@@ -28,26 +23,16 @@ function targetFromURL(raw) {
     } catch (_) { return null; }
 }
 
-function createProductionBridge({ api, realm, diagnostic = null, gateA = null, successor = null, dev = null }) {
-    let self, devClosure = null;
+function createProductionBridge({ realm, successor, session }) {
+    let self, retirementCoordinator = null;
     // Renderer resource namespace only; never an acquisition/epoch issuer.
     const rendererEpoch = Object.freeze({});
     let hooks, owner = null, port = null, bootstrap = null, ownerPort = null, view = null;
     let registry = null, collector = null, lifetime = null, nativeAdapter = null;
     let pendingObserver = null;
     let productFence = null, productLease = null;
-    let route = null, target = null, failed = false, connecting = false, diagnosticActive = false, retired = false;
+    let route = null, target = null, failed = false, connecting = false, evidenceActive = false, retired = false;
     let request = null, lastMedia = null, lastGeometry = null;
-    let parentWitness = null, parentInvalid = false, parentEnabled = false;
-    try { parentEnabled = gateA?.enabled === true; } catch (_) { /* Default OFF. */ }
-    function parentCall(kind, value) {
-        try { const result = parentWitness?.[kind](value); if (result && typeof result.catch === 'function') result.catch(() => {}); }
-        catch (_) { /* Transport/storage failure never gates Original. */ }
-    }
-    const parentGate = parentEnabled ? Object.freeze({ enabled: true,
-        bind(snapshot) { try { parentWitness = gateA.createWitness(snapshot); if (parentInvalid) parentCall('retire'); } catch (_) {} },
-        invalidate() { parentInvalid = true; parentCall('retire'); }
-    }) : null;
     let drainQueued = false, mediaObserver = null;
     const readCallbacks = new Map();
     function scheduleReadCallback(callback, delay) {
@@ -65,8 +50,6 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
                         try { returned = callback(); }
                         finally {
                             drain('READ_TIMER_AFTER');
-                            const flushed = diagnostic?.flush();
-                            if (flushed !== null && ['object', 'function'].includes(typeof flushed)) activities.fail();
                         }
                     });
                     // The only async callback here is original read(), whose
@@ -88,13 +71,10 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         }
     }
     const originalItems = new WeakMap(), attemptBindings = new WeakMap();
-    const upstreamReport = successor ? (stage, result, reason) => {
-        try { dev?.diagnose?.(stage, result, reason); } catch {}
-    } : undefined;
     const noQueue = Object.freeze([]);
-    const fault = () => { diagnosticActive = false; registry?.disable(); };
+    const fault = () => { evidenceActive = false; registry?.disable(); };
     function requestDrain() {
-        if (!diagnosticActive || drainQueued || typeof realm.queueMicrotask !== 'function') return;
+        if (!evidenceActive || drainQueued || typeof realm.queueMicrotask !== 'function') return;
         const activities = ownerPort?.localReadActivities;
         const activity = activities?.registerDrain();
         drainQueued = true;
@@ -102,10 +82,10 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
             realm.queueMicrotask(() => activities.runDrain(activity, () => { drainQueued = false; drain('DEFERRED_DRAIN'); }));
         } catch (error) { activities?.fail(); throw error; }
     }
-    function proof(kind, value) { if (diagnosticActive) { collector.observe(kind, value); requestDrain(); } }
+    function proof(kind, value) { if (evidenceActive) { collector.observe(kind, value); requestDrain(); } }
     function drain(entry = 'BRIDGE_DRAIN') {
         if (ownerPort?.isProofDelivering() || hooks?.content.isProofDelivering() || hooks?.renderer.isProofDelivering()) return;
-        if (!diagnosticActive) return;
+        if (!evidenceActive) return;
         try {
             if (ownerPort?.isProvenanceDelivering()) { requestDrain(); return; }
             registry.drain(entry);
@@ -114,9 +94,8 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         } catch (_) { fault(); }
     }
     const privateEntry = Object.freeze({
-        ...(successor ? {devFault(reason){upstreamReport('CONTENT_FIRST_FAULT','DENIED_POLICY',reason);}} : {}),
         // B1 observes established Product invalidation only. It does not sample
-        // Native Facts, cancel an Owner, or interpret diagnostic retirement.
+        // Native Facts, cancel an Owner, or interpret evidence retirement.
         isProductInvalidated: lease => owner?.status().phase === 'TERMINAL' ||
             !view?.resolveProductLease(lease),
         resolveProductLease: lease => view?.resolveProductLease(lease) || null,
@@ -135,12 +114,12 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         isCurrent: identity => ownerPort?.isCurrent(identity) === true,
         onDisposition(identity, event, value) {
             if (event.item) originalItems.set(event.item, { source: ownerPort.recognizeOccurrence(event.occurrence), proof: value, identity });
-            if (diagnosticActive) registry.observeContent(value);
+            if (evidenceActive) registry.observeContent(value);
         }
     });
     const rendererObserver = Object.freeze({
-        onCommit(_identity, value) { if (diagnosticActive) registry.observeRenderer(value); },
-        onTerminal(_identity, _outcome, _cancel, value) { if (diagnosticActive) registry.observeRenderer(value); },
+        onCommit(_identity, value) { if (evidenceActive) registry.observeRenderer(value); },
+        onTerminal(_identity, _outcome, _cancel, value) { if (evidenceActive) registry.observeRenderer(value); },
         onFault() { fault(); }
     });
     function createRuntime(options) {
@@ -148,7 +127,7 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         const schedule = options.scheduleOneShot;
         if (!productFence || productFence.participates() !== true) return null;
         const actualOptions = { ...options, productMutationFence: productFence, prepareLaunch,
-            ...(successor?{allowDScheduler:()=>owner?.allowDScheduler()===true}:{}),
+            allowScheduler:()=>owner?.allowScheduler()===true,
             observe(event) { pendingObserver?.(event); options.observe?.(event); }, scheduleOneShot(callback, delay) {
             return schedule((...args) => { drain('TIMER_BEFORE'); try { return callback(...args); } finally { drain('TIMER_AFTER'); } }, delay);
         } };
@@ -158,7 +137,7 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
     }
     function connectOwner(portValue) {
         ownerPort = portValue;
-        registry = createRuntimeSourceRegistry({ owner: portValue.readLifetime().owner, devReconcileAttempts:!!successor, devReport:upstreamReport,
+        registry = createRuntimeSourceRegistry({ owner: portValue.readLifetime().owner,
             onProof(kind, value) {
                 if (kind === 'item') {
                     const event = registry.itemSource.recognize(value)?.event;
@@ -167,8 +146,6 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
                         request = event;
                         const receipt = original && hooks.content.recognizeProof(original.proof);
                         if (receipt?.state === 'FINAL_DELIVERED') attemptBindings.set(event.attempt, original);
-                        else if (upstreamReport) upstreamReport('ATTEMPT_BINDING','DENIED_POLICY',!original?'ORIGINAL_ITEM_MISSING':
-                            !receipt?'CONTENT_PROOF_MISSING':receipt.state==='PENDING'?'CONTENT_PROOF_PENDING':'CONTENT_PROOF_UNKNOWN');
                     }
                 }
                 proof(kind, value);
@@ -182,13 +159,13 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         for (const [kind, source] of [['audit',{ recognize: portValue.recognizeAuditProof, isDelivering: portValue.isProofDelivering }],
             ['content',contentSource],['item',registry.itemSource],['renderer',rendererSource]])
             if (!retirement.bindSource(kind, source)) { fault(); return; }
-        collector = createTenStageCollector({ core, ownerPort: portValue, retirement, devReport:upstreamReport });
+        collector = createPresentationEvidence({ core, ownerPort: portValue, retirement });
         for (const [kind, source] of [['content',contentSource],['item',registry.itemSource],
             ['evaluation',registry.evaluationSource],['renderer',rendererSource]])
             if (!collector.bindSource(kind, source)) { fault(); return; }
         lifetime = createPrivateLifetime({ collector, ownerPort: portValue, pendingView: view });
         if (!lifetime || !registry.connect({ content: hooks.content, renderer: hooks.renderer, collector })) { fault(); return; }
-        diagnosticActive = true;
+        evidenceActive = true;
     }
     function construct() {
         if (retired || owner || failed || !route || !hooks) return;
@@ -199,8 +176,7 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
                 classifyChatFramePath: frameCore.classifyChatFramePath });
             const sample = nativeAdapter?.readFacts();
             if (retired) return;
-            if (!(successor ? devAuthority.recognizeSample(nativeAdapter,sample) : factsCore.inspectNativeAdmission(nativeAdapter, sample, replayAssociationPolicy, liveAssociationPolicy))) { diagnostic?.record('C_ADMISSION_DENIED'); return; }
-            diagnostic?.record('C_ADMISSION_ACCEPTED');
+            if (!(readAuthority.recognizeSample(nativeAdapter,sample))) { return; }
             const mode = sample.facts.mode.value;
             hooks.setBinding(mode);
             if (retired) return;
@@ -213,23 +189,18 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
                 enqueue: (...args) => registry?.pendingRuntime.enqueue(...args) === true,
                 removePendingOwner: (...args) => registry ? registry.pendingRuntime.removePendingOwner(...args) : { status: 'FAILED', count: null }
             });
-            const scopePort = createPrivatePendingScope({ document: hooks.document, route, targetId: target, lifecycle: successor?devAuthority.inspect(successor.candidate).epoch:0, revision: successor?devAuthority.inspect(successor.candidate).epoch:0,
+            const scopePort = createPrivatePendingScope({ document: hooks.document, route, targetId: target, lifecycle: readAuthority.inspect(successor.candidate).epoch, revision: readAuthority.inspect(successor.candidate).epoch,
                 pending, scopeCore, terminalPath: 'DEFERRED_PRIVATE', runtimeGenerations: true,
                 readRuntimeCoverage: () => registry?.status().state === 'OBSERVING',
                 createRuntime: settings => { pendingObserver = settings.observe; productFence = settings.productMutationFence; return sourceRuntime; } });
             if (retired) return;
-            if (!scopePort) { if(successor)dev?.diagnose?.('OWNER_ADMISSION','DENIED_POLICY','SCOPE_CONSTRUCTION_DENIED'); failed = true; return; }
+            if (!scopePort) { failed = true; return; }
             const terminalLink = createOwnerTerminalLink({ document: hooks.document, route, port });
-            const factory = successor ? config => createDevSuccessorOwner(config, successor.localTicket) : createLiveAcquisitionOwner;
-            owner = factory({ viewStats:()=>{
-                const view=hooks.renderer.devState(),root=view.overlayRoot,surface=view.overlaySurface;
-                const q=registry.pendingRuntime.status(true);
-                return [q.pendingCount,q.armed?'ARMED':q.state,!root?'NONE':!root.isConnected?'ROOT_OFF':
-                    !surface?.isConnected||surface.parentElement!==root?'SURFACE_OFF':'CONNECTED'];
-            }, dObservation:successor?dev?.observation:undefined,dReport: successor?dev?.diagnose:null, gateA: parentGate, terminalNotice: terminalLink.producer, diagnostic, document: hooks.document, route, nativeFacts: successor?null:{ adapter: nativeAdapter }, readFacts: successor?()=>devAuthority.ownerFacts(successor.candidate,()=>sourceRuntime.status().pendingCount):undefined, replayAssociationPolicy, liveAssociationPolicy,
+            owner = createSuccessorOwner({ sourceObservation: session.observation, terminalNotice: terminalLink.producer, document: hooks.document, route,
+                readFacts: ()=>readAuthority.ownerFacts(successor.candidate,()=>sourceRuntime.status().pendingCount),
                 clock: { now: () => hooks.performance.now() }, timers: { setTimeout: scheduleReadCallback, clearTimeout: clearReadCallback },
                 entropy: bytes => realm.crypto.getRandomValues(bytes), AbortController: realm.AbortController,
-                transport: (url, init) => dev ? dev.transport(successor ? 'B' : 'A', url, init) : realm.fetch(url, init), core, control,
+                transport: session.transport, core, control,
                 readPendingCount: () => sourceRuntime.status().pendingCount,
                 pendingScopePort: { connect(binding, value) {
                     view = scopePort.connect(binding,value);
@@ -239,41 +210,30 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
                     onTemporalTransition: (_event,value) => proof('transition',value), onDisposition: (_event,value) => proof('temporal',value) },
                 onBatch(messages, scope, handle, lease) {
                     productLease = lease;
-                    devClosure?.bindLease(lease);
+                    retirementCoordinator?.bindLease(lease);
                     const association = view?.resolveLease(view.lease(scope));
-                    
-                    try {
-                        hooks.onBatch(messages, scope, handle, association?.pendingOwner, lease);
-                        // This records the handoff call, before any visual Host proof.
-                        if(successor)dev?.diagnose?.('RENDERER_HANDOFF','PASS');
-                    } catch(error) {
-                        if(successor)dev?.diagnose?.('RENDERER_HANDOFF','ERROR_UNEXPECTED','HANDOFF_EXCEPTION');
-                        throw error;
-                    }
-                } });
+                    hooks.onBatch(messages, scope, handle, association?.pendingOwner, lease);
+                } }, successor.localTicket);
             if (retired) { owner?.cancel(); return; }
-            if (!owner) { if(successor)dev?.diagnose?.('OWNER_ADMISSION','DENIED_POLICY','OWNER_CONSTRUCTION_DENIED'); failed = true; diagnostic?.record('C_OWNER_NULL'); return; }
-            diagnostic?.record('C_OWNER_CREATED');
+            if (!owner) { failed = true; return; }
             lastMedia = sampleMedia(sample);
             lastGeometry = geometryValues(sample);
-            if (dev) {
-                if (hooks.renderer.devDocument() !== hooks.document) throw Error('RENDERER_DOCUMENT_MISMATCH');
-                devClosure = createFullL1({ owner, ownerPort, scopeView:view, scopeBinding:ownerPort.readLifetime().binding, document:hooks.document, route, renderer:hooks.renderer, rendererEpoch, closeBridge:()=>{dev.disposeA(); self.retire();}, report:successor?dev.diagnose:undefined, rendererState:hooks.renderer.devState(), queue:()=>registry.pendingRuntime.queue.snapshot() });
-                if(successor)devAuthority.bindOwner(successor.candidate,ownerPort.readLifetime().owner);
-                dev.bindA(self, devClosure, ownerPort, route);
-            }
+            if (hooks.renderer.currentDocument() !== hooks.document) throw Error('RENDERER_DOCUMENT_MISMATCH');
+            retirementCoordinator = createOwnerRetirement({ owner, ownerPort, scopeView:view, scopeBinding:ownerPort.readLifetime().binding, document:hooks.document, route, renderer:hooks.renderer, rendererEpoch, closeBridge:()=>{session.dispose(); self.retire();}, rendererState:hooks.renderer.currentState(), queue:()=>registry.pendingRuntime.queue.snapshot() });
+            readAuthority.bindOwner(successor.candidate,ownerPort.readLifetime().owner);
+            session.bind(self, retirementCoordinator, ownerPort);
             if (retired) return;
             if (typeof realm.MutationObserver === 'function') {
                 mediaObserver = new realm.MutationObserver(() => synchronize());
                 if (retired) { mediaObserver.disconnect(); return; }
                 mediaObserver.observe(sample.facts.player.value,{attributes:true,attributeFilter:['class']});
             }
-        } catch (_) { if(successor)dev?.diagnose?.('OWNER_ADMISSION','ERROR_UNEXPECTED','OWNER_CONSTRUCTION_EXCEPTION'); failed = true; fault(); diagnostic?.record('C_CONSTRUCT_THROW'); }
+        } catch (_) { failed = true; fault(); }
     }
     function sampleMedia(sample) {
         const facts = sample?.facts;
-        if (!facts || !(successor ? devAuthority.recognizeSample(nativeAdapter,sample) : factsCore.inspectNativeAdmission(nativeAdapter, sample, replayAssociationPolicy, liveAssociationPolicy))) return null;
-        const fields = successor?['video','mode','visible','ready','adActive','seeking','paused','rate']:['video','childDocument','mode','visible','ready','adActive','seeking','paused','rate'];
+        if (!facts || !(readAuthority.recognizeSample(nativeAdapter,sample))) return null;
+        const fields = ['video','mode','visible','ready','adActive','seeking','paused','rate'];
         if (fields.some(key => facts[key]?.state !== 'KNOWN')) return null;
         return fields.map(key => facts[key].value);
     }
@@ -281,98 +241,54 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
     function dispatch() {
         if (retired) return;
         construct();
-        if (retired || !owner || failed || bootstrap) { diagnostic?.flush(); return; }
-        if (!successor && !hooks.enabled()) return;
+        if (retired || !owner || failed || bootstrap) { return; }
         if (retired) return;
         bootstrap = pendingPermit || owner.openBootstrap(port);pendingPermit=null;
-        if (retired || !bootstrap) { diagnostic?.flush(); return; }
+        if (retired || !bootstrap) { return; }
         const permit = bootstrap.consumePermit({ operationId: bootstrap.operationId, route });
         if (retired) return;
-        if(successor&&permit==='WAIT_MEDIA'){pendingPermit=bootstrap;bootstrap=null;return;}
+        if(permit==='WAIT_MEDIA'){pendingPermit=bootstrap;bootstrap=null;return;}
         if (permit !== true) { failed = true; return; }
         const nativeMode = bootstrap.takeModeCorroboration();
         if (retired) return;
         if (nativeMode !== 'live' && nativeMode !== 'replay') { bootstrap.lost(); failed = true; return; }
-        try { port.postMessage({ kind: 'EXTRACT_V2', operationId: bootstrap.operationId, nativeMode }); diagnostic?.record('C_EXTRACT_POSTED'); }
-        catch (_) { bootstrap.lost(); failed = true; diagnostic?.record('C_EXTRACT_POST_FAILED'); diagnostic?.flush(); }
+        try { port.postMessage({ kind: 'EXTRACT_V2', operationId: bootstrap.operationId, nativeMode }); }
+        catch (_) { bootstrap.lost(); failed = true; }
     }
     function start() {
         if (retired || failed || !hooks) return;
-        if (successor) {
             if (connecting) { synchronize(); return; }
-            const info=devAuthority.inspect(successor.candidate); if (!info) { failed=true; return; }
+            const info=readAuthority.inspect(successor.candidate); if (!info) { failed=true; return; }
             connecting=true; route=info.route; target=info.targetId; nativeAdapter=info.adapter;
-            port=Object.freeze({ disconnect() { devAuthority.retire(successor.candidate); },
+            port=Object.freeze({ disconnect() { readAuthority.retire(successor.candidate); },
                 postMessage(request) {
                     if (request.kind!=='EXTRACT_V2') throw Error('S1_FIXED_OPERATION_ONLY');
-                    const packet=devAuthority.envelope(successor.candidate,request.operationId);
-                    if(!packet||!devAuthority.admissionBootstrapAllowed(successor.candidate)){if(devAuthority.discardAcceptedAdmission(successor.candidate))owner.cancel();dev?.diagnose?.('OWNER_ADMISSION','DENIED_POLICY','DELIVERY_LOST');bootstrap.lost();return;}
+                    const packet=readAuthority.envelope(successor.candidate,request.operationId);
+                    if(!packet||!readAuthority.admissionBootstrapAllowed(successor.candidate)){if(readAuthority.discardAcceptedAdmission(successor.candidate))owner.cancel();bootstrap.lost();return;}
                     const startup=bootstrap;
-                    void dev.prepareTransport(()=>!retired&&!failed&&bootstrap===startup).then(enrolled=>{
+                    void session.prepareTransport(()=>!retired&&!failed&&bootstrap===startup).then(enrolled=>{
                     if(!enrolled||retired||failed||bootstrap!==startup){startup.lost();if(!retired)owner.cancel();return;}
                     function finishAdmission(){
                     if(retired||failed||bootstrap!==startup)return;
                     if(startup.waitingForLiveMedia()){pendingAdmission=finishAdmission;return;}
                     const accepted=startup.receive(packet);
                     if(!accepted)owner.cancel();
-                    if(accepted&&dev?.confirmAdmission?.()!==true){
-                        devAuthority.discardAcceptedAdmission(successor.candidate);
-                        dev?.diagnose?.('OWNER_ADMISSION','DENIED_POLICY','SOURCE_ADMISSION_NOT_CONFIRMED');
+                    if(accepted&&session.confirmAdmission()!==true){
+                        readAuthority.discardAcceptedAdmission(successor.candidate);
                         owner.cancel();return;
                     }
-                    dev?.diagnose?.('OWNER_ADMISSION',accepted?'PASS':'DENIED_POLICY',accepted?'NONE':'BOOTSTRAP_INVALID');if(accepted)hooks.setReadIndicatorState('active');drain();}
+                    if(accepted)hooks.setReadIndicatorState('active');drain();}
                     finishAdmission();
                     }).catch(()=>{startup.lost();if(!retired)owner.cancel();});
                 } });
-            dispatch(); return;
-        }
-        if (owner) { synchronize(); return; }
-        if (connecting) { if (route) dispatch(); return; }
-        if (!targetFromURL(hooks.document.URL)) { failed = true; return; }
-        if (retired) return;
-        connecting = true;
-        let diagnosticConnected = false;
-        try {
-            port = api.runtime.connect({ name: PORT_NAME });
-            diagnosticConnected = true; diagnostic?.record('C_CONNECT_RETURNED');
-            if (retired) return;
-            port.onDisconnect.addListener(() => {
-                bootstrap?.lost();
-                if (!bootstrap || owner?.status().bootstrap !== 'ACCEPTED') { owner?.cancel(); failed = true; }
-                drain(); diagnostic?.record('C_PORT_DISCONNECTED'); diagnostic?.fault(); diagnostic?.flush();
-            });
-            port.onMessage.addListener(message => {
-                if (retired || failed) return;
-                if (!route) {
-                    let documentId;
-                    if (message?.kind !== 'ROUTE' || message.targetId !== targetFromURL(hooks.document.URL) ||
-                        message.route?.frameId !== 0 || !Number.isSafeInteger(message.route?.tabId) ||
-                        !(documentId = message.route?.documentId || '',
-                            /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(documentId) ||
-                            (typeof documentId === 'string' && /^[0-9A-Fa-f]{32}$/.test(documentId) && !/^0{32}$/.test(documentId)))) { failed = true; diagnostic?.record('C_ROUTE_REJECTED'); diagnostic?.flush(); return; }
-                    diagnostic?.record('C_ROUTE_ACCEPTED');
-                    if (retired) return;
-                    route = Object.freeze({ ...message.route }); target = message.targetId; dispatch();
-                } else if (bootstrap) {
-                    diagnostic?.record('C_CANDIDATE_MESSAGE_SEEN');
-                    const accepted = bootstrap.receive(message);
-                    if (retired) return;
-                    if (accepted && !parentInvalid) parentCall('finalSuccess', true);
-                    if (accepted) hooks.setReadIndicatorState('active');
-                    drain();
-                    if (accepted) { diagnostic?.record('C_BOOTSTRAP_ACCEPTED_RETURN'); diagnostic?.complete(); }
-                    diagnostic?.flush();
-                }
-            });
-            diagnostic?.flush();
-        } catch (_) { failed = true; if (!diagnosticConnected) diagnostic?.record('C_CONNECT_THROW'); else diagnostic?.fault(); diagnostic?.flush(); }
+            dispatch();
     }
     function synchronize() {
         if (retired || failed) return;
         if (!owner) { start(); return; }
         try {
             owner.synchronize();
-            if(successor&&owner.allowDScheduler())registry?.pendingRuntime.resumeArms();
+            if(owner.allowScheduler())registry?.pendingRuntime.resumeArms();
             if (owner.status().phase === 'TERMINAL') mediaObserver?.disconnect();
             if((pendingPermit||pendingAdmission)&&(retired||failed||owner.status().phase==='TERMINAL')){pendingAdmission=null;pendingPermit=null;return;}
             if(pendingAdmission){const finish=pendingAdmission;pendingAdmission=null;finish();}
@@ -380,15 +296,14 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         } finally { drain(); }
     }
     function fenceClosedReplayTransport(channel){
-        if (retired || failed || !ownerPort || !owner || !devClosure || !registry) {
-            dev?.diagnose?.('R7_LOCAL','DENIED_POLICY','R7_BRIDGE_INELIGIBLE');
+        if (retired || failed || !ownerPort || !owner || !retirementCoordinator || !registry) {
             return false;
         }
         const token = ownerPort.fenceClosedReplayTransport(channel);
         if (!token) return false;
         mediaObserver?.disconnect();
         ownerPort.retireLiveFencedPresentation(token);
-        return devClosure.endFencedPresentation(token, () => !drainQueued && !readCallbacks.size &&
+        return retirementCoordinator.endFencedPresentation(token, () => !drainQueued && !readCallbacks.size &&
             registry.pendingRuntime.fencedCallbacksQuiescent()) ? token : null;
     }
     function mediaChanged(liveHold) {
@@ -397,13 +312,13 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
         const value = sampleMedia(sample);
         if (!value) return false;
         const changed = lastMedia && value.some((field,i) => field !== lastMedia[i]); lastMedia = value;
-        return Boolean(changed || (successor && liveHold && sample.facts.mode.value === 'live' &&
+        return Boolean(changed || (liveHold && sample.facts.mode.value === 'live' &&
             (sample.facts.seeking.value === true || sample.facts.paused.value === true)));
     }
     function geometryChanged() {
         synchronize();
         const sample = nativeAdapter?.readFacts();
-        if (!(successor ? devAuthority.recognizeSample(nativeAdapter,sample) : factsCore.inspectNativeAdmission(nativeAdapter, sample, replayAssociationPolicy, liveAssociationPolicy))) return false;
+        if (!(readAuthority.recognizeSample(nativeAdapter,sample))) return false;
         const value = geometryValues(sample);
         if (!value) return false;
         const changed = lastGeometry && value.some((field,i) => field !== lastGeometry[i]); lastGeometry = value;
@@ -422,30 +337,24 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
     function prepareLaunch(entry, geometry) {
         if (!privateEntry.isProductCurrent(entry.productLease)) return null;
         const event = request, original = event && attemptBindings.get(event.attempt);
-        let diagnosticLease = null;
+        let evidenceLease = null;
         try {
-            if (original && event.item.payload === entry) diagnosticLease = hooks.renderer.registerAttempt(
+            if (original && event.item.payload === entry) evidenceLease = hooks.renderer.registerAttempt(
                 original.source.association.scope, original.source.association.pendingOwner, event.attempt);
         } catch (_) {
-            upstreamReport?.('ATTEMPT_REGISTRATION','DENIED_POLICY','ATTEMPT_REGISTRATION_THROW');
             fault();
         }
-        if (upstreamReport && !diagnosticLease) {
-            upstreamReport('DIAGNOSTIC_LEASE','DENIED_POLICY','DIAGNOSTIC_LEASE_MISSING');
-            upstreamReport('ATTEMPT_BINDING','DENIED_POLICY',!event?'REQUEST_MISSING':
-                event.item.payload!==entry?'REQUEST_ITEM_MISMATCH':!original?'ATTEMPT_BINDING_MISSING':'DIAGNOSTIC_LEASE_MISSING');
-        }
         const prepared = hooks.renderer.prepareDanmaku(entry.message, entry.generation, entry.video, geometry,
-            entry.settingsSnapshot, diagnosticLease, entry.productLease);
+            entry.settingsSnapshot, evidenceLease, entry.productLease);
         return prepared && Object.freeze({ ...prepared, start() { try { return prepared.start(); } finally { const proof=hooks.renderer.proofForAttempt(event?.attempt); if (proof) registry.observeRenderer(proof); } } });
     }
     return self = Object.freeze({ privateEntry, rendererObserver, createRuntime, start, synchronize, mediaChanged, geometryChanged, fenceClosedReplayTransport, transportFenced:token=>ownerPort.transportFenced(token), resumeFencedTransport(token){
         const sample=nativeAdapter?.readFacts(), player=sample?.facts?.player?.value;
-        if(!player||!devAuthority.recognizeSample(nativeAdapter,sample))return false;
+        if(!player||!readAuthority.recognizeSample(nativeAdapter,sample))return false;
         mediaObserver?.observe(player,{attributes:true,attributeFilter:['class']});
-        return devClosure.resumeFencedPresentation(token);
+        return retirementCoordinator.resumeFencedPresentation(token);
     },
-        devIsSuccessor:!!successor, noteDObservation:value=>owner?.noteDObservation(value), allowDRead:()=>owner?.allowDRead()===true, devMeta:()=>({owner,ownerPort,view,route,target,devClosure,renderer:hooks.renderer}),
+        noteObservation:value=>owner?.noteObservation(value), allowRead:()=>owner?.allowRead()===true,
         rendererEpoch,
         ownsRendererLease(epoch, lease, association) {
             return epoch === rendererEpoch && Boolean(association && view?.resolveProductLease(lease) === association);
@@ -456,15 +365,10 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
             return renderer.cleanupOverlay();
         },
         bind(value) { if (hooks) throw new TypeError('ALREADY_BOUND'); hooks = value; },
-        observeDetached(value) { if (diagnosticActive) { registry.observeDetached(value); requestDrain(); } },
+        observeDetached(value) { if (evidenceActive) { registry.observeDetached(value); requestDrain(); } },
         recognizeAttempt(scope, pendingOwner, attempt) {
             const original = attemptBindings.get(attempt);
             return original?.source?.association.scope === scope && original.source.association.pendingOwner === pendingOwner;
-        },
-        launch(entry, geometry, render) {
-            // Product presentation requires the actual selected transaction;
-            // this old Boolean adapter cannot stand in for queue confirmation.
-            return false;
         },
         retire() {
             if (retired) return;
@@ -479,9 +383,6 @@ function createProductionBridge({ api, realm, diagnostic = null, gateA = null, s
             return sample?.outcome==='TERMINAL' && ['TARGET_CHANGED','MODE_CHANGED','OWNER_REPLACED','CHILD_REPLACED',
                 'OWNER_BINDING_LOST','DOCUMENT_CHANGED'].includes(sample.reason);
         },
-        // Accessible only to private composition/tests, never assigned to a global.
-        inspect() { drain(); return Object.freeze({ failed, diagnostics: diagnosticActive ? registry.status().state : 'UNKNOWN',
-            owner: owner?.status().phase || 'NONE', lifetime: diagnosticActive ? lifetime.owner() : null }); }
     });
 }
 
