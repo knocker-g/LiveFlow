@@ -799,7 +799,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
  // The two parts of an unknown end. The operation: used up, its end unknown, for good; its record stays and no message can
  // still complete it. The one place that all tabs share: given back after a quarantine, when who held it can hold nothing any
  // more. Never by time alone: `why` names the proof the caller has.
- function detach({g,t,put,get,why,then}){
+ function detach({g,t,put,get,why,then,delay}){
     const held=g.active,[tabId,frameId,documentId,generation]=JSON.parse(held),route=activeRoute(g);
     if(!same(route,{tabId,frameId,documentId}))throw Error('INVALID_ACTIVE_ROUTE');
     get(held,(row,done)=>{
@@ -810,7 +810,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
           if(!metaOK(meta,route,generation)||!['ACTIVE','REVOKED'].includes(meta.state)){complete('UNKNOWN_DENY');return;}
           put(transportKey(route,generation),{...meta,state:'REVOKED'});
           put(held,row.stage==='CLOSED'?{...row,released:why}:{...row,stage:'UNKNOWN',classification:'EMISSION_UNKNOWN',released:why});
-          put(GLOBAL,{...g,active:null,hold:quarantine(g,t,held)});
+          put(GLOBAL,{...g,active:null,hold:quarantine(g,t,held,delay)});
           complete(then);
        });
     });
@@ -818,7 +818,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
  }
  // The page itself says that this generation ended in it completely: nothing on its way, no script left that could read.
  // RELEASED: a READ of it has an unknown end. CLEAR: none has.
- function releaseEnded({route,generation,binding,current}){
+ function releaseEnded({route,generation,binding,delay,current}){
     if(!routeOK(route)||!opOK(generation)||!bindingOK(binding?.id)||!Number.isSafeInteger(binding.epoch)||typeof current!=='function')return 'UNKNOWN_DENY';
     const proofKey=transportKey(route,generation),coverKey=coverageKey(route,generation);
     return transact([GLOBAL,proofKey,coverKey],(rows,put,get)=>{
@@ -826,7 +826,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        if(t===null||current()!==true||!metaOK(meta,route,generation)||!['ACTIVE','REVOKED'].includes(meta.state)||
           meta.binding!==binding.id||meta.epoch!==binding.epoch||!coverageOK(coverage,route,generation))return 'UNKNOWN_DENY';
        const holds=g.active!==null&&same(activeRoute(g),route)&&JSON.parse(g.active)[3]===generation;
-       if(holds)return detach({g,t,put,get,why:'LOCAL_END',then:'RELEASED'});
+       if(holds)return detach({g,t,put,get,why:'LOCAL_END',then:'RELEASED',delay});
        if(meta.state==='ACTIVE')put(proofKey,{...meta,state:'REVOKED'});
        return coverage.open===null?'CLEAR':'RELEASED';
     });

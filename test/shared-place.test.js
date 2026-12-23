@@ -70,6 +70,7 @@ test('a page says that its generation ended: only after it was revoked, with its
     assert.equal(await say(one, { epoch: 2 }), false, 'another epoch');
     assert.equal(await say(one, { generation: op(2) }), false, 'another generation');
     assert.equal(await say(one, { extra: 1 }), false, 'another shape');
+    for (const delay of [59999, 2 ** 31, 6e4 + .5, '90000', null]) assert.equal(await say(one, { delay }), false, 'another wait');
     assert.equal(await say(one), true);
     assert.equal(record(w).released, 'LOCAL_END'); spent(w);
     assert.deepEqual(one.pair.toPage.filter(m => m.kind === 'D_READ_ENDED_ACK').at(-1), { kind: 'D_READ_ENDED_ACK', generation: op(1), status: 'RELEASED' });
@@ -101,6 +102,17 @@ test('the quarantine goes on in a new Worker from what was observed, and is neve
     assert.equal(three.data.kind, 'WAIT_DATA_BUDGET');
     await w.go(29000); assert.equal((await visit(w, 3, 4)).data.kind, 'WAIT_DATA_BUDGET');
     await w.go(6000); await open(await visit(w, 3, 5));
+});
+
+test('a page that ended can only make the wait longer, also from the memory of the browser, and a new Worker goes on with what is left', async () => {
+    const { w, one, two } = await pair();
+    one.ledger.noteWait(600000); one.ledger.noteWait(90000); one.ledger.ended(); await settled(); one.pair.lose(); await settled();
+    assert.equal(shared(w).active, null); assert.equal(shared(w).hold.delay, 600000);
+    for (let i = 0; i < 5; i++) { await w.go(60000); w.timers = []; w.now += 1e6; w.start(); await visit(w, 4 + i, 4 + i); }
+    const left = shared(w).hold.delay; assert.ok(left >= 299000 && left <= 330000, String(left));
+    assert.equal((await visit(w, 3, 3)).data.kind, 'WAIT_DATA_BUDGET');
+    await w.go(left + 5000); assert.equal(shared(w).hold, undefined);
+    await open(await visit(w, 3, 13));
 });
 
 test('the delay of the last answer runs beside the quarantine in a new Worker, in full', async () => {

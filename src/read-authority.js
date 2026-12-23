@@ -578,7 +578,8 @@ function reportEnded(candidate,coordinator,receipt,channel,realm){
   try{timer=realm.setTimeout(()=>finish(null),5000);}catch{finish(null);return;}
   removeWake=channel.onWake(kind=>{if(kind==='DISCONNECTED')finish(null);});
   next.endedPacket=packet=>{if(packet.generation===value.operationId)finish(['RELEASED','CLEAR'].includes(packet.status)?packet.status:'DENIED');};
-  if(!next.post({kind:'D_READ_ENDED',generation:value.operationId,epoch:binding.epoch,binding:binding.id}))finish(null);
+  const asked=[last,dataReceipts.get(value.result)?.channel].map(c=>channelControls.get(c)?.waits.get(value.operationId)??0),delay=Math.max(...asked)||undefined;
+  if(!next.post({kind:'D_READ_ENDED',generation:value.operationId,epoch:binding.epoch,binding:binding.id,...(delay===undefined?{}:{delay})}))finish(null);
  });
 }
 function canHandoffInitial(candidate,previous){
@@ -651,7 +652,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
  const remove=()=>{if(contentChannels.get(document)===promise)contentChannels.delete(document);};
  promise=new Promise(resolve=>{
   let port;try{port=api.runtime.connect({name:readOnly?'lf-d-secure-r6-read-v1':'lf-d-secure-data-v1'});}catch(error){resolve(null);return;}
-  const pending=new Map(),used=new Set(),accounts=new Map(),wakeListeners=new Set(),admissions=new Map(),enrollments=new Map();const eligible=new Map(),bindings=new Map();let route=null,closed=false,accountSequence=0,channel;
+  const pending=new Map(),used=new Set(),accounts=new Map(),wakeListeners=new Set(),admissions=new Map(),enrollments=new Map();const eligible=new Map(),bindings=new Map(),waits=new Map();let route=null,closed=false,accountSequence=0,channel;
   function finishClose(peer){
    if(closed)return false;
    closed=true;
@@ -758,12 +759,12 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
       markInvocation(operation){
        const binding=capture();if(closed||!binding)throw Error('READ_PORT_CLOSED');
        port.postMessage({kind:'D_ACCOUNT',requestId:++accountSequence,generation,operation,action:'INVOCATION',epoch:binding.epoch,binding:binding.id});
-      },beforeDispatch:({key,onSent})=>issue(generation,'BEGIN',key,undefined,undefined,false,onSent),noEmission:({key})=>issue(generation,'NO_EMISSION',key),fail:({key,delay,failure})=>account(capture(),generation,'FAIL',key,delay,undefined,false,undefined,undefined,undefined,false,false,false,failure),unknown:key=>issue(generation,'UNKNOWN',key),ended(){
+      },beforeDispatch:({key,onSent})=>issue(generation,'BEGIN',key,undefined,undefined,false,onSent),noEmission:({key})=>issue(generation,'NO_EMISSION',key),fail:({key,delay,failure})=>account(capture(),generation,'FAIL',key,delay,undefined,false,undefined,undefined,undefined,false,false,false,failure),unknown:key=>issue(generation,'UNKNOWN',key),noteWait(delay){waits.set(generation,Math.max(delay,waits.get(generation)??0));},ended(){
        // The browser closes the port of a page that it takes into memory before it delivers a last word there. A message of its own arrives.
-       const binding=capture();
-       if(binding)try{void Promise.resolve(api.runtime.sendMessage({kind:'D_PAGE_KEPT',generation,epoch:binding.epoch,binding:binding.id})).catch(()=>{});}catch{}
+       const binding=capture(),delay=waits.get(generation);
+       if(binding)try{void Promise.resolve(api.runtime.sendMessage({kind:'D_PAGE_KEPT',generation,epoch:binding.epoch,binding:binding.id,...(delay===undefined?{}:{delay})})).catch(()=>{});}catch{}
       }});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
-    channelControls.set(channel,{port,eligible,admissions,enrollments,bindings,post(packet){if(closed)return false;try{port.postMessage(packet);return true;}catch{return false;}}});
+    channelControls.set(channel,{port,eligible,admissions,enrollments,bindings,waits,post(packet){if(closed)return false;try{port.postMessage(packet);return true;}catch{return false;}}});
     openSignal?.removeEventListener('abort',closeLocal);resolve(channel);return;
    }
    if(packet?.kind==='D_DATA_WAIT'){

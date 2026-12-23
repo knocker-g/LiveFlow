@@ -210,6 +210,8 @@ function createDataWaitQueue(store, host) {
     return {begin, end, remove, wake, hasOther:port=>[...queue.values()].some(row=>row.port!==port&&!row.cleanOnly)};
 }
 const HOLD_STEP_MS=5000;
+// A page that ended may add how long the server asked to wait. It can only make the quarantine longer.
+const endedShape=request=>{const n=Reflect.ownKeys(request).length;return n===4||n===5&&Number.isSafeInteger(request.delay)&&request.delay>=60000&&request.delay<=2147483647;};
 function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
  if(installedWorkers.has(api))return false;installedWorkers.add(api);
  const makeVerifier=purpose=>{try{
@@ -330,14 +332,14 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
   if(request?.kind!=='D_PAGE_KEPT'||!accountingStore?.releaseEnded)return;
   // The top frame of a page in that memory has another number. Its Document is the same, and the ledger compares that.
   const route=inspectSender(sender?.documentLifecycle==='cached'?{id:sender.id,url:sender.url,tab:sender.tab,documentId:sender.documentId,frameId:0}:sender,api.runtime.id);
-  if(!route||Reflect.ownKeys(request).length!==4||!/^[a-f0-9]{32}$/.test(request.generation)||!/^[a-f0-9]{32}$/.test(request.binding))return;
-  const {generation,epoch,binding}=request;
+  if(!route||!endedShape(request)||!/^[a-f0-9]{32}$/.test(request.generation)||!/^[a-f0-9]{32}$/.test(request.binding))return;
+  const {generation,epoch,binding,delay}=request;
   const part=()=>{
    if(connected(route))return;
    partings.delete(route.documentId);
    void (async()=>{
     let status=null;
-    try{status=await accountingStore.releaseEnded({route,generation,binding:{id:binding,epoch},current:()=>!connected(route)});}catch{}
+    try{status=await accountingStore.releaseEnded({route,generation,binding:{id:binding,epoch},delay,current:()=>!connected(route)});}catch{}
     if(status==='RELEASED'){dataQueue.wake();void planWake().catch(()=>{});}
    })();
   };
@@ -436,11 +438,11 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
    // The page says that everything of one of its generations ended in it. Which page speaks is the word of the browser, and
    // which generation the binding that only this page got. Nothing is given back that the ledger does not find held by it.
    if(request?.kind==='D_READ_ENDED'){
-    if(closed||Reflect.ownKeys(request).length!==4||!/^[a-f0-9]{32}$/.test(request.generation)||!/^[a-f0-9]{32}$/.test(request.binding))return;
+    if(closed||!endedShape(request)||!/^[a-f0-9]{32}$/.test(request.generation)||!/^[a-f0-9]{32}$/.test(request.binding))return;
     const {generation}=request,record=spent.get(generation);
     if(record&&(!record.revoked||offered===generation))return;
     let status='UNKNOWN_DENY';
-    try{status=await accountingStore.releaseEnded({route,generation,binding:{id:request.binding,epoch:request.epoch},current:()=>!closed});}catch{}
+    try{status=await accountingStore.releaseEnded({route,generation,binding:{id:request.binding,epoch:request.epoch},delay:request.delay,current:()=>!closed});}catch{}
     if(!closed)try{port.postMessage({kind:'D_READ_ENDED_ACK',generation,status});}catch{}
     if(status==='RELEASED'){dataQueue.wake();void planWake().catch(()=>{});}
     return;
