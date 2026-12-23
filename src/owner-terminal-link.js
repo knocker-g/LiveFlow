@@ -1,6 +1,6 @@
 'use strict';
 
-// ISOLATED-private denial capability. It cannot create or restore acquisition.
+// Private denial capability. It cannot create or restore acquisition.
 function createOwnerTerminalLink({ document, route, port }) {
     if (!document || typeof document !== 'object' || !route || !port ||
         typeof port.disconnect !== 'function') throw Error('MISSING_ORIGINAL_BINDING');

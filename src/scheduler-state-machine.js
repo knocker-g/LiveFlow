@@ -28,7 +28,7 @@
         observe,
         onEvaluationExit,
         mayArm,
-        allowDScheduler,
+        allowScheduler,
         prepareLaunch
     } = {}) {
         const itemObserver = privateSchedulers.get(queue);
@@ -71,7 +71,7 @@
         }
 
         function arm(delay) {
-            if (allowDScheduler?.()===false) { nextArm=delay;return false; }
+            if (allowScheduler?.()===false) { nextArm=delay;return false; }
             if (closing || (typeof mayArm === 'function' && !mayArm())) { nextArm = delay; return false; }
             if (state !== STATES.IDLE || queueDepth() === 0 || !Number.isFinite(delay) || delay < 0) return false;
             state = STATES.ARMED;
@@ -246,7 +246,7 @@
             if (state !== STATES.ARMED) return;
             const expectedGeneration = armedGeneration;
             timerHandle = null;
-            if(allowDScheduler?.()===false){state=STATES.IDLE;nextArm=0;return;}
+            if(allowScheduler?.()===false){state=STATES.IDLE;nextArm=0;return;}
             evaluateOpportunity(expectedGeneration);
         }
 
@@ -259,7 +259,7 @@
         }
 
         function resumeArm() {
-            if (allowDScheduler?.()===false || closing || nextArm === null || (typeof mayArm === 'function' && !mayArm())) return false;
+            if (allowScheduler?.()===false || closing || nextArm === null || (typeof mayArm === 'function' && !mayArm())) return false;
             const delay = nextArm; nextArm = null;
             return arm(delay);
         }

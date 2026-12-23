@@ -1,10 +1,10 @@
 (function (root, factory) {
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
-    else root.LiveFlowDiagnosticScopeCore = api;
+    else root.LiveFlowEvidenceScopeCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
     'use strict';
-    // Diagnostic transport only. Never gates a read, launch or lifecycle transition.
+    // Evidence only. Never gates a read, launch or lifecycle transition.
     function createScopes(lifecycle, value, apply, { maximumBuffered = 64, maximumArchives = 8,
         closureValid = () => true, closureReady = () => true } = {}) {
         let epoch = 0, discardedIncomplete = 0;
@@ -30,8 +30,8 @@
             return epoch;
         }
         function receive(message) {
-            const s = scopes.get(message.diagnosticScopeEpoch);
-            const seq = message.diagnosticSequence;
+            const s = scopes.get(message.scopeEpoch);
+            const seq = message.eventSequence;
             if (!s || message.pageLifecycleGeneration !== s.lifecycle ||
                 !Number.isSafeInteger(seq) || seq < 1) return false;
             if (seq <= s.sequence || s.buffer.has(seq)) return false;
@@ -50,8 +50,8 @@
                 const next = s.buffer.get(s.sequence + 1);
                 s.buffer.delete(++s.sequence);
                 apply(s.value, next);
-                if (next.diagnosticIncomplete === true) s.fault = true;
-                if (next.diagnosticTerminal === true) {
+                if (next.eventIncomplete === true) s.fault = true;
+                if (next.eventTerminal === true) {
                     s.terminal = true;
                     s.waiting = !closureReady(s.value);
                     if (!s.waiting && !closureValid(s.value)) s.fault = true;

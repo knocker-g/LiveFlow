@@ -1,32 +1,29 @@
 'use strict';
-// Isolated DEV admission domain. Never imports/recognizes Native admission samples.
-// Sender transport and DATA receipts are separate from PAGE_OBSERVED video semantics.
+// The admission domain of the page side. Sender transport and DATA receipts are separate from what the page shows of the video.
 const {captureNativeAccess}=require('./native-facts.js');
 const {validateEnvelope}=require('./bootstrap-contract.js');
-// Same strict URL predicate as production-content.js:22; not an authority oracle.
+// The same strict URL predicate as in production-content.js; it grants nothing.
 function targetFromURL(raw){try{if(typeof raw!=='string')return undefined;const u=new URL(raw);if(u.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(u.hostname)||u.port||u.username||u.password)return undefined;if(u.pathname==='/watch'){const v=u.searchParams.getAll('v');return v.length===1&&v[0]?v[0]:undefined;}const m=/^\/live\/([^/]+)$/.exec(u.pathname);return m?decodeURIComponent(m[1]):u.pathname==='/live/'?undefined:null;}catch{return undefined;}}
 const candidates=new WeakMap(),tickets=new WeakMap(),samples=new WeakMap(),dataReceipts=new WeakMap();
-const installedWorkers=new WeakSet(),contentChannels=new WeakMap();
+const contentChannels=new WeakMap();
 let generation=0;
-function observeTarget(realm,note,initial){
+function observeTarget(realm,initial){
   try{
    const raw=captureNativeAccess(realm).url(realm.document);
    const target=targetFromURL(raw);
    if(initial&&target===null)initial.home=new URL(raw).pathname==='/';
    return target;
   }
-  catch{note?.('NAVIGATION_OBSERVATION_FAILED');return undefined;}
+  catch{return undefined;}
  }
-function observe(realm,route,snapshot,replay=false,h1,note){
-  let reason='SOURCE_OBSERVATION_UNKNOWN',leaf='ACCESSOR_UNAVAILABLE';
+function observe(realm,route,snapshot,replay=false){
+  let reason='SOURCE_OBSERVATION_UNKNOWN';
   try{
    const n=captureNativeAccess(realm,replay);
-   leaf='OBSERVATION_THROW';
    const d=realm.document,targetId=targetFromURL(n.url(d));if(snapshot)snapshot.target=targetId;
-   if(targetId===undefined){note?.('NAVIGATION_OBSERVATION_FAILED');return {state:'UNKNOWN',reason:'NAVIGATION_OBSERVATION_FAILED'};}
-   if(!targetId){note?.('NONWATCH');return {state:'NONWATCH'};}
+   if(targetId===undefined){return {state:'UNKNOWN',reason:'NAVIGATION_OBSERVATION_FAILED'};}
+   if(!targetId){return {state:'NONWATCH'};}
   function one(receiver,selector,top=false){
-    leaf='QUERY_FAILED';
     const list=top?n.queryDocument(receiver,selector):n.query(receiver,selector);
    const count=n.length(list), isVideo=selector.startsWith('video');
    if(snapshot&&!isVideo){
@@ -35,15 +32,10 @@ function observe(realm,route,snapshot,replay=false,h1,note){
     snapshot[top?'watch':'player']=count===0?'ZERO':count===1?'ONE':'MULTIPLE_SAME_DOCUMENT_CONNECTED';
    }
    if(count!==1){reason=top?'WATCH_NOT_UNIQUE':isVideo?'VIDEO_NOT_UNIQUE':'PLAYER_NOT_UNIQUE';
-    if(h1&&(count===0||Number.isSafeInteger(count)&&count>1))
-     h1('FIRST_FAILURE',(top?'WATCH':isVideo?'VIDEO':'PLAYER')+(count===0?'_ZERO':'_MULTIPLE'));
-     const kind=top?'WATCH':isVideo?'VIDEO':'PLAYER';
-     leaf=count===0?kind+'_MISSING':Number.isSafeInteger(count)&&count>1?kind+'_MULTIPLE':'QUERY_FAILED';
      throw Error('AMBIGUOUS');}
    return n.item(list,0);
   }
   const watch=one(d,'ytd-watch-flexy',true);
-    leaf='OBSERVATION_THROW';
     if(snapshot?.gapProbe){
     if(n.connected(watch)!==true||n.ownerDocument(watch)!==d||!n.contains(d,watch)){
      reason='OWNERSHIP';throw Error('OWNERSHIP');
@@ -51,20 +43,19 @@ function observe(realm,route,snapshot,replay=false,h1,note){
     snapshot.watchRef=watch;
    }
    const player=one(watch,'#movie_player, .html5-video-player'),video=one(player,'video.html5-main-video, video');
-   leaf='OBSERVATION_THROW';
    for(const [x,parent]of [[watch,d],[player,watch],[video,player]]){
-    if(n.connected(x)!==true){reason='OWNERSHIP';leaf='CONNECTIVITY_INVALID';throw Error('OWNERSHIP');}
-    if(n.ownerDocument(x)!==d){reason='OWNERSHIP';leaf='OWNER_DOCUMENT_MISMATCH';throw Error('OWNERSHIP');}
-    if(!n.contains(parent,x)){reason='OWNERSHIP';leaf='CONTAINMENT_INVALID';throw Error('OWNERSHIP');}
+    if(n.connected(x)!==true){reason='OWNERSHIP';throw Error('OWNERSHIP');}
+    if(n.ownerDocument(x)!==d){reason='OWNERSHIP';throw Error('OWNERSHIP');}
+    if(!n.contains(parent,x)){reason='OWNERSHIP';throw Error('OWNERSHIP');}
    }
-   if(n.closest(player,'ytd-miniplayer')||n.closest(video,'ytd-miniplayer')){reason='MINIPLAYER';leaf='MINIPLAYER';throw Error('MINIPLAYER');}
+   if(n.closest(player,'ytd-miniplayer')||n.closest(video,'ytd-miniplayer')){reason='MINIPLAYER';throw Error('MINIPLAYER');}
   const ad=n.hasClass(player,'ad-showing')||n.hasClass(player,'ad-interrupting'),readyState=n.readyState(video);
   const ended=replay||readyState>=2?n.ended(video):undefined,ready=readyState>=2&&!ended;
   if(snapshot){snapshot.readiness=ad?'AD_WAIT':!ready?'MEDIA_NOT_READY':'MEDIA_READY';snapshot.nativeEnded=ended;}
   const value={document:d,watch,player,video,targetId,route,native:n,visible:!n.hidden(d),ready,adActive:ad,seeking:n.seeking(video),paused:n.paused(video),position:n.position(video),rate:n.rate(video),ended,...(replay?{duration:n.duration(video),ended,
    mediaWaiting: Number.isInteger(readyState)&&readyState>=0&&readyState<2&&ended===false}:{})};
   return {state:ad||!ready?'WAIT':'READY',value};
- }catch{h1?.('FIRST_FAILURE',reason==='OWNERSHIP'?'OWNERSHIP_INVALID':reason);note?.(leaf);return {state:'UNKNOWN',reason};}
+ }catch{return {state:'UNKNOWN',reason};}
 }
 function admit({realm,route,result,operationId,previous=null,coordinator=null,receipt=null,replayScope}){
  const data=dataReceipts.get(result);if(!data||data.operationId!==operationId||!['tabId','frameId','documentId'].every(k=>data.route[k]===route[k]))return null;
@@ -81,12 +72,11 @@ function admit({realm,route,result,operationId,previous=null,coordinator=null,re
 }
 function replayCurrent(v){
   const data=dataReceipts.get(v.result),scope=v.replayScope;
-  const h1=scope?.h1;
-   if(v.revoked){h1?.("FIRST_FAILURE","REVOKED");return false;}
-   if(data?.replayReady!==true||data.used!==true){h1?.("FIRST_FAILURE","RECEIPT_MISMATCH");return false;}
+   if(v.revoked){return false;}
+   if(data?.replayReady!==true||data.used!==true){return false;}
    if(v.r6Transport)return v.r6Transport.closed===false&&scope?.current()===true;
-   if(data.channel?.closed!==false){h1?.("FIRST_FAILURE","ORIGINAL_PORT_CLOSED");return false;}
-   if(scope?.channel()!==data.channel){h1?.("FIRST_FAILURE","CHANNEL_MISMATCH");return false;}
+   if(data.channel?.closed!==false){return false;}
+   if(scope?.channel()!==data.channel){return false;}
    return scope.current();
  }
  function liveEnd(c,channel,eventTarget){
@@ -97,44 +87,39 @@ function replayCurrent(v){
   return s.state==='WAIT'&&snapshot.nativeEnded===true&&f.visible&&!f.adActive&&!f.seeking&&
      ['document','watch','player','video','targetId'].every(k=>v[k]===f[k])?f:null;
  }
- function h1References(value,v,h1,note){
-   return ['document','watch','player','video','targetId'].every(k=>{
-    const exact=value[k]===v[k];
-    if(!exact&&h1)h1('FIRST_FAILURE','REFERENCE_'+(k==='targetId'?'TARGET':k.toUpperCase()));
-     if(!exact)note?.((k==='targetId'?'TARGET':k.toUpperCase())+'_REFERENCE_MISMATCH');
-     return exact;
-    });
+ function sameReferences(value,v){
+   return ['document','watch','player','video','targetId'].every(k=>value[k]===v[k]);
  }
  function current(c){
-   const v=candidates.get(c),h1=v?.replayScope?.h1;
+   const v=candidates.get(c);
    if(v?.mode==='replay'&&!replayCurrent(v))return false;
-   if(!v||!v.live){h1?.("FIRST_FAILURE","REVOKED");return false;}
-   if(v.realm.document!==v.document){h1?.("FIRST_FAILURE","REFERENCE_DOCUMENT");return false;}
-   const s=observe(v.realm,v.route,undefined,false,h1);
-   if(s.state==='NONWATCH'){h1?.("FIRST_FAILURE","NONWATCH");return false;}
-   return ['READY','WAIT'].includes(s.state)&&h1References(s.value,v,h1);
+   if(!v||!v.live){return false;}
+   if(v.realm.document!==v.document){return false;}
+   const s=observe(v.realm,v.route);
+   if(s.state==='NONWATCH'){return false;}
+   return ['READY','WAIT'].includes(s.state)&&sameReferences(s.value,v);
  }
 function observation(c,channel,dispatch=false,interrupted){
- const v=candidates.get(c),receipt=dataReceipts.get(v?.result),h1=v?.replayScope?.h1;
-  if(!v?.live){h1?.("FIRST_FAILURE","REVOKED");return 'INVALID';}
-  if((v.r6Transport??channel)?.closed!==false){h1?.("FIRST_FAILURE","ORIGINAL_PORT_CLOSED");return 'INVALID';}
-  if(receipt?.channel!==channel){h1?.("FIRST_FAILURE","CHANNEL_MISMATCH");return 'INVALID';}
-  if(v.realm.document!==v.document){h1?.("FIRST_FAILURE","REFERENCE_DOCUMENT");return 'INVALID';}
+ const v=candidates.get(c),receipt=dataReceipts.get(v?.result);
+  if(!v?.live){return 'INVALID';}
+  if((v.r6Transport??channel)?.closed!==false){return 'INVALID';}
+  if(receipt?.channel!==channel){return 'INVALID';}
+  if(v.realm.document!==v.document){return 'INVALID';}
  if(v.mode==='replay'&&!replayCurrent(v))return 'INVALID';
-  const snapshot={gapProbe:true},s=observe(v.realm,v.route,snapshot,false,h1);
- if(snapshot.target!==v.targetId){h1?.("FIRST_FAILURE","REFERENCE_TARGET");return 'INVALID';}
+  const snapshot={gapProbe:true},s=observe(v.realm,v.route,snapshot);
+ if(snapshot.target!==v.targetId){return 'INVALID';}
  if(s.state==='UNKNOWN'&&v.mode==='live'&&v.confirmed&&(
      s.reason==='WATCH_NOT_UNIQUE'&&snapshot.watch==='ZERO'||
      s.reason==='PLAYER_NOT_UNIQUE'&&snapshot.player==='ZERO'&&snapshot.watchRef===v.watch))return 'GAP';
  if(dispatch&&v.mode==='live'&&s.state==='READY'&&(s.value.paused||s.value.seeking)){
-    if(!v.confirmed||v.revoked||!v.liveScope?.current()||!h1References(s.value,v,h1))return 'INVALID';
+    if(!v.confirmed||v.revoked||!v.liveScope?.current()||!sameReferences(s.value,v))return 'INVALID';
     return interrupted?.(s.value)===true?'READY':'WAIT';
  }
- return ['READY','WAIT'].includes(s.state)&&h1References(s.value,v,h1)
+ return ['READY','WAIT'].includes(s.state)&&sameReferences(s.value,v)
      ? (dispatch&&v.mode==='live'&&(s.value.paused||s.value.seeking||!s.value.visible&&
          (!Number.isFinite(s.value.rate)||s.value.rate<=0||!Number.isFinite(s.value.position)||s.value.position<0))?'WAIT':s.state) : 'INVALID';
 }
-function sample(c){const v=candidates.get(c);if(!v||!current(c))return null;const s=observe(v.realm,v.route,undefined,v.mode==='replay',v.replayScope?.h1);if(!['READY','WAIT'].includes(s.state))return null;const values={...s.value,mode:v.mode};const facts=Object.fromEntries(Object.entries(values).filter(([k])=>!['native','route'].includes(k)).map(([k,value])=>[k,Object.freeze({state:'KNOWN',basis:k==='targetId'?'PAGE_OBSERVED':'ISOLATED_TOP_OBSERVATION',value})]));const x=Object.freeze({domain:v.mode==='replay'?'D_PRIVATE_REPLAY':'D_SECURE_UI_INDEPENDENT',facts:Object.freeze(facts)});samples.set(x,v.adapter);return x;}
+function sample(c){const v=candidates.get(c);if(!v||!current(c))return null;const s=observe(v.realm,v.route,undefined,v.mode==='replay');if(!['READY','WAIT'].includes(s.state))return null;const values={...s.value,mode:v.mode};const facts=Object.fromEntries(Object.entries(values).filter(([k])=>!['native','route'].includes(k)).map(([k,value])=>[k,Object.freeze({state:'KNOWN',basis:k==='targetId'?'PAGE_OBSERVED':'ISOLATED_TOP_OBSERVATION',value})]));const x=Object.freeze({domain:v.mode==='replay'?'D_PRIVATE_REPLAY':'D_SECURE_UI_INDEPENDENT',facts:Object.freeze(facts)});samples.set(x,v.adapter);return x;}
 function replayEffectCurrent(candidate){
   const v=candidates.get(candidate),sampled=sample(candidate);
   if(v?.mode!=='replay'||!v.confirmed||!sampled)return false;
@@ -148,9 +133,9 @@ function mint(c){const v=candidates.get(c);if(!v||v.claimed||!current(c))return 
 function consume(t,config){const x=tickets.get(t);if(!x||x.used)return false;x.used=true;if(!current(x.c)||config.document!==x.v.document||config.nativeFacts||
      !['tabId','frameId','documentId'].every(k=>config.route?.[k]===x.v.route[k]))return false;
   if(x.v.mode==='live')return Object.freeze({
-      domain:'D_PRIVATE_LIVE_RETIREMENT',operationId:x.v.operationId,h1:x.v.liveScope?.h1,
+      domain:'D_PRIVATE_LIVE_RETIREMENT',operationId:x.v.operationId,ended:x.v.liveScope?.ended,
       parkableLivePause,
-      pauseCurrent:()=>replayReplacementReadiness(x.c,undefined,false,true)==='WAIT',
+      pauseCurrent:()=>replayReplacementReadiness(x.c,false,true)==='WAIT',
       isOriginalTransport:channel=>x.v.r6Transport
         ? x.v.r6Transport===channel&&x.v.closureCutover?.channel===channel&&x.v.closureCutover.peerClosed
         : dataReceipts.get(x.v.result)?.channel===channel,
@@ -161,26 +146,18 @@ function consume(t,config){const x=tickets.get(t);if(!x||x.used)return false;x.u
       }
     });
   const samples=new WeakSet();
-  return Object.freeze({domain:'D_PRIVATE_REPLAY',operationId:x.v.operationId,h1:x.v.replayScope.h1,
+  return Object.freeze({domain:'D_PRIVATE_REPLAY',operationId:x.v.operationId,ended:x.v.replayScope.ended,
    isOriginalTransport:channel=>dataReceipts.get(x.v.result)?.channel===channel,
    navigationChanged:(crossWatchOnly=false)=>(x.v.r6Transport||x.v.replayScope.channel()===dataReceipts.get(x.v.result)?.channel)&&
      (crossWatchOnly?x.v.replayScope.liveNavigationChanged():x.v.replayScope.navigated()),
-   readFacts(noteFailure){const facts=ownerFacts(x.c,config.readPendingCount,noteFailure);samples.add(facts);return Object.freeze(facts);},
+   readFacts(){const facts=ownerFacts(x.c,config.readPendingCount);samples.add(facts);return Object.freeze(facts);},
    validate(facts,owner){return x.v.owner===owner&&!!owner&&samples.has(facts)&&current(x.c);}});
  }
-function ownerFacts(c,pending,noteFailure){
-  let reason='READ_FACTS_SOURCE_UNAVAILABLE';
-  try{
-   const v=candidates.get(c),x=sample(c);if(!v||!x)throw Error('SOURCE_STALE');
-   reason='READ_FACTS_OTHER_THROW';
-   const f=Object.fromEntries(Object.entries(x.facts).map(([k,z])=>[k,z.value]));
-   return {...f,lifecycle:v.epoch,revision:v.epoch,generation:v.epoch,currentTime:f.position,playbackRate:f.rate,owned:true,capability:v.mode==='live',
-     clockCurrent:(reason='READ_FACTS_CLOCK_THROW',Number.isFinite(v.realm.performance.now())),
-     schedulerPendingCount:(reason='READ_FACTS_SCHEDULER_THROW',pending())};
-  }catch(error){
-   try{noteFailure?.(reason);}catch{}
-   throw error;
-  }
+function ownerFacts(c,pending){
+  const v=candidates.get(c),x=sample(c);if(!v||!x)throw Error('SOURCE_STALE');
+  const f=Object.fromEntries(Object.entries(x.facts).map(([k,z])=>[k,z.value]));
+  return {...f,lifecycle:v.epoch,revision:v.epoch,generation:v.epoch,currentTime:f.position,playbackRate:f.rate,owned:true,capability:v.mode==='live',
+    clockCurrent:Number.isFinite(v.realm.performance.now()),schedulerPendingCount:pending()};
  }
 function envelope(c,operationId){const v=candidates.get(c);if(!v||!current(c))return null;const {operationId:unused,...result}=v.result;return {version:1,operationId,route:v.route,result};}
 const channelControls=new WeakMap();
@@ -287,44 +264,42 @@ const r6Crypto=(()=>{try{return (function createRebindPrimitives(crypto, Encoder
 })(globalThis.crypto,globalThis.TextEncoder,
  globalThis.btoa.bind(globalThis),globalThis.atob.bind(globalThis));}catch{return null;}})();
 function exactRoute(a,b){return !!a&&!!b&&['tabId','frameId','documentId'].every(k=>a[k]===b[k]);}
-// Parking only. Neither READ eligibility nor R7 activation uses this predicate.
+// Parking only. Neither READ eligibility nor the replacement of a connection uses this predicate.
 function parkableLivePause(f){
  return f?.paused===true&&(f.visible===true||f.visible===false)&&f.ready===true&&f.seeking===false&&
    f.adActive===false&&f.ended===false&&Number.isFinite(f.position)&&f.position>=0&&
    Number.isFinite(f.rate)&&f.rate>0;
 }
-function replayReplacementReadiness(candidate,note,allowBackground=false,checkPause=false,activeRead=false){
-  const invalid=leaf=>{note?.(leaf);return 'INVALID';};
+function replayReplacementReadiness(candidate,allowBackground=false,checkPause=false,activeRead=false){
   const v=candidates.get(candidate);
-  if(!v?.r6Signer)return invalid(v?'SIGNER_MISSING':'CANDIDATE_MISSING');
-  if(!v.live)return invalid('OWNER_NOT_LIVE');
-  if(v.revoked)return invalid('OWNER_REVOKED');
-  if(!v.confirmed)return invalid('ADMISSION_NOT_CONFIRMED');
-  if(v.realm.document!==v.document)return invalid('DOCUMENT_MISMATCH');
+  if(!v?.r6Signer)return 'INVALID';
+  if(!v.live)return 'INVALID';
+  if(v.revoked)return 'INVALID';
+  if(!v.confirmed)return 'INVALID';
+  if(v.realm.document!==v.document)return 'INVALID';
   if(v.mode==='live'){
-    if(!v.liveScope?.current(note))return invalid('NAVIGATION_MISMATCH');
-    const observed=observe(v.realm,v.route,undefined,true,undefined,note), f=observed.value;
-    if(!['READY','WAIT'].includes(observed.state)||!h1References(f,v,undefined,note))return invalid('UNKNOWN');
-    if(f.seeking&&!activeRead)return invalid('SEEKING');
-    if(f.ended!==false)return invalid('ENDED');
+    if(!v.liveScope?.current())return 'INVALID';
+    const observed=observe(v.realm,v.route,undefined,true), f=observed.value;
+    if(!['READY','WAIT'].includes(observed.state)||!sameReferences(f,v))return 'INVALID';
+    if(f.seeking&&!activeRead)return 'INVALID';
+    if(f.ended!==false)return 'INVALID';
     if(activeRead&&(f.seeking||f.paused))return observed.state==='READY'&&f.visible?'READY':'WAIT';
     if(checkPause)return observed.state==='READY'&&parkableLivePause(f)?'WAIT':'INVALID';
     return observed.state==='READY'&&(f.visible||allowBackground&&Number.isFinite(f.rate)&&f.rate>0)&&!f.paused?'READY':'WAIT';
   }
-  if(v.mode!=='replay')return invalid('MODE_MISMATCH');
-  if(!v.replayScope.current(note))return invalid('UNKNOWN');
-  const s=observe(v.realm,v.route,undefined,true,undefined,note),f=s.value;
-  if(!['READY','WAIT'].includes(s.state)||!h1References(f,v,undefined,note))return invalid('UNKNOWN');
-  if(f.seeking)return invalid('SEEKING');
-  if(f.ended!==false)return invalid('ENDED');
+  if(v.mode!=='replay')return 'INVALID';
+  if(!v.replayScope.current())return 'INVALID';
+  const s=observe(v.realm,v.route,undefined,true),f=s.value;
+  if(!['READY','WAIT'].includes(s.state)||!sameReferences(f,v))return 'INVALID';
+  if(f.seeking)return 'INVALID';
+  if(f.ended!==false)return 'INVALID';
   if(f.adActive||f.mediaWaiting)return 'WAIT';
-  if(s.state!=='READY')return invalid('MEDIA_READINESS_INVALID');
-  if(!v.replayScope.validTiming(f,note))return invalid('UNKNOWN');
+  if(s.state!=='READY')return 'INVALID';
+  if(!v.replayScope.validTiming(f))return 'INVALID';
  return f.visible&&!f.paused?'READY':'WAIT';
 }
 function replayReplacementCurrent(candidate){return replayReplacementReadiness(candidate)==='READY';}
-async function replaceReadTransport(api,candidate,old,ownerPort,locallyFenced,signal,diagnose){
- const denied=reason=>{diagnose?.('DENIED_POLICY',reason);return null;};
+async function replaceReadTransport(api,candidate,old,ownerPort,locallyFenced,signal){
  const v=candidates.get(candidate),prior=channelControls.get(old);
  const lifetime=ownerPort?.readLifetime(), owner=lifetime?.owner, suspension=lifetime?.phase;
  const current=()=>!signal.aborted&&old.closed===true&&v.owner===owner&&
@@ -334,67 +309,57 @@ async function replaceReadTransport(api,candidate,old,ownerPort,locallyFenced,si
     (v.r6Transport ? v.mode!=='live'||v.r6Transport!==old||v.closureCutover?.channel!==old||
       !v.closureCutover.peerClosed||prior.bindings.get(v.operationId)!==v.closureCutover.binding
       : dataReceipts.get(v.result)?.channel!==old))
-    return denied('R7_ATTEMPT_BINDING_DENIED');
- if(!current())return denied('R7_ATTEMPT_STALE');
+    return null;
+ if(!current())return null;
  v.r6Attempted=old;
- diagnose?.('STARTED','R7_ATTEMPT_STARTED');
- const next=await connectDataChannel(api,v.document,undefined,true,signal);
- if(!next)return denied('R7_REPLACEMENT_PORT_UNAVAILABLE');
- if(!current()||!exactRoute(next.route,v.route)){next?.close();return denied('R7_REPLACEMENT_PORT_STALE');}
+ const next=await connectDataChannel(api,v.document,true,signal);
+ if(!next)return null;
+ if(!current()||!exactRoute(next.route,v.route)){next?.close();return null;}
  const control=channelControls.get(next);
  const attempt=v.r6Signer.start({oldPort:prior.port,newPort:control.port,expectedEpoch:v.closureCutover?.binding.epoch??1,expectedBinding:v.closureCutover?.binding.id??v.r6Binding,fenced:current});
- if(!attempt){next.close();return denied('R7_SIGNER_START_DENIED');}
+ if(!attempt){next.close();return null;}
  return new Promise(resolve=>{
   let offer=null,done=false,proofSent=false;
   const finish=accepted=>{
    if(done)return;
    done=true;removeWake();signal.removeEventListener('abort',lost);control.replacementPacket=null;
    if(!accepted){next.close();resolve(null);return;}
-   if(!current()||next.closed){diagnose?.('DENIED_POLICY','R7_ACK_CURRENTNESS_DENIED');next.close();resolve(null);return;}
+   if(!current()||next.closed){next.close();resolve(null);return;}
    const binding=Object.freeze({epoch:offer.expectedEpoch+1,id:offer.newBinding});
    control.bindings.set(v.operationId,binding);
    control.r7Acknowledged=binding;
    control.eligible.set(v.operationId,()=>v.mode==='live'?(v.r6Transport===next&&
-     replayReplacementReadiness(candidate,undefined,false,false,true)==='READY'&&
+     replayReplacementReadiness(candidate,false,false,true)==='READY'&&
      observation(candidate,dataReceipts.get(v.result)?.channel,true,ownerPort.interruptedRead)==='READY'?'live':null):replayEffectCurrent(candidate)?'replay':null);
    resolve(next);
   };
-  const abort=reason=>{
-   if(!done)diagnose?.(reason==='R7_ACK_NOT_OBSERVED'?'UNKNOWN':'DENIED_POLICY',reason);
-   finish(false);
-  };
-  const lost=()=>abort('R7_ACK_NOT_OBSERVED');
+  const lost=()=>finish(false);
   const removeWake=next.onWake(event=>{if(event==='DISCONNECTED')lost();});
   signal.addEventListener('abort',lost,{once:true});
   control.replacementPacket=async packet=>{
-   if(done||!current()){abort('R7_PACKET_STALE');return;}
+   if(done||!current()){finish(false);return;}
    if(packet.kind==='D_R6_CHALLENGE'){
     if(offer)return;
-    diagnose?.('STARTED','R7_CHALLENGE_RECEIVED');
-    if(Reflect.ownKeys(packet).length!==2){abort('R7_CHALLENGE_INVALID');return;}
+    if(Reflect.ownKeys(packet).length!==2){finish(false);return;}
     offer=packet.offer;
     try{
      const signature=await v.r6Signer.prove(control.port,offer);
      if(done){finish(false);return;}
-     if(!signature){abort('R7_PROOF_UNAVAILABLE');return;}
-     if(!current()){abort('R7_PROOF_STALE');return;}
+     if(!signature){finish(false);return;}
+     if(!current()){finish(false);return;}
      proofSent=true;
-     if(!control.post({kind:'D_R6_PROOF',attempt,signature}))abort('R7_PROOF_SEND_DENIED');
-     else diagnose?.('PASS','R7_PROOF_SENT');
-    }catch{abort('R7_PROOF_EXCEPTION');}
+     if(!control.post({kind:'D_R6_PROOF',attempt,signature}))finish(false);
+    }catch{finish(false);}
     return;
    }
-   diagnose?.('STARTED','R7_ACK_RECEIVED');
    const echoed=packet.offer;
    const accepted=!!proofSent&&Reflect.ownKeys(packet).length===3&&packet.accepted===true&&!!echoed&&Reflect.ownKeys(echoed).length===9&&
     !!echoed.route&&Reflect.ownKeys(echoed.route).length===3&&exactRoute(offer.route,echoed.route)&&
     ['version','purpose','generation','expectedEpoch','expectedBinding','incarnation','newBinding','attempt']
      .every(key=>Object.hasOwn(echoed,key)&&offer[key]===echoed[key]);
-   diagnose?.(accepted?'PASS':'DENIED_POLICY',accepted?'R7_ACK_EXACT':'R7_ACK_DENIED');
    finish(accepted);
   };
-  if(!control.post({kind:'D_R6_START',generation:v.operationId,attempt}))abort('R7_START_SEND_DENIED');
-  else diagnose?.('PASS','R7_START_SENT');
+  if(!control.post({kind:'D_R6_START',generation:v.operationId,attempt}))finish(false);
  });
 }
 function activateReplacement(candidate,channel){
@@ -548,7 +513,7 @@ function rotateRetiredAcquisitionPort(candidate,coordinator,receipt,channel){
  const value=candidates.get(candidate), origin=dataReceipts.get(value?.result)?.channel;
  const proof=coordinator.recognize(receipt);
  if(!replayEndedContext(candidate)||value.closureOwnerPort.readLifetime().phase!=='TERMINAL'||value.live!==false||value.confirmed||value.closureStarted||
-    origin!==channel||channel?.closed!==false||proof?.kind!=='DEV_FULL_LOCAL_L1'||
+    origin!==channel||channel?.closed!==false||proof?.kind!=='FULL_LOCAL_RETIREMENT'||
     proof.identity!==coordinator.identity||proof.identity.owner!==value.owner||proof.identity.document!==value.document)return false;
  channel.close();return channel.closed===true;
 }
@@ -561,7 +526,7 @@ function sealRetiredAcquisition(candidate,coordinator,receipt,channel,realm,curr
  if(!value?.closureSigner||value.closureStarted||!old||!next||next.closurePacket||!exactTransport())return null;
  const eligible=()=>{
   const proof=coordinator.recognize(receipt);
-  return exactTransport()&&value.live===false&&!value.confirmed&&proof?.kind==='DEV_FULL_LOCAL_L1'&&
+  return exactTransport()&&value.live===false&&!value.confirmed&&proof?.kind==='FULL_LOCAL_RETIREMENT'&&
    proof.identity===coordinator.identity&&proof.identity.owner===value.owner&&proof.identity.document===value.document&&
    realm.document===value.document&&channel.closed===false&&
    ['tabId','frameId','documentId'].every(k=>value.route[k]===channel.route[k])&&currentContext();
@@ -659,14 +624,13 @@ function dataReceiptTime(channel,result,operation,route){
     (result.mode!=='replay'||receipt.replayReady===true&&receipt.used!==true)&&
     Number.isFinite(receipt.receivedAt)&&receipt.receivedAt>=0 ? receipt.receivedAt : null;
 }
-function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal){
+function connectDataChannel(api,document,readOnly=false,openSignal){
  if(openSignal?.aborted)return Promise.resolve(null);
  if(!readOnly&&contentChannels.has(document))return contentChannels.get(document);
  let promise;
  const remove=()=>{if(contentChannels.get(document)===promise)contentChannels.delete(document);};
  promise=new Promise(resolve=>{
-  report('PORT_CONNECT','STARTED');
-  let port;try{port=api.runtime.connect({name:readOnly?'lf-d-secure-r6-read-v1':'lf-d-secure-data-v1'});}catch(error){report('PORT_CONNECT','ERROR_UNEXPECTED','PORT_CONNECT_EXCEPTION');resolve(null);return;}
+  let port;try{port=api.runtime.connect({name:readOnly?'lf-d-secure-r6-read-v1':'lf-d-secure-data-v1'});}catch(error){resolve(null);return;}
   const pending=new Map(),used=new Set(),accounts=new Map(),wakeListeners=new Set(),admissions=new Map(),enrollments=new Map();const eligible=new Map(),bindings=new Map();let route=null,closed=false,accountSequence=0,channel;
   function finishClose(peer){
    if(closed)return false;
@@ -677,10 +641,9 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
    const admissionWaiters=[...admissions.values()],enrollmentWaiters=[...enrollments.values()];
    const listeners=[...wakeListeners];
    admissions.clear();enrollments.clear();wakeListeners.clear();
-   if(peer)report('PORT_CONNECT','UNKNOWN','PORT_DISCONNECTED');
    for(const row of admissionWaiters)row.ack(false);
    for(const row of enrollmentWaiters)row.finish(null);
-   // Only an actual peer event can enter the existing R6 disconnect path.
+   // Only an actual peer event can enter the disconnect path.
    // Preserve its wake before local accounting and DATA waiters are settled.
    if(peer){
     remove();
@@ -688,11 +651,8 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
    }
    const accountWaiters=[...accounts.values()],dataWaiters=[...pending.values()];
    accounts.clear();pending.clear();
-   for(const resolveAccount of accountWaiters)resolveAccount('UNKNOWN_DENY',peer?'DISCONNECT':'LOCAL_CLOSE');
-   for(const {done,scope} of dataWaiters){
-    report('D_RESULT','UNKNOWN','RESULT_DISCONNECTED',scope);
-    done({kind:'TRANSPORT_UNKNOWN'});
-   }
+   for(const resolveAccount of accountWaiters)resolveAccount('UNKNOWN_DENY');
+   for(const {done} of dataWaiters)done({kind:'TRANSPORT_UNKNOWN'});
    if(!route)resolve(null);
    return true;
   }
@@ -700,22 +660,18 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
    if(!finishClose(false))return;
    try{port.disconnect();}catch{}
   }
-  function account(binding,generation,action,operation,delay,signal,retainTerminal=false,onSent,predecessor,episode,trace,localOnly,derived,background){if(!binding)return Promise.resolve('UNKNOWN_DENY');const starts=action==='CLAIM'||action==='BEGIN',mode=starts?eligible.get(generation)?.():null;if(closed||!route||starts&&!mode)return Promise.resolve('UNKNOWN_DENY');return new Promise(resolve=>{
+  function account(binding,generation,action,operation,delay,signal,retainTerminal=false,onSent,predecessor,episode,localOnly,derived,background){if(!binding)return Promise.resolve('UNKNOWN_DENY');const starts=action==='CLAIM'||action==='BEGIN',mode=starts?eligible.get(generation)?.():null;if(closed||!route||starts&&!mode)return Promise.resolve('UNKNOWN_DENY');return new Promise(resolve=>{
    const requestId=++accountSequence;
-   const stopped=()=>done('UNKNOWN_DENY','ABORT');
-   function done(status,source='LOCAL'){
-    if(trace&&['CLAIM','BEGIN','SETTLE'].includes(action)){
-      const verdict=status==='COMMITTED'?'OK':status==='NO_DEBIT'?'WAIT':'DENY';
-      trace(action+'_'+source+'_'+verdict,verdict==='DENY');
-    }
+   const stopped=()=>done('UNKNOWN_DENY');
+   function done(status){
     accounts.delete(requestId);
     signal?.removeEventListener('abort',stopped);
     resolve(status==='CLOSED_NO_EMISSION'&&action!=='BEGIN'?'UNKNOWN_DENY':status);
    }
    if(signal?.aborted){done('UNKNOWN_DENY');return;}
    signal?.addEventListener('abort',stopped,{once:true});
-   accounts.set(requestId,done);try{port.postMessage({kind:'D_ACCOUNT',requestId,generation,action,operation,epoch:binding.epoch,binding:binding.id,...(starts?{mode}:{}),...(background?{background:true}:{}),...(action==='SETTLE'?{delay,...(localOnly?{localOnly:true}:{}),...(derived?{derived:true}:{}),...(retainTerminal?{retainTerminal:true}:{})}:action==='CLAIM'&&predecessor!==undefined?{predecessor,...(episode===undefined?{}:{episode})}:{})});if(action==='SETTLE')trace?.(retainTerminal?'SETTLE_SENT_PROOF':'SETTLE_SENT_PLAIN');
-   onSent?.();}catch{report('ACCOUNTING','ERROR_UNEXPECTED','ACCOUNT_SEND_EXCEPTION');accounts.delete(requestId);done('UNKNOWN_DENY');}});}
+   accounts.set(requestId,done);try{port.postMessage({kind:'D_ACCOUNT',requestId,generation,action,operation,epoch:binding.epoch,binding:binding.id,...(starts?{mode}:{}),...(background?{background:true}:{}),...(action==='SETTLE'?{delay,...(localOnly?{localOnly:true}:{}),...(derived?{derived:true}:{}),...(retainTerminal?{retainTerminal:true}:{})}:action==='CLAIM'&&predecessor!==undefined?{predecessor,...(episode===undefined?{}:{episode})}:{})});
+   onSent?.();}catch{accounts.delete(requestId);done('UNKNOWN_DENY');}});}
   function settleWithReadback(binding,generation,operation,delay,permit,signal){
    const cancellation=new AbortController();
    const abort=()=>cancellation.abort();
@@ -753,7 +709,6 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
        ['tabId','frameId','documentId'].every(k=>route?.[k]===packet.route[k])&&packet.policy===entry.policy){
      const binding=packet.binding;
      const checked=typeof binding==='string'&&/^[a-f0-9]{32}$/.test(binding)?binding:null;
-     try{report('CQ13',checked?'PASS':'UNKNOWN',checked?'ENROLL_ACK_VALID':'ENROLL_ACK_NULL',entry);}catch{}
      entry.finish(checked);
     }
     return;
@@ -765,20 +720,19 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
     }
     return;
    }
-   if(packet?.kind==='D_ACCOUNT_RESULT'){const done=accounts.get(packet.requestId);if(done){accounts.delete(packet.requestId);done(['COMMITTED','NO_DEBIT','ALREADY_SPENT','CLOSED_NO_EMISSION'].includes(packet.status)||packet.status?.kind==='TERMINAL_SETTLED'?packet.status:'UNKNOWN_DENY','ACK');}return;}
-   if(!route){if(packet?.kind!=='D_ROUTE')return;const c=validateEnvelope({version:1,operationId:'0'.repeat(32),route:packet.route,result:{status:'ERROR',stage:'COORDINATOR',code:'PERMIT_DENIED'}});if(!c.valid||c.value.route.frameId!==0){closeLocal();report('ROUTE_VALIDATE','DENIED_POLICY','ROUTE_MISMATCH');return;}route=Object.freeze(c.value.route);
-    report('PORT_CONNECT','PASS');report('ROUTE_VALIDATE','PASS');
-    channel=Object.freeze({route,get closed(){return closed;},close:closeLocal,onWake(f){if(closed||typeof f!=='function')return ()=>{};wakeListeners.add(f);return ()=>wakeListeners.delete(f);},bound(generation,trace){
+   if(packet?.kind==='D_ACCOUNT_RESULT'){const done=accounts.get(packet.requestId);if(done){accounts.delete(packet.requestId);done(['COMMITTED','NO_DEBIT','ALREADY_SPENT','CLOSED_NO_EMISSION'].includes(packet.status)||packet.status?.kind==='TERMINAL_SETTLED'?packet.status:'UNKNOWN_DENY');}return;}
+   if(!route){if(packet?.kind!=='D_ROUTE')return;const c=validateEnvelope({version:1,operationId:'0'.repeat(32),route:packet.route,result:{status:'ERROR',stage:'COORDINATOR',code:'PERMIT_DENIED'}});if(!c.valid||c.value.route.frameId!==0){closeLocal();return;}route=Object.freeze(c.value.route);
+    channel=Object.freeze({route,get closed(){return closed;},close:closeLocal,onWake(f){if(closed||typeof f!=='function')return ()=>{};wakeListeners.add(f);return ()=>wakeListeners.delete(f);},bound(generation){
       let original=null;
       const capture=()=>original??=(bindings.get(generation)??null);
-      const issue=trace?(g,a,k,d,s,r,sent,prev,ep)=>account(capture(),g,a,k,d,s,r,sent,prev,ep,trace):(...args)=>account(capture(),...args);
-      return Object.freeze({claim:({key,predecessor,episode,background})=>background?account(capture(),generation,'CLAIM',key,undefined,undefined,false,undefined,undefined,undefined,trace,false,false,true):issue(generation,'CLAIM',key,undefined,undefined,false,undefined,predecessor,episode),settle:({key,delay,retainTerminal,localOnly,derived})=>derived?account(capture(),generation,'SETTLE',key,delay,undefined,retainTerminal,undefined,undefined,undefined,trace,false,true):localOnly?account(capture(),generation,'SETTLE',key,delay,undefined,false,undefined,undefined,undefined,trace,true):issue(generation,'SETTLE',key,delay,undefined,retainTerminal===true),
+      const issue=(...args)=>account(capture(),...args);
+      return Object.freeze({claim:({key,predecessor,episode,background})=>background?account(capture(),generation,'CLAIM',key,undefined,undefined,false,undefined,undefined,undefined,false,false,true):issue(generation,'CLAIM',key,undefined,undefined,false,undefined,predecessor,episode),settle:({key,delay,retainTerminal,localOnly,derived})=>derived?account(capture(),generation,'SETTLE',key,delay,undefined,retainTerminal,undefined,undefined,undefined,false,true):localOnly?account(capture(),generation,'SETTLE',key,delay,undefined,false,undefined,undefined,undefined,true):issue(generation,'SETTLE',key,delay,undefined,retainTerminal===true),
       settleWithReadback:({key,delay,permit,signal})=>settleWithReadback(capture(),generation,key,delay,permit,signal),
       closeExcludedFetch:key=>issue(generation,'EXCLUDED_FETCH',key),
       markInvocation(operation){
        const binding=capture();if(closed||!binding)throw Error('READ_PORT_CLOSED');
-       port.postMessage({kind:'D_ACCOUNT',requestId:++accountSequence,generation,operation,action:'INVOCATION',epoch:binding.epoch,binding:binding.id});trace?.('INVOCATION_SENT');
-      },beforeDispatch:({key,onSent})=>issue(generation,'BEGIN',key,undefined,undefined,false,onSent),noEmission:({key})=>issue(generation,'NO_EMISSION',key),unknown:key=>issue(generation,'UNKNOWN',key)});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom){ report('D_DATA','STARTED','DATA_PREPARE',scope);if(closed||used.has(operationId)){report('D_DATA','DENIED_POLICY',closed?'DATA_PORT_CLOSED':'DATA_ID_REUSED',scope);return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{})});report('D_DATA','PASS',sourceId===operationId?'DATA_SENT':'RECOVERY_DATA_SENT',scope);}catch{report('D_DATA','ERROR_UNEXPECTED','DATA_SEND_EXCEPTION',scope);pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
+       port.postMessage({kind:'D_ACCOUNT',requestId:++accountSequence,generation,operation,action:'INVOCATION',epoch:binding.epoch,binding:binding.id});
+      },beforeDispatch:({key,onSent})=>issue(generation,'BEGIN',key,undefined,undefined,false,onSent),noEmission:({key})=>issue(generation,'NO_EMISSION',key),unknown:key=>issue(generation,'UNKNOWN',key)});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
     channelControls.set(channel,{port,eligible,admissions,enrollments,bindings,post(packet){if(closed)return false;try{port.postMessage(packet);return true;}catch{return false;}}});
     openSignal?.removeEventListener('abort',closeLocal);resolve(channel);return;
    }
@@ -787,12 +741,11 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
     if(!entry||!['tabId','frameId','documentId'].every(k=>route[k]===packet.route?.[k])||
        !['DATA_SLOT_BUSY','DATA_CADENCE_WAIT'].includes(packet.reason))return;
     pending.delete(packet.operationId);used.delete(packet.operationId);
-    report('D_DATA','WAIT_EXPECTED',packet.reason,entry.scope);
     entry.done({kind:'WAIT_DATA_BUDGET'});return;
    }
    if(packet?.kind!=='D_RESULT')return;
-   const entry=pending.get(packet.operationId);if(!entry){report('D_RESULT','DENIED_POLICY','RESULT_ORPHAN');return;}
-   const {done,scope}=entry;pending.delete(packet.operationId);report('D_RESULT','STARTED','RESULT_RECEIVED',scope);
+   const entry=pending.get(packet.operationId);if(!entry){return;}
+   const {done,scope}=entry;pending.delete(packet.operationId);
    if(packet.disposition==='POST_OWNER_SOURCE_ABSENCE'){
     const valid=entry.postOwner&&packet.result===null&&Reflect.ownKeys(packet).length===5&&
       ['tabId','frameId','documentId'].every(k=>route[k]===packet.route?.[k]);
@@ -808,22 +761,19 @@ function connectDataChannel(api,document,report=()=>{},readOnly=false,openSignal
        Reflect.ownKeys(packet).length!==5||!['tabId','frameId','documentId'].every(k=>route[k]===packet.route?.[k])){
      done({kind:'POLICY_DENIED'});return;
     }
-    report('D_RESULT','WAIT_EXPECTED','PREDECESSOR_TARGET_LAG',scope);
     done({kind:'PREDECESSOR_TARGET_LAG'});return;
    }
    const c=validateEnvelope({version:1,operationId:packet.operationId,route:packet.route,result:packet.result});
    if(!c.valid||!['tabId','frameId','documentId'].every(k=>route[k]===c.value.route[k])||c.value.result.status!=='OK'){const why=packet.result===null?'RESULT_NULL':!c.valid?'RESULT_SCHEMA_INVALID':!['tabId','frameId','documentId'].every(k=>route[k]===c.value.route[k])?'RESULT_ROUTE_MISMATCH':c.value.result.code;
-    report('D_RESULT',why==='RESULT_NULL'?'UNKNOWN':'DENIED_POLICY',why,scope);
     done(packet.result===null ? {kind:'TRANSPORT_UNKNOWN'} :
       !c.valid||why==='RESULT_ROUTE_MISMATCH' ? {kind:'POLICY_DENIED'} : classifyEnvelope(c.value.result));
     return;}
    const admissionAck=packet.admissionAck===true;
    const replayReady=c.value.result.mode==='replay'&&packet.replayReady===true&&
      admissionAck===entry.expectedAck&&Reflect.ownKeys(packet).length===(admissionAck?6:5)&&c.value.result.targetId===scope.targetId;
-    if((entry.expectedAck||admissionAck||c.value.result.mode==='replay')&&!replayReady){report('D_RESULT','DENIED_POLICY',c.value.result.targetId!==scope.targetId?'DATA_TARGET_MISMATCH':'SOURCE_ADMISSION_NOT_CONFIRMED',scope);done({kind:'POLICY_DENIED'});return;}
+    if((entry.expectedAck||admissionAck||c.value.result.mode==='replay')&&!replayReady){done({kind:'POLICY_DENIED'});return;}
     let receivedAt;
    try { receivedAt=globalThis.performance.now(); } catch {}
-   report('D_RESULT','PASS','RESULT_VALID',scope);
    const result=Object.freeze(c.value.result);
    dataReceipts.set(result,{operationId:packet.operationId,route,channel,receivedAt,replayReady,admissionAck});done(classifyEnvelope(result));
   });

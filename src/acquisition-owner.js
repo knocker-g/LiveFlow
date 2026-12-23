@@ -3,81 +3,22 @@
 (function () {
 const { validateEnvelope } = require('./bootstrap-contract.js');
 const { createEpochExitController } = require('./epoch-exit-controller.js');
-const { createNativeFactsAdapter, recognizeNativeFactsAdapter, inspectNativeAdmission } = require('./native-facts.js');
 
-// ISOLATED module-private lifetime guard. No owner is constructed on import.
-// Retain the document's admission tombstone even after terminal cleanup.
-const admittedDocuments = new WeakSet();
-// CQ-43F. When the shared read slot can be free, as far as this Document knows. Another tab is not seen; the claim stays the only decision.
+// When the shared read slot can be free, as far as this Document knows. Another tab is not seen; the claim stays the only decision.
 let documentSlot = null;
 
-// Retain the existing private factory entry point; mode is an observed binding,
-// not a caller-selected request type or a user setting.
-function createLiveAcquisitionOwner({ document, route, readFacts, clock, timers, transport,
-    core, control, entropy, AbortController: Controller, onBatch, nativeFacts, readPendingCount, pendingScopePort, provenance, terminalNotice = null,
-    replayAssociationPolicy = 'STRICT_V', liveAssociationPolicy = 'STRICT_V', diagnostic = null, gateA = null }) {
-    if (!document || typeof document !== 'object' || admittedDocuments.has(document)) return null;
-    // Claim before dependency callbacks can reenter construction. A failed
-    // construction cannot create a replacement opportunity in this Document.
-    admittedDocuments.add(document);
-    return constructAcquisitionEpoch({ document, route, readFacts, clock, timers, transport, core, control, entropy, AbortController: Controller, onBatch, nativeFacts, readPendingCount, pendingScopePort, provenance, terminalNotice, replayAssociationPolicy, liveAssociationPolicy, diagnostic, gateA });
-}
-function createDevSuccessorOwner(config, ticket) {
+function createSuccessorOwner(config, ticket) {
     const association = require('./read-authority.js').consume(ticket, config);
     if (!association) return null;
     const privateReplay = association.domain==='D_PRIVATE_REPLAY'?association:null;
     return constructAcquisitionEpoch({...config, privateReplay,privateLive:association.domain==='D_PRIVATE_LIVE_RETIREMENT'?association:null,
-        ...(privateReplay?{readFacts:privateReplay.readFacts}:{}),sourceProfile:'D_DEV',replayAssociationPolicy:'STRICT_V',liveAssociationPolicy:'STRICT_V'});
+        ...(privateReplay?{readFacts:privateReplay.readFacts}:{})});
 }
 function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, transport,
-    core, control, entropy, AbortController: Controller, onBatch, nativeFacts, readPendingCount, pendingScopePort, provenance, terminalNotice = null,
-    replayAssociationPolicy = 'STRICT_V', liveAssociationPolicy = 'STRICT_V', diagnostic = null, gateA = null , sourceProfile = null, dReport = null, viewStats, dObservation, privateReplay = null, privateLive = null }) {
+    core, control, entropy, AbortController: Controller, onBatch, pendingScopePort, provenance, terminalNotice = null,
+    sourceObservation, privateReplay = null, privateLive = null }) {
     let initial, operationId;
     try {
-        if (!['STRICT_V', 'ACCEPTED_Z'].includes(replayAssociationPolicy) ||
-            (replayAssociationPolicy === 'ACCEPTED_Z' && !nativeFacts)) return null;
-        if (!['STRICT_V', 'ACCEPTED_LIVE_ZERO_V'].includes(liveAssociationPolicy) ||
-            (liveAssociationPolicy === 'ACCEPTED_LIVE_ZERO_V' && !nativeFacts)) return null;
-        if (nativeFacts) {
-            const adapter = nativeFacts.adapter
-                ? recognizeNativeFactsAdapter(nativeFacts.adapter, document, route) ? nativeFacts.adapter : null
-                : createNativeFactsAdapter({ ...nativeFacts, document, route });
-            if (!adapter) return null;
-            // These counters belong to this single Document owner, not native
-            // observations or page notifications. No media event advances them.
-            const epoch = Object.freeze({ lifecycle: 0, revision: 0, generation: 0 });
-            readFacts = () => {
-                const sample = adapter.readFacts();
-                const admission = inspectNativeAdmission(adapter, sample, replayAssociationPolicy, liveAssociationPolicy);
-                if (!admission) throw Error('NATIVE_FACTS_UNAVAILABLE');
-                const values = {};
-                for (const key of ['document', 'targetId', 'mode', 'watch', 'player', 'video', 'frame', 'childDocument',
-                    'visible', 'ready', 'adActive', 'seeking', 'paused', 'ended', 'position', 'rate']) {
-                    const fact = sample.facts[key];
-                    if (!fact || fact.state !== 'KNOWN' || !Object.hasOwn(fact, 'value')) throw Error('NATIVE_FACT_UNKNOWN');
-                    values[key] = fact.value;
-                }
-                // A future private Presentation port, never a public diagnostic
-                // counter. UNKNOWN remains undefined, not a fabricated empty queue.
-                const count = typeof readPendingCount === 'function' ? readPendingCount() : undefined;
-                const clockCurrent = Number.isFinite(clock.now());
-                // The clock/queue callbacks above may change the actual native
-                // binding. Reobserve without acquiring a second clock value.
-                const current = adapter.readFacts();
-                const currentAdmission = inspectNativeAdmission(adapter, current, replayAssociationPolicy, liveAssociationPolicy);
-                if (!currentAdmission) throw Error('NATIVE_FACTS_UNAVAILABLE');
-                for (const key of Object.keys(values)) {
-                    const fact = current.facts[key];
-                    if (!fact || fact.state !== 'KNOWN' || !Object.hasOwn(fact, 'value')) throw Error('NATIVE_FACT_UNKNOWN');
-                    values[key] = fact.value;
-                }
-                return { ...values, ...epoch, currentTime: values.position, playbackRate: values.rate,
-                    owned: true, capability: true, clockCurrent,
-                    parentTargetEvidence: currentAdmission.parentTargetEvidence,
-                    childAssociationEvidence: currentAdmission.childAssociationEvidence,
-                    schedulerPendingCount: Number.isInteger(count) && count >= 0 ? count : undefined };
-            };
-        }
         initial = readFacts();
         const bytes = new Uint8Array(16);
         entropy(bytes);
@@ -91,7 +32,7 @@ function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, 
             !['buildLiveChatReadRequest', 'validateLiveChatReadResponse', 'extractChatMessagesFromResponse',
                 'isSuccessfulHttpStatus', 'canScheduleNextRead'].every(k => typeof core[k] === 'function') ||
             typeof clock.now !== 'function' || typeof timers.setTimeout !== 'function' || typeof timers.clearTimeout !== 'function') return null;
-        if (sourceProfile==='D_DEV'&&initial.mode==='replay'&&
+        if (initial.mode==='replay'&&
             (privateReplay?.domain!=='D_PRIVATE_REPLAY'||typeof privateReplay.validate!=='function'||
              !Number.isFinite(initial.duration)||initial.duration<=0||
              core.validatePlayerSeekOffset?.(initial.currentTime,initial.duration)==null||
@@ -106,7 +47,7 @@ function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, 
             'evaluateReplayNormalResume', 'evaluateReplayBufferEarlyResume', 'classifyNearestReplayFuture',
             'transitionReplayEarlyResumeSuppression', 'evaluateReplayReadAheadCadence', 'classifyReplayReadAheadHorizon',
             'validateReplayChatReadResponse', 'extractReplayChatMessagesFromResponse', 'extractPlayerSeekContinuation',
-            'classifyReplayInitialStartupCoverage', 'summarizePlayerSeekDiagnosticResponse',
+            'classifyReplayInitialStartupCoverage', 'summarizePlayerSeekResponse',
             'classifySequentialContinuationProgress', 'getReplayCoverageAwareReadDelayMs',
             'hasReplayCurrentWindowCoverageHole', 'evaluateReplayCoverageHoleRepair', 'transitionReplayCoverageHoleEpisode',
             'classifyReplayCoverageHoleRepairResult',
@@ -118,22 +59,8 @@ function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, 
     let phase = 'CREATED', reason = 'NONE', bootstrap = 'CREATED', permit = 'UNUSED';
     let bootstrapChannel = null, t0 = null, lastNow = null, deadlineTimer = null, readTimer = null;
     let cursor = null, context = null, flight = null, nextTicket = 0, attempts = 0, accepted = 0;
-    let dReadyWaiter=null;
-    let lastOK=null, comments=0, previousMedia, media='UNKNOWN', sampled=-Infinity, reports=0, failures=0;
-    function snapshotLive(){
-        if(!privateLive||!accepted||reports>=48)return;
-        try{
-            const now=performance.now();
-            const state=media+'/'+holdState+'/'+resumePending;
-            if(state===previousMedia && phase!=='TERMINAL' && (reports>=32||now-sampled<60000))return;
-            if(previousMedia==='END')return;
-            reports++;sampled=now;previousMedia=phase==='TERMINAL'?'END':state;
-            dReport?.('CQ27','PASS',[attempts,accepted,failures,lastOK===null?-1:Math.max(0,Math.floor(now-lastOK)),
-                readTimer!==null,!!flight,cursor?.state==='UNUSED',!!dReadyWaiter,media,phase,comments,...viewStats(),holdState,pausedAt===null?-1:Math.floor(now-pausedAt),pauseReads,suppressed,resumePending,
-                flight?.accepted?'ACCEPTED':flight?.dispatch?'DISPATCHED':parserAudits.get(flight)?.beginUnresolved?'BEGIN_PENDING':parserAudits.get(flight)?.claimStatus??'IDLE']);
-        }catch{}
-    }
-    async function waitDReady(ticket){const f=facts();if(!f||revoked||phase==='TERMINAL'||flight!==ticket)return false;if(privateLive)liveWindow(f);if(revoked||phase==='TERMINAL')return false;if(!f.adActive&&f.ready)return true;phase='PAUSED';return new Promise(resolve=>{dReadyWaiter={ticket,resolve};});}
+    let readyWaiter=null;
+    async function waitReady(ticket){const f=facts();if(!f||revoked||phase==='TERMINAL'||flight!==ticket)return false;if(privateLive)liveWindow(f);if(revoked||phase==='TERMINAL')return false;if(!f.adActive&&f.ready)return true;phase='PAUSED';return new Promise(resolve=>{readyWaiter={ticket,resolve};});}
     // Document-lifetime private exact membership, not a persisted/public token log.
     // No eviction: forgetting a spent value could authorize its later reuse.
 function reloadDelay(eligible, previous) {
@@ -144,12 +71,12 @@ function reloadDelay(eligible, previous) {
     const spent = new Set();
     const originOwner = Object.freeze({});
     const readExit = createEpochExitController({ source: originOwner, document });
-    let readRoot = null, terminalActivity = null, drainActivity = null, callbackActivity = null, devPresentationRoot = null;
+    let readRoot = null, terminalActivity = null, drainActivity = null, callbackActivity = null, presentationRoot = null;
     const localReadActivities = Object.freeze({
-        beginDevPresentation() { if (devPresentationRoot) return false; devPresentationRoot = readExit.producers.SOURCE_CALLBACK.begin(); return Boolean(devPresentationRoot); },
-        endDevPresentation() { const token=devPresentationRoot; devPresentationRoot=null; return token ? readExit.producers.SOURCE_CALLBACK.complete(token) : false; },
+        beginPresentation() { if (presentationRoot) return false; presentationRoot = readExit.producers.SOURCE_CALLBACK.begin(); return Boolean(presentationRoot); },
+        endPresentation() { const token=presentationRoot; presentationRoot=null; return token ? readExit.producers.SOURCE_CALLBACK.complete(token) : false; },
         registerCallback() {
-            const token = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity || drainActivity || callbackActivity || devPresentationRoot);
+            const token = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity || drainActivity || callbackActivity || presentationRoot);
             if (!token) readExit.fault();
             return token;
         },
@@ -160,7 +87,7 @@ function reloadDelay(eligible, previous) {
             finally { callbackActivity = previous; }
         },
         registerDrain() {
-            const token = readExit.producers.DEFERRED_DRAIN.begin(readRoot || terminalActivity || drainActivity || callbackActivity || devPresentationRoot);
+            const token = readExit.producers.DEFERRED_DRAIN.begin(readRoot || terminalActivity || drainActivity || callbackActivity || presentationRoot);
             // Unowned completion work must never produce a successful receipt.
             if (!token) readExit.fault();
             return token;
@@ -173,7 +100,7 @@ function reloadDelay(eligible, previous) {
         fail: readExit.fault
     });
     function sourceCallback(operation) {
-        const token = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity || drainActivity || callbackActivity || devPresentationRoot);
+        const token = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity || drainActivity || callbackActivity || presentationRoot);
         if (!token) readExit.fault();
         return readExit.run(token, operation);
     }
@@ -183,54 +110,35 @@ function reloadDelay(eligible, previous) {
     let liveReadReplaced = false;
     function canFenceLiveTransport() {
         return !!privateLive && (phase === 'HIDDEN' || phase === 'LIVE_AD' || phase === 'LIVE_PAUSE') && accepted > 0 && canResumeGap() &&
-            !retirementAudit && !pendingFault && !dReadyWaiter && !gapSeen && !gapSuspended &&
+            !retirementAudit && !pendingFault && !readyWaiter && !gapSeen && !gapSuspended &&
             !gapInvalidated && !terminalizing && !origins.isDelivering() && readTimer === null;
     }
     function fenceClosedReplayTransport(channel) {
-        const denied=reason=>{dReport?.('R7_LOCAL','DENIED_POLICY',reason);return null;};
-        if (transportFence) return denied('R7_ALREADY_FENCED');
-        if ((!privateReplay && !privateLive) || revoked || phase === 'TERMINAL') return denied('R7_OWNER_INELIGIBLE');
-        if (bootstrap !== 'ACCEPTED' || permit !== 'CONSUMED') return denied('R7_BOOTSTRAP_INELIGIBLE');
-        if (channel?.closed !== true || !(privateReplay ?? privateLive).isOriginalTransport(channel)) return denied('R7_ORIGINAL_PORT_INELIGIBLE');
+        if (transportFence) return null;
+        if ((!privateReplay && !privateLive) || revoked || phase === 'TERMINAL') return null;
+        if (bootstrap !== 'ACCEPTED' || permit !== 'CONSUMED') return null;
+        if (channel?.closed !== true || !(privateReplay ?? privateLive).isOriginalTransport(channel)) return null;
         if(privateLive&&(phase==='HIDDEN'||phase==='LIVE_PAUSE')&&!flight)clearTimer('read');
         if (privateLive) {
-            if (phase === 'LIVE_PAUSE' && !privateLive.pauseCurrent()) return denied('R7_LIVE_PAUSE_STALE');
+            if (phase === 'LIVE_PAUSE' && !privateLive.pauseCurrent()) return null;
             if (phase !== 'HIDDEN' && phase !== 'LIVE_AD' && phase !== 'LIVE_PAUSE')
-                return denied(phase === 'PAUSED' ? 'R7_LIVE_PAUSED' : 'R7_LIVE_NOT_SUSPENDED');
-            if (!canFenceLiveTransport()) return denied('R7_OWNER_NOT_QUIESCENT');
-            if (phase === 'LIVE_PAUSE') dReport?.('R7_LOCAL','PASS','R7_LIVE_PAUSE_WAIT');
-            if (phase === 'LIVE_AD') dReport?.('R7_LOCAL','PASS','R7_LIVE_AD_WAIT');
+                return null;
+            if (!canFenceLiveTransport()) return null;
         } else if (!replay.canFenceTransport()) return null;
         replay?.dropSpares?.();
         transportFence = Object.freeze({ suspension: phase });
         // The completed bootstrap receiver is disabled through its existing channel check.
         // The original receipt, captured channel identity and consumed permit remain intact.
         bootstrapChannel = null;
-        dReport?.('R7_LOCAL','PASS','R7_FENCE_SET');
         return transportFence;
     }
-    let parentRevocationNotified = false;
-    function notifyParentRevocation() {
-        if (parentRevocationNotified) return;
-        parentRevocationNotified = true;
-        try { if (gateA?.enabled === true) gateA.invalidate(); } catch (_) { /* DEV observation cannot change Original. */ }
-    }
-    try { if (gateA?.enabled === true) gateA.bind(Object.freeze({ owner: originOwner, document, route,
-        operationId, generation: binding.generation, targetId: binding.targetId, mode: binding.mode,
-        status: () => Object.freeze({ phase, bootstrap }),
-        current() {
-            if (revoked || phase === 'TERMINAL' || bootstrap !== 'ACCEPTED') return false;
-            try { const f = readFacts(); return !revoked && phase !== 'TERMINAL' && Boolean(f &&
-                Object.keys(binding).every(key => f[key] === binding[key]) && f.owned === true &&
-                f.capability === true && f.clockCurrent === true && associationCurrent(f)); } catch (_) { return false; }
-        } })); } catch (_) { /* No change to Original construction. */ }
     let terminalNotifier = null, revocationNotified = false;
     function notifyRevocation() {
         if (!terminalNotifier || revocationNotified) return;
         // Spend before the callback: synchronous reentry cannot notify twice.
         // This is a local request, never proof of peer observation or READ exit.
         revocationNotified = true;
-        const activity = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity || drainActivity || callbackActivity || devPresentationRoot);
+        const activity = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity || drainActivity || callbackActivity || presentationRoot);
         if (!activity) readExit.fault();
         try { if (terminalNotifier() !== true) readExit.fault(); }
         catch { readExit.fault(); }
@@ -292,7 +200,6 @@ function reloadDelay(eligible, previous) {
         if(accepted&&(recognizeAuditProof(proof)?.state!=='FINAL_DELIVERED'||
             replayRetirementPort?.consumedPreBegin(proof)!==true))return false;
         retirementAudit=null;
-        if(accepted&&auditProofs.get(proof)?.event.preBegin?.interruption==='LIVE_BG_PAUSE')note('PAUSE_PROOF_CONSUMED');
         const completed=readExit.producers.AUDIT_FINALIZER.complete(pending.activity);
         const alignment=auditProofs.get(proof)?.event.alignment;
         if(accepted&&completed&&alignment?.portCurrent()&&alignment.ticket.id===nextTicket&&
@@ -478,14 +385,11 @@ function reloadReason(body, consumed) {
                     (privateLive? !ticket.valid : ticket.drain? !ticket.valid : ticket.pauseDrain&&ticket.valid&&!revoked&&replay.pausedResponse(ticket,facts()));
             },
             validateSettlement,
-            resolveMissing(body,info,operation,epoch,channel,trace){
+            resolveMissing(body,info,operation,epoch,channel){
                 const why=reloadReason(body,spent);
-                if(!why&&!Object.hasOwn(body.continuationContents.liveChatContinuation,'actions'))trace?.('RELOAD_EMPTY');
-                const valid=!why&&this.completeOnly(body,operation,epoch,channel,trace);
-                if(why)trace?.(why,true);
+                const valid=!why&&this.completeOnly(body,operation,epoch,channel);
                 const delay=reloadDelay(valid,lastExplicit);
                 if(delay===null){
-                    trace?.(valid?'NO_PREVIOUS_EXPLICIT':'RELOAD_NOT_QUALIFIED',true);
                     return {localOnly:valid,delay:null};
                 }
                 // Validate the effective timing view without changing the response or its metadata.
@@ -498,15 +402,11 @@ function reloadReason(body, consumed) {
                 ticket.reloadValidation={body:new WeakRef(body),check};
                 return {localOnly:false,delay};
             },
-            completeOnly(payload,operation,epoch,channel,trace){
+            completeOnly(payload,operation,epoch,channel){
                 const sent=ticket.dispatch;
-                const reason=!privateLive||fetchGate!=='INVOKED'||flight!==ticket||!ticket.valid||revoked||ticket.liveNavigation?'RELOAD_OWNER':
-                    key!==operation||sent?.operation!==operation?'RELOAD_OPERATION':
-                    epoch!==epochId||sent.epoch!==epoch?'RELOAD_EPOCH':
-                    sent.portCurrent!==channel||!channel()?'RELOAD_CHANNEL':
-                    !currentFlight(ticket)||ticket.liveNavigation?'RELOAD_CURRENT':null;
-                if(reason)trace?.(reason,true);
-                return !reason;
+                return privateLive&&fetchGate==='INVOKED'&&flight===ticket&&ticket.valid&&!revoked&&!ticket.liveNavigation&&
+                    key===operation&&sent?.operation===operation&&epoch===epochId&&sent.epoch===epoch&&
+                    sent.portCurrent===channel&&channel()&&currentFlight(ticket)&&!ticket.liveNavigation;
             },
             untilDeadline(pending){
                 const signal=ticket.controller.signal;
@@ -546,14 +446,13 @@ function reloadReason(body, consumed) {
                 if(paused&&(!beginObligationCurrent(operation,epoch,portCurrent)||!portCurrent()||
                    audit.claimStatus!=='COMMITTED'||outcome!=='NO_EMISSION_COMMITTED'||ticket.dispatch||
                    audit.beginUnresolved||fetchGate!=='READY'||audit.preBegin)){
-                    note('PAUSE_PROOF_REJECTED');return;
+                    return;
                 }
                 if((!paused&&!retired())||operation!==key||key===null||epoch!==epochId||
                    !['NO_DEBIT','NO_EMISSION_COMMITTED'].includes(outcome)||
                    pauseNoEmission?.ticket===ticket&&outcome!=='NO_EMISSION_COMMITTED'||audit.preBegin||
                    audit.observed||audit.trace||audit.parser||ticket.accepted||origins.acceptedOrigin(ticket)!==null) return;
                 audit.preBegin=Object.freeze({ticket,owner:originOwner,binding,operation,epoch,outcome,portCurrent,interruption:paused?'LIVE_BG_PAUSE':privateLive?'LIVE_NAVIGATION':audit.preBeginInterruption??null});
-                if(paused)note('PAUSE_PROOF_BOUND');
             }
         });
     }
@@ -736,69 +635,19 @@ function reloadReason(body, consumed) {
         const at=time();
         return Number.isFinite(ticket.liveDeadline)&&at!==null&&at<ticket.liveDeadline;
     }
-    // CQ-42F. The last 8 events of the replay recovery, repeated events counted on one entry, with the state of the seek authority.
-    // Fixed words and relative milliseconds only: no token, URL, video, author or text.
-    var cq42fRing = [], cq42fLast = null, cq42fDone = false, cq42fCounts = new Map(), cq42fProgress = 0;
-    function cq42fNote(cls) {
-        if (!privateReplay || cq42fDone) return;
-        try {
-            let at = null; try { at = clock.now(); } catch { at = null; }
-            const auth = replay?.cq42fAuth?.() ?? 'NONE', st = replay?.cq42fState?.() ?? 'STOPPED';
-            cq42fCounts.set(cls, (cq42fCounts.get(cls) || 0) + 1);
-            const top = cq42fRing[cq42fRing.length - 1];
-            if (top && top.cls === cls && top.auth === auth && top.st === st) top.n++;
-            else {
-                const dt = Number.isFinite(at) && Number.isFinite(cq42fLast) ? Math.max(0, Math.min(3600000, Math.round(at - cq42fLast))) : -1;
-                if (Number.isFinite(at)) cq42fLast = at;
-                cq42fRing.push({ cls, dt, auth, st, n: 1 }); if (cq42fRing.length > 8) cq42fRing.shift();
-            }
-            if (cls === 'RECOVERY_COMPLETED' && cq42fProgress < 4) { cq42fProgress++; dReport?.('CQ42FR', 'PROGRESS', [...cq42fCounts]); }
-        } catch { /* Diagnostics have no effect. */ }
-    }
-    function cq42fEnd(code) {
-        if (!privateReplay || cq42fDone) return;
-        try {
-            const end = ["CANCELLED","CURRENTNESS_INVALID","REPLAY_NAVIGATION_DRAIN"].includes(code) ? 'RETIREMENT' : 'FIRST_FAILURE';
-            cq42fNote(end === 'RETIREMENT' ? 'RETIREMENT' : 'OWNER_TERMINAL');
-            cq42fDone = true;
-            const auth = replay?.cq42fAuth?.() ?? 'NONE', st = replay?.cq42fState?.() ?? 'STOPPED';
-            dReport?.('CQ42FR', 'END', [end, code, auth, st, cq42fRing.length]);
-            const stage = replay?.cq42hStage?.(); if (Array.isArray(stage)) dReport?.('CQ42FR', 'STAGE', stage);
-            const trigger = replay?.cq42h2Trigger?.(); if (Array.isArray(trigger)) dReport?.('CQ42FR', 'TRIGGER', trigger);
-            const display = replay?.cq42h3Display?.(); if (Array.isArray(display)) dReport?.('CQ42FR', 'DISPLAY', display);
-            const history = replay?.cq42h3History?.(); if (Array.isArray(history)) dReport?.('CQ42FR', 'HISTORY', history);
-            const generation = replay?.cq42h4Generation?.(); if (Array.isArray(generation)) dReport?.('CQ42FR', 'GENERATION', generation);
-            cq42fRing.forEach((e, i) => dReport?.('CQ42FR', 'RING', [i, e.cls, e.dt, e.auth, e.st, e.n]));
-            dReport?.('CQ42FR', 'COUNTS', [...cq42fCounts]);
-        } catch { /* Diagnostics have no effect. */ }
-    }
     function terminal(code) {
         if (phase === 'TERMINAL') return false;
-        cq42fEnd(code);
-        if(privateReplay){try{dReport?.('D16_RETIREMENT_CALLER','PASS','OWNER_TERMINAL');}catch{}}
-        const h1Owner=privateReplay?.h1??privateLive?.h1;
-        if(h1Owner){
-            const h1Reason=["CURRENTNESS_INVALID","CANCELLED","READ_INVALIDATED","REPLAY_TIMEOUT","REPLAY_NAVIGATION_DRAIN","REPLAY_PAUSED_IN_FLIGHT","REPLAY_READ_FAILED","REPLAY_POLICY_DENIED","REPLAY_ASSOCIATION_INVALID","REPLAY_TRANSITION_INVALID","REPLAY_ALIGNMENT_INVALID","REPLAY_ALIGNMENT_HOLD","REPLAY_FOREGROUND_INVALID","REPLAY_FOREGROUND_SEEK","REPLAY_SEEK_BEFORE_ADMISSION","REPLAY_TEMPORAL_INVALID","REPLAY_MEDIA_INVALID","REPLAY_AUTHORITY_INVALID","REPLAY_GRANT_INVALID","REPLAY_RESPONSE_INVALID","REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE","REPLAY_COVERAGE_RESPONSE_INVALID","REPLAY_NO_FRESH_CHAIN","REPLAY_CADENCE_INVALID","REPLAY_PAUSE_CLOSURE_INVALID","HTTP_ERROR","CLOCK_INVALID","TIMER_FAILED","INVALID_REQUEST","INVALID_RESPONSE","READ_FAILED","DEADLINE_EXPIRED","BOOTSTRAP_INVALID","DELIVERY_LOST","CURSOR_UNAVAILABLE","CURSOR_SPENT_HIDDEN","MEDIA_UNAVAILABLE","CURSOR_REPEATED"].includes(code)?code:"OWNER_TERMINAL_UNKNOWN";
-            h1Owner('FIRST_FAILURE',h1Reason);
-            h1Owner('OWNER_TERMINAL',h1Reason);
-        }
+        (privateReplay??privateLive)?.ended?.(code);
         if(['CURRENTNESS_INVALID','CANCELLED','READ_INVALIDATED'].includes(code))markLiveNavigation(flight);
         revoked = true;
         pauseNoEmission=null;cadencePredecessor=null;
-        notifyParentRevocation();
         const activity = readExit.producers.SOURCE_CALLBACK.begin(readRoot || terminalActivity);
         const previousTerminal = terminalActivity; terminalActivity = activity;
         readExit.seal();
         terminalizing = true;
         try {
-        phase = 'TERMINAL'; reason = code;if(privateLive&&wasHidden)note('BG_STOP');
-        if(sourceProfile==='D_DEV' && ['INVALID_RESPONSE','CURSOR_REPEATED','READ_INVALIDATED'].includes(code))
-            dReport?.('RESPONSE_ACCEPT','DENIED_POLICY',code);
-        if(sourceProfile==='D_DEV' && ['CURRENTNESS_INVALID','DEADLINE_EXPIRED','MEDIA_UNAVAILABLE','CURSOR_SPENT_HIDDEN','CURSOR_UNAVAILABLE','INVALID_REQUEST'].includes(code))
-            dReport?.('OWNER_ADMISSION','DENIED_POLICY',code);
-        if(sourceProfile==='D_DEV' && ['CLOCK_INVALID','TIMER_FAILED'].includes(code))
-            dReport?.('OWNER_ADMISSION','ERROR_UNEXPECTED',code);
-        if(dReadyWaiter){const w=dReadyWaiter;dReadyWaiter=null;w.resolve(false);}
+        phase = 'TERMINAL'; reason = code;
+        if(readyWaiter){const w=readyWaiter;readyWaiter=null;w.resolve(false);}
         if (bootstrap !== 'ACCEPTED') bootstrap = 'FAILED';
         if (permit !== 'CONSUMED') permit = 'INVALID';
         if (cursor) { cursor.state = 'INVALID'; cursor.value = null; }
@@ -817,12 +666,6 @@ function reloadReason(body, consumed) {
         }
         if (flight && !privateReplay && !flight.liveNavigation) finishParserAudit(flight);
         terminalFinalized = true;
-        if (diagnostic) {
-            if (code === 'DEADLINE_EXPIRED') diagnostic.record('O_BOOTSTRAP_DEADLINE');
-            else if (code === 'CURRENTNESS_INVALID') diagnostic.record('O_CURRENTNESS_DENIED');
-            else if (code === 'REPLAY_POLICY_DENIED') diagnostic.record('O_POLICY_DENIED');
-            diagnostic.complete();
-        }
         return true;
         } finally {
             terminalizing = false; terminalActivity = previousTerminal;
@@ -851,11 +694,10 @@ function reloadReason(body, consumed) {
             }
             flight.fetchNavigation=true;
         }
-        if(sourceProfile==='D_DEV'&&!privateReplay&&dObservation){
-            const observation=gapInvalidated?'INVALID':dObservation();
+        if(!privateReplay){
+            const observation=gapInvalidated?'INVALID':sourceObservation();
             if(observation==='GAP'||gapSeen&&observation!=='INVALID'){
                 if(!canResumeGap()){
-                    dReport?.('SOURCE_READY','DENIED_POLICY','CURSOR_UNAVAILABLE_AFTER_GAP');
                     terminal('CURRENTNESS_INVALID');
                     return null;
                 }
@@ -863,28 +705,23 @@ function reloadReason(body, consumed) {
                     gapSuspended=true;
                     clearTimer('read');
                     phase='PAUSED';
-                    dReport?.('SOURCE_READY','WAIT_EXPECTED','OBSERVATION_SUSPENDED');
                 }
                 if(observation==='GAP')return null;
             }
             if(observation==='INVALID'){
-                if(gapSuspended)dReport?.('SOURCE_READY','DENIED_POLICY','OBSERVATION_TERMINATED');
                 terminal('CURRENTNESS_INVALID');
                 return null;
             }
             if(gapSuspended&&(observation!=='READY'||!resumeGap))return null;
         }
         let f;
-        let factsFailure = 'READ_FACTS_OTHER_THROW';
-        try { f = privateReplay ? readFacts(reason => { factsFailure = reason; }) : readFacts(); } catch {
-            if(privateReplay?.h1){privateReplay.h1('FIRST_FAILURE','READ_FACTS_THROW');privateReplay.h1('OWNER_FACTS',factsFailure);}
+        try { f = privateReplay ? readFacts() : readFacts(); } catch {
             terminal('CURRENTNESS_INVALID'); return null;
         }
         if (revoked || phase === 'TERMINAL') return null;
         if (!f || !Object.keys(binding).every(k => f[k] === binding[k]) || f.owned !== true || (!privateReplay && f.capability !== true) ||
             !associationCurrent(f) ||
             f.clockCurrent !== true || !['visible', 'ready', 'adActive', 'seeking'].every(k => typeof f[k] === 'boolean')) {
-            if(privateReplay?.h1){privateReplay.h1('FIRST_FAILURE','OWNER_FACTS_INVALID');privateReplay.h1('OWNER_FACTS','OWNER_FACTS_INVALID');}
             terminal('CURRENTNESS_INVALID'); return null;
         }
         if(gapSuspended){
@@ -892,34 +729,22 @@ function reloadReason(body, consumed) {
             if(!canResumeGap()){terminal('CURRENTNESS_INVALID');return null;}
             gapSuspended=false;
             gapSeen=false;
-            dReport?.('SOURCE_READY','PASS','OBSERVATION_RESUMED');
         }
         return f;
     }
     function associationCurrent(f) {
-        if (sourceProfile==='D_DEV'&&binding.mode==='replay') return privateReplay?.validate(f,originOwner)===true;
-        if (!nativeFacts) return true;
-        if (binding.mode === 'live') return f?.parentTargetEvidence?.state === 'KNOWN' &&
-            f.parentTargetEvidence.basis === 'ORIGINAL_TOP_ROUTE_MATCH' &&
-            (f.childAssociationEvidence?.state === 'V_MATCH' ||
-                (liveAssociationPolicy === 'ACCEPTED_LIVE_ZERO_V' &&
-                    f.childAssociationEvidence?.state === 'LIVE_ZERO_V_STRUCTURAL_UNVERIFIED' &&
-                    f.childAssociationEvidence.childTargetIdentity === 'UNVERIFIED'));
-        return f?.parentTargetEvidence?.state === 'KNOWN' &&
-            f.parentTargetEvidence.basis === 'ORIGINAL_TOP_ROUTE_MATCH' &&
-            (f.childAssociationEvidence?.state === 'V_MATCH' ||
-                (replayAssociationPolicy === 'ACCEPTED_Z' && f.childAssociationEvidence?.state === 'Z_STRUCTURAL_UNVERIFIED' &&
-                    f.childAssociationEvidence.childTargetIdentity === 'UNVERIFIED'));
+        if (binding.mode==='replay') return privateReplay?.validate(f,originOwner)===true;
+        return true;
     }
     // Only positive playback closes a pause episode. The existing owner clock
     // is checked both at scheduling and by the transport before effects.
-    let pausedAt=null, pauseReads=0, suppressed=0, resumePending=false, holdState='PLAY';
+    let pausedAt=null, resumePending=false, holdState='PLAY';
     // gaps counts observed pause, hidden and ad intervals. A response dispatched
     // after the latest one drains its backlog, so only that dispatch can close it.
     let gaps=0, drainedGaps=0;
     function keepDisplay(ticket){
         if(ticket.presentationExpired&&!ticket.expiryFixed&&holdState==='PLAY'&&(accepted===0||gaps===drainedGaps)){
-            ticket.presentationExpired=false;note('DISPLAY_KEPT');
+            ticket.presentationExpired=false;
         }
         ticket.gaps=gaps;
     }
@@ -940,7 +765,7 @@ function reloadReason(body, consumed) {
             pausedAt=null;holdState='PLAY';return false;
         }
         if(f.paused===true&&!f.adActive&&pausedAt===null){
-            pausedAt=time();pauseReads=0;
+            pausedAt=time();
             if(pausedAt===null)return false;
         }
         if(!interrupt||!main||typeof f.paused!=='boolean'||typeof f.seeking!=='boolean'){
@@ -953,8 +778,7 @@ function reloadReason(body, consumed) {
         holdState=f.seeking?'SEEK_READ':'PAUSE_READ';
         return true;
     }
-    let bgReads=0, wasHidden=false, hiddenRead=false;
-    function note(reason){try{dReport?.('OWNER_ADMISSION','PASS',reason);}catch{}}
+    let wasHidden=false, hiddenRead=false;
     const playingHidden=f=>privateLive&&bootstrap==='ACCEPTED'&&f&&!f.visible&&f.ready&&!f.adActive&&!f.seeking&&
         f.paused===false&&Number.isFinite(f.rate)&&f.rate>0&&Number.isFinite(f.position)&&f.position>=0;
     const mediaGap=f=>privateLive&&f&&f.visible&&(f.seeking||!f.ready)&&f.ended!==true&&!f.adActive;
@@ -971,11 +795,11 @@ function reloadReason(body, consumed) {
         if (!f.visible && f.ready && !f.adActive && !f.seeking && cursor?.state === 'UNUSED') {
             clearTimer('read'); phase = 'HIDDEN'; return false;
         }
-        if (!eligible(f)) { if(sourceProfile==='D_DEV'&&f&&(f.adActive||!f.ready)){clearTimer('read');phase='PAUSED';return false;} terminal('READ_INVALIDATED'); return false; }
+        if (!eligible(f)) { if(f&&(f.adActive||!f.ready)){clearTimer('read');phase='PAUSED';return false;} terminal('READ_INVALIDATED'); return false; }
         return !revoked && phase !== 'TERMINAL';
     }
     function isProductPresentationCurrent(value) {
-        if (revoked || (!nativeFacts && sourceProfile!=='D_DEV') || phase === 'TERMINAL' || bootstrap !== 'ACCEPTED' || checkingPresentation ||
+        if (revoked || phase === 'TERMINAL' || bootstrap !== 'ACCEPTED' || checkingPresentation ||
             !pendingScope || !pendingView || typeof pendingView.resolveProductLease !== 'function') return false;
         checkingPresentation = true;
         try {
@@ -990,7 +814,7 @@ function reloadReason(body, consumed) {
     function admissionWindow() {
         if (revoked || phase === 'TERMINAL' || bootstrap !== 'PENDING' || permit !== 'CONSUMED') return false;
         const f = facts(), originalNow = replay ? null : time();
-        if (!eligible(f)) { if(mediaGap(f)&&f.seeking&&originalNow!==null&&t0!==null&&originalNow-t0>=5000){terminal('DEADLINE_EXPIRED');return false;} if(mediaGap(f)&&originalNow!==null&&t0!==null&&originalNow-t0>=0&&originalNow-t0<5000){note('BOOT_MEDIA_WAIT');return false;} terminal('CURRENTNESS_INVALID'); return false; }
+        if (!eligible(f)) { if(mediaGap(f)&&f.seeking&&originalNow!==null&&t0!==null&&originalNow-t0>=5000){terminal('DEADLINE_EXPIRED');return false;} if(mediaGap(f)&&originalNow!==null&&t0!==null&&originalNow-t0>=0&&originalNow-t0<5000){return false;} terminal('CURRENTNESS_INVALID'); return false; }
         if (replay && !replay.check('BOOTSTRAP')) return false;
         const now = replay ? time() : originalNow;
         if (now === null || t0 === null || now - t0 < 0 || now - t0 >= 5000) {
@@ -1013,17 +837,17 @@ function reloadReason(body, consumed) {
         catch { terminal('TIMER_FAILED'); }
     }
     function synchronize(){
-        try{return syncOwner();}finally{snapshotLive();}
+        try{return syncOwner();}finally{}
     }
     function syncOwner() {
         if (revoked || transportFence) return false;
         if (observingSource) { origins.fault('REENTRANT_OBSERVATION'); return false; }
         if (phase === 'TERMINAL') return false;
         const f = facts(true);
-        if(privateLive)media=!f?'UNKNOWN':f.adActive?'AD':!f.ready?'WAIT':f.paused?'PAUSE':'READY';
+        if(privateLive){}
         if (!f) return false;
         if (bootstrap !== 'ACCEPTED') {
-            if(permit==='CONSUMED'&&!eligible(f)){if(pendingAd(f))note('BOOT_AD_WAIT');else if(mediaGap(f))note('BOOT_MEDIA_WAIT');else{note('BOOT_STALE');terminal('CURRENTNESS_INVALID');}}
+            if(permit==='CONSUMED'&&!eligible(f)){if(pendingAd(f)){}else if(mediaGap(f)){}else{terminal('CURRENTNESS_INVALID');}}
             return false;
         }
         if(privateLive){
@@ -1031,12 +855,11 @@ function reloadReason(body, consumed) {
             if(f.ended===true&&!f.adActive){terminal('MEDIA_UNAVAILABLE');return false;}
             if(!f.visible){
                 wasHidden=true;
-                note(f.adActive?'BG_AD_WAIT':!f.ready?'BG_MEDIA_WAIT':f.paused?'BG_PAUSE':'BG_ACTIVE');
-            }else if(wasHidden){wasHidden=false;note('BG_VISIBLE');try{dReport?.('BG_READS','PASS',bgReads);}catch{}bgReads=0;}
+            }else if(wasHidden){wasHidden=false;}
         }
         const continuing=liveWindow(f);
         if(revoked||phase==='TERMINAL')return false;
-        if(sourceProfile==='D_DEV'&&dReadyWaiter){if(!f.adActive&&f.ready){const w=dReadyWaiter;dReadyWaiter=null;phase='READING';w.resolve(true);}return false;}
+        if(readyWaiter){if(!f.adActive&&f.ready){const w=readyWaiter;readyWaiter=null;phase='READING';w.resolve(true);}return false;}
         if (replay) return replay.sync(f);
         if(continuing){
             phase=f.seeking?'PAUSED':'LIVE_PAUSE';
@@ -1044,7 +867,7 @@ function reloadReason(body, consumed) {
             if(!cursor||cursor.state!=='UNUSED'||spent.has(cursor.value)){terminal('CURSOR_UNAVAILABLE');return false;}
             armRead();return phase!=='TERMINAL';
         }
-        if(sourceProfile==='D_DEV'&&(f.adActive||!f.ready||privateLive&&f.seeking||(liveReadReplaced||privateLive)&&f.paused)){
+        if((f.adActive||!f.ready||privateLive&&f.seeking||(liveReadReplaced||privateLive)&&f.paused)){
             clearTimer('read');
             phase = privateLive && f.adActive === true && !f.seeking ? 'LIVE_AD' :
                 privateLive && privateLive.parkableLivePause(f) ? 'LIVE_PAUSE' : 'PAUSED';
@@ -1091,24 +914,23 @@ function reloadReason(body, consumed) {
             ticket.controller = new Controller();
             const body = core.buildLiveChatReadRequest(context, current.value);
             if (!body) { terminal('INVALID_REQUEST'); return; }
-            const encoded = sourceProfile==='D_DEV' ? body : JSON.stringify(body);
+            const encoded = body;
             const request = {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: encoded, credentials: 'omit', signal: requestSignal(ticket, ticket.controller.signal),
                 ...(privateLive?{retirement:createRetirementBinding(ticket,null)}:{})
             };
             if (!currentFlight(ticket)) return;
-            if(sourceProfile==='D_DEV'&&!await waitDReady(ticket))return;
+            if(!await waitReady(ticket))return;
             const response = await transport('/youtubei/v1/live_chat/get_live_chat?prettyPrint=false', request);
-            if(sourceProfile==='D_DEV'&&!await waitDReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
+            if(!await waitReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
             if (!currentFlight(ticket)) return;
             if (!core.isSuccessfulHttpStatus(response.status)) { terminal('HTTP_ERROR'); return; }
             const bodyActivity = readExit.producers.BODY_PARSE.begin(readRoot);
             if (!bodyActivity) readExit.fault();
-            let uncounted = 0;
             try {
             const payload = await response.json();
-            if(sourceProfile==='D_DEV'&&!await waitDReady(ticket))return;
+            if(!await waitReady(ticket))return;
             if (!currentFlight(ticket)) return;
             const validation = ticket.reloadValidation?.body.deref()===payload
                 ? ticket.reloadValidation.check : core.validateLiveChatReadResponse(payload);
@@ -1116,9 +938,8 @@ function reloadReason(body, consumed) {
             const messageKeys = ['id', 'authorName', 'message', 'timestampUsec', 'authorPhoto', 'authorBadges',
                 'badges', 'messageType', 'authorRole', 'messageRuns', 'authorExternalChannelId',
                 'purchaseAmountText', 'sticker', 'colors', 'replayOffsetMsec'];
-            const messages = parseResponse(ticket, payload, 'live', sourceProfile === 'D_DEV')
+            const messages = parseResponse(ticket, payload, 'live', true)
                 .map(message => Object.fromEntries(messageKeys.map(key => [key, message[key]])));
-            uncounted = messages.length;
             const next = validation.continuationInfo.continuation;
             // Final actual media/currentness check after parsing, before commit.
             if (!currentFlight(ticket)) return;
@@ -1133,39 +954,29 @@ function reloadReason(body, consumed) {
             ticket.accepted = true;
             accepted++;
             if(privateLive&&ticket.gaps!==undefined)drainedGaps=ticket.gaps;
-            if(privateLive)try{lastOK=performance.now();comments=Math.min(2147483647,comments+messages.length);}catch{}
-            if(sourceProfile==='D_DEV')dReport?.('RESPONSE_ACCEPT','PASS');
             const occurrences = captureOrigin(ticket, binding, messages);
             if(privateLive&&facts()?.visible===false){
                 if(!revoked&&phase!=='TERMINAL'){
                     origins?.discard(occurrences,'TEMPORAL_REPLACED');
-                    require('./source-ledger.js').add('background',messages.length);uncounted=0;
-                    bgReads=Math.min(10000,bgReads+1);
-                    note(bgReads===1?'BG_READ_ONE':bgReads<10?'BG_READ_FEW':'BG_READ_MANY');
                 }
                 return;
             }
             if(privateLive){
-                if(pausedAt!==null&&ticket.presentationExpired)pauseReads++;
                 if(ticket.presentationExpired){
-                    suppressed=Math.min(2147483647,suppressed+messages.length);require('./source-ledger.js').add('heldBack',messages.length);uncounted=0;
-                    origins?.discard(occurrences,'TEMPORAL_REPLACED');note('DISPLAY_DROPPED');return;
+                    origins?.discard(occurrences,'TEMPORAL_REPLACED');return;
                 }
             }
             if (!liveCommitCurrent()) return;
             origins?.liveHandoff(occurrences);
             if (!liveCommitCurrent()) return;
-            if(privateLive&&resumePending){resumePending=false;snapshotLive();}
-            { const ledger=require('./source-ledger.js'),before=ledger.handed();
-            try { publishBatch(messages, occurrences); } // Private future Presentation port; never raw cursor/context.
-            finally { uncounted=Math.max(0,uncounted-(ledger.handed()-before)); } }
-            } finally { if(uncounted&&(revoked||phase==='TERMINAL'||!ticket.valid||!ticket.accepted))require('./source-ledger.js').add('stopped',uncounted); if (bodyActivity) readExit.producers.BODY_PARSE.complete(bodyActivity); }
-        } catch (error) { if(sourceProfile==='D_DEV'&&error?.localBodySettled===false)readExit.fault(); if (phase !== 'TERMINAL') terminal('READ_FAILED'); }
+            if(privateLive&&resumePending){resumePending=false;}
+            publishBatch(messages, occurrences); // Private future Presentation port; never raw cursor/context.
+            } finally { if (bodyActivity) readExit.producers.BODY_PARSE.complete(bodyActivity); }
+        } catch (error) { if(error?.localBodySettled===false)readExit.fault(); if (phase !== 'TERMINAL') terminal('READ_FAILED'); }
         finally {
             // Abort does not release flight ownership early; late finally cannot
             // unlock another ticket. This owner never starts an overlapping read.
             if(ticket.liveDrainTimer!==undefined)try{timers.clearTimeout(ticket.liveDrainTimer);}catch{}
-            if(privateLive&&!ticket.accepted)failures++;
             if (flight === ticket) flight = null;
             if (phase !== 'TERMINAL') synchronize();
             finishParserAudit(ticket);
@@ -1175,7 +986,6 @@ function reloadReason(body, consumed) {
             // Callback-free tail after the entire original finally/audit path.
             if (root) readExit.producers.READ_ROOT.complete(root);
             if(pauseNoEmission&&!flight)wakeAfterPauseClose(pauseNoEmission);
-            if(privateLive&&phase==='TERMINAL')snapshotLive();
         }
     }
     function currentFlight(ticket, path) {
@@ -1184,7 +994,7 @@ function reloadReason(body, consumed) {
             revision: binding.revision, currentRevision: binding.revision,
             aborted: ticket.controller.signal.aborted, validationOk: true })) return false;
         const f = facts();
-        if (replay && (nativeFacts || privateReplay) && f && !replay.observe(f)) return false;
+        if (replay && (privateReplay) && f && !replay.observe(f)) return false;
         if(privateLive&&f)liveWindow(f);
         if (!eligible(f)&&!(privateLive&&f?.visible&&f.ready&&!f.adActive&&f.seeking&&f.ended===false)&&!playingHidden(f)&&!(privateLive&&f&&!f.visible&&f.ready&&!f.seeking&&!f.adActive&&f.paused&&ticket.dispatch)) { terminal('READ_INVALIDATED'); return false; }
         if (replay && !replay.check(path || ticket.kind + '_RESPONSE')) return false;
@@ -1196,17 +1006,12 @@ function reloadReason(body, consumed) {
         const f = facts();
         if (!eligible(f)) {
             // Only existing local results: no repeated facts/media/clock evaluation.
-            const detail = f === null && phase === 'TERMINAL' ? 'O_PREPERMIT_V1_FACTS_TERMINAL' :
-                f !== null && phase !== 'TERMINAL' ? 'O_PREPERMIT_V1_MEDIA_INELIGIBLE' : 'O_PREPERMIT_V1_UNCLASSIFIED';
-            diagnostic?.record('O_PREPERMIT_WAIT');
-            try { diagnostic?.record(detail); } catch (_) { /* Diagnostic failure grants no Product work. */ }
             return null;
         } // Pre-permit WAIT; no election/clock consumed.
         if (replay && !replay.check('BOOTSTRAP')) return null;
         if (revoked || phase === 'TERMINAL' || bootstrap !== 'CREATED') return null;
         bootstrapChannel = channel; bootstrap = 'RESERVED';
-        diagnostic?.block(); diagnostic?.record('O_BOOTSTRAP_RESERVED');
-        const original = channel;
+                const original = channel;
         let modeTaken = false, takingMode = false;
         return Object.freeze({ operationId,
             waitingForLiveMedia(){
@@ -1215,10 +1020,10 @@ function reloadReason(body, consumed) {
                 if(!mediaGap(sample)&&!pendingAd(sample))return false;
                 const at=time();
                 if(at===null||at<t0||at-t0>=5000)return false;
-                note(sample.adActive?'BOOT_AD_WAIT':'BOOT_MEDIA_WAIT');return true;
+                return true;
             },
             takeModeCorroboration() {
-                if (revoked || modeTaken || takingMode || (!nativeFacts && sourceProfile!=='D_DEV') || bootstrapChannel !== original ||
+                if ((revoked || modeTaken || takingMode) || bootstrapChannel !== original ||
                     permit !== 'CONSUMED' || bootstrap !== 'PENDING') return null;
                 // Lock before currentness callbacks; spend only after the
                 // original admission checks. Native retains the held child.
@@ -1236,14 +1041,13 @@ function reloadReason(body, consumed) {
                 if (!request || request.operationId !== operationId ||
                     !request.route || !['tabId', 'frameId', 'documentId'].every(k => request.route[k] === route[k])) return null;
                 const permitFacts=facts();
-                if(mediaGap(permitFacts)){note('BOOT_MEDIA_WAIT');return 'WAIT_MEDIA';}
+                if(mediaGap(permitFacts)){return 'WAIT_MEDIA';}
                 if (!eligible(permitFacts)) { terminal('CURRENTNESS_INVALID'); return false; }
                 if (replay && !replay.check('BOOTSTRAP')) return false;
                 const now = time(); if (now === null) return false;
                 if (revoked || phase === 'TERMINAL' || bootstrap !== 'RESERVED' || permit !== 'UNUSED' || bootstrapChannel !== original) return null;
                 // One atomic owner transition, before returning the private grant.
-                permit = 'CONSUMED'; t0 = now; bootstrap = 'PENDING';if(privateLive)note('BOOT_PENDING');
-                diagnostic?.record('O_PERMIT_CONSUMED');
+                permit = 'CONSUMED'; t0 = now; bootstrap = 'PENDING';
                 try { deadlineTimer = timers.setTimeout(deadline, 5000); }
                 catch { terminal('TIMER_FAILED'); return false; }
                 return phase !== 'TERMINAL';
@@ -1251,16 +1055,10 @@ function reloadReason(body, consumed) {
             receive(raw) {
                 if (bootstrapChannel !== original || !admissionWindow()) return false;
                 const checked = validateEnvelope(raw);
-                let rejection = 1;
-                if (!checked.valid || (rejection = 2, checked.value.operationId !== operationId) ||
-                    (rejection = 3, !['tabId', 'frameId', 'documentId'].every(k => checked.value.route[k] === route[k])) ||
-                    (rejection = 4, checked.value.result.status !== 'OK') || (rejection = 5, checked.value.result.mode !== binding.mode) ||
-                    (rejection = 6, checked.value.result.targetId !== binding.targetId)) {
-                    if (rejection === 4) diagnostic?.record('O_BOOTSTRAP_V2_RESULT_ERROR', checked.value.result.stage, checked.value.result.code);
-                    else diagnostic?.record(rejection === 1 ? 'O_BOOTSTRAP_V2_SCHEMA_INVALID' : rejection === 2 ?
-                        'O_BOOTSTRAP_V2_OPERATION_MISMATCH' : rejection === 3 ? 'O_BOOTSTRAP_V2_ROUTE_MISMATCH' :
-                        rejection === 5 ?
-                        'O_BOOTSTRAP_V2_MODE_MISMATCH' : 'O_BOOTSTRAP_V2_TARGET_MISMATCH');
+                if (!checked.valid || checked.value.operationId !== operationId ||
+                    !['tabId', 'frameId', 'documentId'].every(k => checked.value.route[k] === route[k]) ||
+                    checked.value.result.status !== 'OK' || checked.value.result.mode !== binding.mode ||
+                    checked.value.result.targetId !== binding.targetId) {
                     terminal('BOOTSTRAP_INVALID'); return false;
                 }
                 const result = checked.value.result;
@@ -1269,7 +1067,7 @@ function reloadReason(body, consumed) {
                 bootstrap = 'ACCEPTED'; phase = 'READY'; context = result.context;
                 if (replay) replay.admit(result.continuation);
                 else cursor = { state: 'UNUSED', value: result.continuation, notBefore: lastNow };
-                clearTimer('deadline'); if (phase !== 'TERMINAL') armRead();if(privateLive&&phase!=='TERMINAL')note('BOOT_READY');
+                clearTimer('deadline'); if (phase !== 'TERMINAL') armRead();
                 return phase !== 'TERMINAL';
             },
             lost() { if (bootstrapChannel === original && bootstrap !== 'ACCEPTED') terminal('DELIVERY_LOST'); }
@@ -1363,15 +1161,13 @@ function reloadReason(body, consumed) {
     }
     // Private capability only. No public message parser or page-visible export.
     return Object.freeze({ openBootstrap, synchronize, isProductPresentationCurrent,
-        ...(sourceProfile==='D_DEV' ? {noteDObservation(value){
+        ...({noteObservation(value){
             if(revoked||phase==='TERMINAL')return;
             if(value==='GAP')gapSeen=true;
             else if(value==='INVALID'&&(gapSeen||gapSuspended))gapInvalidated=true;
-        }, allowDRead:()=>!revoked&&!transportFence&&phase!=='TERMINAL'&&!gapSuspended&&!gapSeen&&!gapInvalidated,
-            allowDScheduler:()=>!transportFence&&!pauseNoEmission&&!gapSeen&&!gapSuspended&&!gapInvalidated&&dObservation?.()==='READY'&&!revoked&&phase!=='TERMINAL'} : {}), localReadExit: readExit.consumer, cancel: () => {
-        if (phase !== 'TERMINAL') cq42fEnd('CANCELLED');
+        }, allowRead:()=>!revoked&&!transportFence&&phase!=='TERMINAL'&&!gapSuspended&&!gapSeen&&!gapInvalidated,
+            allowScheduler:()=>!transportFence&&!pauseNoEmission&&!gapSeen&&!gapSuspended&&!gapInvalidated&&sourceObservation()==='READY'&&!revoked&&phase!=='TERMINAL'}), localReadExit: readExit.consumer, cancel: () => {
         revoked = true;
-        notifyParentRevocation();
         if (observingSource) { notifyRevocation(); origins.fault('REENTRANT_OBSERVATION'); return false; }
         return terminal('CANCELLED');
     },
@@ -1402,15 +1198,10 @@ function reloadReason(body, consumed) {
         let slot = null; const spares = [];
         let suspensionCandidate = null, adSeekPending = false, adSeekSince = null, pausedRecovery = null, awaiting = null, replacedOps = 0;
         let heldEnd = null, heldFrom = null, behind = false, behindCount = 0;
-        let coverEnd = null, spentWindow = null, lastCompletedAt = null, lastTrigger = null, chainDenial = null;
-        // CQ-42H3. Display path counters since the last completed recovery, and the recovery generation of each accepted request.
-        // The map is local, never written out, and bounded; it decides nothing.
-        // CQ-42H4. main: the last known position of the content. move: a change of it that no recovery has answered yet.
+        let coverEnd = null, spentWindow = null;
+        // main: the last known position of the content. move: a change of it that no recovery has answered yet.
         // playMs counts the time outside ads. adSince: an ad was seen since the last recovery.
         let main = null, other = null, move = null, adSince = false, playMs = 0, trackedAt = null, trackedAd = false, wasSeeking = false;
-        let generationWord = 'GENERATION_NONE';
-        let dpReads = 0, dpMsgs = 0, dpDue = 0, dpPast = 0, dpCap = 0, dpSched = -1, gen = 0, deniedGen = null;
-        const seenGen = new Map();
         let foregroundActive = false, foregroundResult = 'NOT_ATTEMPTED', lastRate = null;
         let coverageEpisode = core.transitionReplayCoverageHoleEpisode(null, 'INVALIDATED');
         let replaced = 0;
@@ -1437,11 +1228,11 @@ function reloadReason(body, consumed) {
             return !!f && Number.isFinite(f.duration) && f.duration > 0 && core.validatePlayerSeekOffset(f.currentTime, f.duration) !== null &&
                 Number.isFinite(f.playbackRate) && f.playbackRate > 0 && typeof f.ended === 'boolean';
         }
-        // CQ-42H5. Reads the record only. It allows keeping, never using: every use still passes the full inspection.
+        // Reads the record only. It allows keeping, never using: every use still passes the full inspection.
         function unusedNow(value, token) {
             if (!value || typeof token !== 'string' || revoked || phase === 'TERMINAL' || !registry || registry.ever(token) ||
                 !control.isOwnerPolicyContextCurrent(policyContext)) return false;
-            const record = control.authorityDiagnostic(value, b);
+            const record = control.authoritySnapshot(value, b);
             return record.authorityCurrent === true && record.authorityState === 'OBSERVED_UNUSED' && record.authorityKind === 'REANCHOR';
         }
         function retained() { return privateReplay ? unusedNow(seekAuthority, seekAuthorityToken) : available(seekAuthority, 'REANCHOR'); }
@@ -1449,7 +1240,7 @@ function reloadReason(body, consumed) {
         // The authority that is replaced: kept as the spare when it is unused, ended otherwise.
         function shelve() {
             if (privateReplay && retained()) {
-                spares.push({ authority: seekAuthority, token: seekAuthorityToken }); cq42fNote('SPARE_KEPT');
+                spares.push({ authority: seekAuthority, token: seekAuthorityToken });
                 while (spares.length > 8) invalidate(spares.shift().authority);
             } else invalidate(seekAuthority);
             seekAuthority = null; seekAuthorityToken = null;
@@ -1460,12 +1251,12 @@ function reloadReason(body, consumed) {
             while (spares.length) {
                 const s = spares.pop();
                 if (!unusedNow(s.authority, s.token)) { invalidate(s.authority); continue; }
-                seekAuthority = s.authority; seekAuthorityToken = s.token; cq42fNote('SPARE_ADOPTED');
+                seekAuthority = s.authority; seekAuthorityToken = s.token;
                 return true;
             }
             return false;
         }
-        // CQ-42H5. A consumed recovery request that has not been handed to the network. Whether it really was not is proven later.
+        // A consumed recovery request that has not been handed to the network. Whether it really was not is proven later.
         function unsentConsumed(ticket) {
             return !!privateReplay && ticket?.kind === 'REANCHOR' && ticket.valid && !ticket.accepted && !ticket.dispatch && !ticket.invoked &&
                 parserAudits.get(ticket)?.preBeginRegistered === true && hasSpare();
@@ -1476,7 +1267,6 @@ function reloadReason(body, consumed) {
         }
         function awaitUnsent(ticket, reason) {
             awaiting = { ticket, reason, at: time(), token: null, unsent: 'PENDING' };
-            cq42fNote('UNSENT_CLOSING');
         }
         function unsentClosed(ticket, proven) {
             if (awaiting?.ticket !== ticket || awaiting.unsent !== 'PENDING' || revoked) return;
@@ -1515,20 +1305,14 @@ function reloadReason(body, consumed) {
             if (recovery.reason !== 'INITIAL_ALIGNMENT' && !slot.early && p?.ticket.id === nextTicket && p.owner === originOwner && p.binding === binding && p.portCurrent()) return null;
             return Math.min(slot.free, now + 60000);
         }
-        // CQ-43F. The first authority, never consumed and with nothing sent.
+        // The first authority, never consumed and with nothing sent.
         function bootstrapUnused() {
             return !!privateReplay && kind === 'BOOTSTRAP' && !!authority && !grant && !flight && !seekAuthority && attempts === 0 &&
                 !revoked && phase !== 'TERMINAL' && state.phase === 'BOOTSTRAPPING';
         }
-        // For the diagnostics: the record, never an inspection. A note is written while the owner stops, and must not start that again.
-        function recorded(value, type) {
-            if (!value || !control.isOwnerPolicyContextCurrent(policyContext)) return false;
-            const record = control.authorityDiagnostic(value, b);
-            return record.authorityCurrent === true && record.authorityState === 'OBSERVED_UNUSED' && record.authorityKind === type;
-        }
         let asking = false;
         function available(value, type) {
-            // CQ-42H5. While the media time is not known nothing can be used, and asking would end the policy context.
+            // While the media time is not known nothing can be used, and asking would end the policy context.
             // Reading the facts can end the owner, which must not ask again.
             if (privateReplay) {
                 if (asking || !value || phase === 'TERMINAL') return false;
@@ -1560,7 +1344,7 @@ function reloadReason(body, consumed) {
             const snapshot = control.createCapabilitySnapshot({ binding: b, evidenceEpoch: binding.revision,
                 capabilities: { bootstrapRead: f.capability ? 'SUPPORTED' : 'UNKNOWN',
                     sequentialRead: f.capability ? 'SUPPORTED' : 'UNKNOWN', reanchorRead: f.capability ? 'SUPPORTED' : 'UNKNOWN',
-                    targetIdentity: (!nativeFacts || f.parentTargetEvidence?.basis === 'ORIGINAL_TOP_ROUTE_MATCH') ? 'SUPPORTED' : 'UNKNOWN',
+                    targetIdentity: 'SUPPORTED',
                     mainContentOwnership: f.owned ? 'SUPPORTED' : 'UNKNOWN',
                     playerTiming: core.validatePlayerSeekOffset(f.currentTime, f.duration) !== null ? 'SUPPORTED' : 'UNKNOWN',
                     replayMessages: 'SUPPORTED' } }).snapshot;
@@ -1579,19 +1363,19 @@ function reloadReason(body, consumed) {
             if (revoked || !capability(type, f)) return null;
             const result = control.authorizeAuthorityRequest({ authority: value, expectedKind: type,
                 currentBinding: b, consumedRegistry: registry, generation });
-            consumedCount = registry.diagnostic().consumedCount;
+            consumedCount = registry.snapshot().consumedCount;
             return result.ok ? result.grant : null;
         }
-        // CQ-42F A. After the ad, a seek that never reports its end cannot hold the authority. 5000 ms after the end of the ad
+        // After the ad, a seek that never reports its end cannot hold the authority. 5000 ms after the end of the ad
         // the kept authority ends, and the seek then stops safely when its recovery would need it. While the ad lasts nothing is read,
         // so the wait is counted from the first sight of the ended ad. Returns true when the wait is over.
-        // CQ-42F BC. A recovery after the background that is still only reserved: the authority is unused and nothing was sent.
+        // A recovery after the background that is still only reserved: the authority is unused and nothing was sent.
         // A seek or an ad in this wait then keeps it as after any other unsent reservation, instead of ending it.
         function unsentForeground() {
             return foregroundActive && recovery?.reason === 'FOREGROUND' && kind === 'REANCHOR' && !flight && !!seekAuthority &&
                 authority === seekAuthority && retained();
         }
-        // CQ-42G P1+. A recovery reserved and not sent: the same unused authority of the current owner, document, source and video,
+        // A recovery reserved and not sent: the same unused authority of the current owner, document, source and video,
         // no request, grant, flight or open pause row, and the policy context still current. Anything else is not held.
         function unsentReservation(f) {
             return kind === 'REANCHOR' && !!recovery && (!flight || drainingRecovery() || closingFlight()) && !grant && !pauseNoEmission && !revoked && phase !== 'TERMINAL' &&
@@ -1604,10 +1388,9 @@ function reloadReason(body, consumed) {
             clearTimer('read'); cancelWake();
             recovery = null; kind = 'SEQUENTIAL'; authority = null; grant = null;
             if (foregroundActive) { foregroundActive = false; foregroundResult = 'PAUSE_HELD'; }
-            cq42fNote('RESERVATION_HELD');
             return reason;
         }
-        // CQ-42H. A dispatched request without an answer that the existing drain keeps to its own end within its original deadline.
+        // A dispatched request without an answer that the existing drain keeps to its own end within its original deadline.
         function drainingRecovery() {
             return !!privateReplay && !!flight && !flight.valid && !!flight.drain && !flight.accepted &&
                 flight.dispatch?.portCurrent() === true && !flight.controller.signal.aborted && withinReplayDeadline(flight) &&
@@ -1620,7 +1403,6 @@ function reloadReason(body, consumed) {
             else if (awaiting && awaiting.ticket === flight) { awaiting.reason = reason; awaiting.at = time(); }
             else awaiting = { ticket: flight, reason, at: time(), token: null };
             if (replacedOps < 1000000) replacedOps++;
-            cq42fNote('RECOVERY_AWAIT');
             return true;
         }
         function recoverOrAwait(reason, f) {
@@ -1652,9 +1434,9 @@ function reloadReason(body, consumed) {
                 if (!Array.isArray(list) || list.filter(entry => Object.hasOwn(entry ?? {}, 'playerSeekContinuationData')).length !== 1) return;
                 const token = core.extractPlayerSeekContinuation(payload);
                 const {utf8Bytes} = require('./bootstrap-contract.js');
-                const {B2_POLICY} = require('./request-body-guard.js');
+                const {READ_REQUEST_POLICY} = require('./request-body-guard.js');
                 const bytes = typeof token === 'string' ? utf8Bytes(token) : null;
-                if (bytes === null || bytes > B2_POLICY.continuation || registry.ever(token) || token === seekAuthorityToken ||
+                if (bytes === null || bytes > READ_REQUEST_POLICY.continuation || registry.ever(token) || token === seekAuthorityToken ||
                     token === valid.continuationInfo?.continuation) return;
                 awaiting.token = token; if (ticket.kind === 'BOOTSTRAP') replaySeekEvidence = true;
             } catch { /* No authority. */ }
@@ -1681,7 +1463,6 @@ function reloadReason(body, consumed) {
                 const candidate = make('REANCHOR', token);
                 if (!candidate || !available(candidate, 'REANCHOR')) { invalidate(candidate); return 'NONE'; }
                 shelve(); seekAuthority = candidate; seekAuthorityToken = token; replaySeekEvidence = true;
-                cq42fNote('AWAIT_ADOPTED');
                 return 'ADOPTED';
             } catch { return 'NONE'; }
         }
@@ -1691,7 +1472,7 @@ function reloadReason(body, consumed) {
             if (adSeekSince === null) { adSeekSince = now; return false; }
             if (now - adSeekSince < 5000) return false;
             adSeekPending = false; adSeekSince = null; suspensionCandidate = null;
-            if (seekAuthority && !(privateReplay && retained())) { const kept = seekAuthority; seekAuthority = null; invalidate(kept); cq42fNote('REANCHOR_INVALIDATED'); }
+            if (seekAuthority && !(privateReplay && retained())) { const kept = seekAuthority; seekAuthority = null; invalidate(kept); }
             return true;
         }
         function cancelWake() {
@@ -1724,7 +1505,7 @@ function reloadReason(body, consumed) {
             recoveredRunway=null;
             retirePresentation();
             paused = false; deferred = false; behind = false;
-            if (keep) { heldFrom = main?.at ?? null; if (heldEnd === null) { heldEnd = coverEnd; cq42fNote('STRETCH_HELD'); } }
+            if (keep) { heldFrom = main?.at ?? null; if (heldEnd === null) { heldEnd = coverEnd; } }
             else {
             const removedOrigins = pendingOrigins;
             pendingOrigins = []; heldEnd = null; heldFrom = null;
@@ -1734,13 +1515,13 @@ function reloadReason(body, consumed) {
             early = false; resumeRead = false; episode = false; budget = 0; suppression = 'CLEAR'; runway = 'UNKNOWN';
             coverageEpisode = core.transitionReplayCoverageHoleEpisode(coverageEpisode, 'INVALIDATED');
         }
-        // CQ-42H2. The last offset of a list of comments, or null when there is none.
+        // The last offset of a list of comments, or null when there is none.
         function lastOffset(list) {
             let end = null;
             for (const m of Array.isArray(list) ? list : []) if (Number.isFinite(m?.replayOffsetMsec) && (end === null || m.replayOffsetMsec > end)) end = m.replayOffsetMsec;
             return end;
         }
-        // CQ-42H3. A refused answer that was settled on the current port and parsed completely, before any comment was taken.
+        // A refused answer that was settled on the current port and parsed completely, before any comment was taken.
         function rejectAudit(ticket, messages, code) {
             if (!privateReplay || !Array.isArray(messages)) return;
             const audit = parserAudits.get(ticket);
@@ -1754,7 +1535,7 @@ function reloadReason(body, consumed) {
             const actions = payload?.continuationContents?.liveChatContinuation?.actions;
             return Array.isArray(actions) && actions.length === 0 && Array.isArray(messages) && messages.length === 0;
         }
-        // CQ-42H4. Whether a position cannot be reached from a known one by playing on.
+        // Whether a position cannot be reached from a known one by playing on.
         function displaced(from, at, below, above, still = from.paused) {
             return at < from.at - below || at > from.at + (still ? 0 : (playMs - from.ms) / 1000 * Math.max(from.rate, lastRate ?? 1)) + above;
         }
@@ -1792,8 +1573,8 @@ function reloadReason(body, consumed) {
         // The change of the position that this recovery request answers, or null. After an ad the target must differ from the position
         // before it, since the changes seen around an ad may be those of the ad.
         function movedFor(reason, at) {
-            if (!move || !["SEEK","AD_EXIT","FOREGROUND"].includes(reason)) { generationWord = move || reason === 'SEEK' ? 'GENERATION_NO_MOVE' : 'GENERATION_NOT_SEEK'; return null; }
-            if (adSince && !displaced(move.base, at, 1, 1, false)) { generationWord = 'GENERATION_NO_MOVE'; return null; }
+            if (!move || !["SEEK","AD_EXIT","FOREGROUND"].includes(reason)) return null;
+            if (adSince && !displaced(move.base, at, 1, 1, false)) return null;
             return move;
         }
         // Everything the new generation needs, checked at the answer. Nothing is switched here.
@@ -1802,14 +1583,6 @@ function reloadReason(body, consumed) {
             if (ticket.moved !== move || ticket.movedEpoch !== seekEpoch || flight !== ticket || !ticket.valid ||
                 proof?.ticket !== ticket || proof.owner !== originOwner || proof.binding !== binding || proof.portCurrent() !== true) return null;
             return control.prepareReplayGeneration({ grant: requestGrant, currentBinding: b, consumedRegistry: registry });
-        }
-        function heldCoverage(f) {
-            if (!Array.isArray(pending) || pending.length === 0) return 'COVERAGE_EMPTY';
-            const rel = pending.map(m => core.classifyReplayMessageRelation(m?.replayOffsetMsec, f?.currentTime));
-            if (rel.some(r => r === 'CURRENT_WINDOW' || r === 'NEAR_FUTURE')) return 'COVERAGE_HELD_AHEAD';
-            if (rel.every(r => r === 'FAR_FUTURE')) return 'COVERAGE_FAR_ONLY';
-            if (rel.every(r => r === 'BEFORE_CURRENT')) return 'COVERAGE_BEFORE_ONLY';
-            return 'COVERAGE_UNKNOWN';
         }
         // The one recovery after a spent sequential read waits until the position has passed the window that was already read.
         // Only the time of its single use moves; its authority, its checks before sending and its one use are unchanged.
@@ -1823,10 +1596,10 @@ function reloadReason(body, consumed) {
             return true;
         }
         function queueRecovery(reason, f, resume = false, from = null) {
-            if (recovery || kind === 'REANCHOR') { cq42fNote('RECOVERY_COALESCED'); return false; }
+            if (recovery || kind === 'REANCHOR') { return false; }
             promoteSpare();
             if (!available(seekAuthority, 'REANCHOR') || !capability('REANCHOR', f)) {
-                cq42fNote('REANCHOR_MISSING'); terminal('REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE'); return false;
+                terminal('REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE'); return false;
             }
             invalidate(authority); authority = seekAuthority; grant = null;
             const back = Number.isFinite(heldFrom) && Number.isFinite(f?.currentTime) && f.currentTime < heldFrom - 2;
@@ -1834,17 +1607,13 @@ function reloadReason(body, consumed) {
             const after = reason !== 'SEEK' && !(move && !adSince && ["SEEK","AD_EXIT","FOREGROUND"].includes(reason)) && Number.isFinite(spent) && Number.isFinite(f?.currentTime) &&
                 spent + 250 > f.currentTime * 1000 ? spent + 250 : null;
             recovery = Object.freeze({ reason, epoch: seekEpoch, video: binding.video, after });
-            // CQ-42F BC. Only the time of the first use moves. The authority, its checks before sending and its one use are unchanged;
+            // Only the time of the first use moves. The authority, its checks before sending and its one use are unchanged;
             // a seek during the wait aborts the unsent reservation and the next completed seek reserves the same unused authority.
             const settle = resume || ['SEEK', 'AD_EXIT', 'FOREGROUND'].includes(reason);
             kind = 'REANCHOR'; due = time(); if (settle && due !== null) due = Number.isFinite(from) ? Math.max(due, from + 1500) : due + 1500;
             awaiting = null;
-            cq42fNote(settle ? 'RECOVERY_SETTLE' : 'REANCHOR_RESERVED');
             const deferred = after !== null && deferDue(f);
-            if (deferred) cq42fNote('RECOVERY_DEFERRED');
             if (deferred && Number.isFinite(heldEnd) && !back && ['AD_EXIT', 'FOREGROUND'].includes(reason)) start = f.currentTime;
-            { const at = time(); lastTrigger = [resume ? 'RESUME' : reason, at !== null && lastCompletedAt !== null ? Math.max(0, Math.round(at - lastCompletedAt)) : -1,
-                Math.min(Array.isArray(pending) ? pending.length : 0, 100000), heldCoverage(f), deferred ? 'DEFERRED' : 'NOT_DEFERRED']; }
             if (reason !== 'COVERAGE_HOLE' && !deferred) clearPending();
             return phase !== 'TERMINAL';
         }
@@ -1873,9 +1642,8 @@ function reloadReason(body, consumed) {
                 (available(seekAuthority, 'REANCHOR') && !f.seeking && (!foregroundActive || unsentForeground()));
             if (retain && (privateReplay ? f.ended === false && !pauseNoEmission : suspended ? holdsSuspension(f) : canHoldSuspension(f))) suspensionCandidate = seekAuthority;
             else suspensionCandidate = null;
-            cq42fNote(reason === 'HIDDEN' ? 'HIDDEN' : 'AD_ENTER');
             abortActive(reason==='HIDDEN'?'HIDDEN_ENTER':'AD_ENTER'); clearPending(keep); recovery = null; kind = 'SEQUENTIAL';
-            if (!retain) { if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; cq42fNote('REANCHOR_INVALIDATED'); } }
+            if (!retain) { if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; } }
             if (foregroundActive) { foregroundActive = false; foregroundResult = reason === 'AD' ? 'AD_ACTIVE' : 'REHIDDEN_ABORTED'; }
             seekObserved = false;
             if (!event(reason === 'HIDDEN' ? 'HIDDEN_ENTER' : 'AD_ENTER', {
@@ -1884,7 +1652,7 @@ function reloadReason(body, consumed) {
             phase = reason === 'HIDDEN' ? 'HIDDEN' : 'AD'; return false;
         }
         function observe(f) {
-            if (!nativeFacts && !privateReplay) return true;
+            if (!privateReplay) return true;
             if (!f || phase === 'TERMINAL') return false;
             trackPosition(f);
             if (phase === 'TERMINAL') return false;
@@ -1902,34 +1670,34 @@ function reloadReason(body, consumed) {
             // supplies either fact, the seek epoch, or an Authority grant.
             if (!f.visible) {
                 adSeekPending = false; adSeekSince = null;
-                if (f.seeking && !retained()) { suspensionCandidate = null; if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; cq42fNote('REANCHOR_INVALIDATED'); } }
+                if (f.seeking && !retained()) { suspensionCandidate = null; if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; } }
                 return suspend('HIDDEN', f);
             }
             if (f.adActive) {
-                // CQ-42F A. Reading and drawing stop at once; what to keep is decided when the seek of the ad has settled.
+                // Reading and drawing stop at once; what to keep is decided when the seek of the ad has settled.
                 if (f.seeking && state.phase !== 'SUSPENDED') {
                     if (unsentForeground()) { foregroundActive = false; foregroundResult = 'AD_ACTIVE'; }
                     abortActive('AD_ENTER'); clearPending(); recovery = null; kind = 'SEQUENTIAL'; phase = 'AD';
-                    if (!adSeekPending) { adSeekPending = true; cq42fNote('AD_SEEK_PENDING'); }
+                    if (!adSeekPending) { adSeekPending = true; }
                     adSeekSince = null;
                     return false;
                 }
-                if (adSeekPending) { adSeekPending = false; adSeekSince = null; cq42fNote('AD_SEEK_RESOLVED'); }
+                if (adSeekPending) { adSeekPending = false; adSeekSince = null; }
                 if (state.phase === 'SUSPENDED' && state.suspendedReason === 'HIDDEN') {
                     if (holdsSuspension(f) || privateReplay && (retained() || awaiting !== null)) return false;
                     suspensionCandidate = null;
-                    if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; cq42fNote('REANCHOR_INVALIDATED'); }
-                    cq42fNote('AD_ENTER'); event('VISIBLE_ENTER', { adActive: true, recoveryEligible: false });
+                    if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; }
+                    event('VISIBLE_ENTER', { adActive: true, recoveryEligible: false });
                     phase = 'AD'; return false;
                 }
                 return suspend('AD', f);
             }
             if (adSeekPending) {
-                // CQ-42F A. The ad ended before its seek settled. When it settles the ad is entered with the usual retention rule,
+                // The ad ended before its seek settled. When it settles the ad is entered with the usual retention rule,
                 // and its exit below goes through the usual recovery.
                 if (f.seeking ? adSeekExpire() && phase !== 'TERMINAL' : true) {
                     if (adSeekPending) {
-                        adSeekPending = false; adSeekSince = null; cq42fNote('AD_SEEK_RESOLVED');
+                        adSeekPending = false; adSeekSince = null;
                         if (state.phase !== 'SUSPENDED') suspend('AD', f);
                     }
                     if (phase === 'TERMINAL') return false;
@@ -1944,10 +1712,8 @@ function reloadReason(body, consumed) {
                     terminal('REPLAY_FOREGROUND_SEEK'); return false;
                 }
                 if (!seekObserved) {
-                    if (kind === 'REANCHOR' && recovery && !flight) cq42fNote('RECOVERY_COALESCED');
-                    cq42fNote('SEEK_STARTED');
                     seekObserved = true; seekEpoch++;
-                    if (foregroundActive && !unsentForeground()) { if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; cq42fNote('REANCHOR_INVALIDATED'); } }
+                    if (foregroundActive && !unsentForeground()) { if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; } }
                     abortActive('SEEK_STARTED'); clearPending(); recovery = null; kind = 'SEQUENTIAL';
                     if (foregroundActive) { foregroundActive = false; foregroundResult = 'SEEK_ABORTED'; }
                     pausedRecovery = null;
@@ -1966,7 +1732,7 @@ function reloadReason(body, consumed) {
                 if (flight) return false;
                 if (((holdsSuspension(f) || privateReplay && (retained() || awaiting !== null)) && (f.paused === true && validMedia(f) || f.mediaWaiting === true && f.ended === false)) ||
                     (!f.paused && deferRecoveryInspection(f))) {
-                    cq42fNote('MEDIA_WAIT'); phase = 'WAITING_MEDIA';
+                    phase = 'WAITING_MEDIA';
                     return false;
                 }
                 if (awaiting !== null && !available(seekAuthority, 'REANCHOR') && adoptHeld(f) === 'WAIT') return false;
@@ -1981,37 +1747,34 @@ function reloadReason(body, consumed) {
                 });
                 if (!decision.allowed) { foregroundResult = 'PRECONDITION_FAILED'; terminal('REPLAY_FOREGROUND_INVALID'); return false; }
                 suspensionCandidate = null;
-                cq42fNote('FOREGROUND');
                 if (!event('VISIBLE_ENTER', { adActive: false, recoveryEligible: true })) return false;
                 foregroundActive = true; foregroundResult = 'STARTED';
                 if (!queueRecovery('FOREGROUND', f)) return false;
             } else if (state.phase === 'SUSPENDED' && state.suspendedReason === 'AD') {
                 if (privateReplay && f.mediaWaiting === true && f.visible === true &&
                     f.adActive === false && f.seeking === false) {
-                    cq42fNote('MEDIA_WAIT'); phase = 'WAITING_MEDIA';
+                    phase = 'WAITING_MEDIA';
                     return false;
                 }
                 if (holdsSuspension(f) && f.paused === true) {
                     if (!validMedia(f)) { terminal('REPLAY_MEDIA_INVALID'); return false; }
-                    cq42fNote('MEDIA_WAIT'); phase = 'WAITING_MEDIA';
+                    phase = 'WAITING_MEDIA';
                     return false;
                 }
                 suspensionCandidate = null;
-                cq42fNote('AD_EXIT');
                 if (!event('AD_EXIT_READY', { hidden: false })) return false;
                 if (!seekObserved && !recoverOrAwait('AD_EXIT', f)) return false;
             }
             if (seekObserved && privateReplay && f.mediaWaiting === true && f.ended === false && (retained() || awaiting !== null)) {
-                cq42fNote('MEDIA_WAIT'); phase = 'WAITING_MEDIA'; return false;
+                phase = 'WAITING_MEDIA'; return false;
             }
             if (seekObserved) {
                 seekObserved = false;
-                cq42fNote('SEEK_COMPLETED');
                 if (!event('SEEK_COMPLETED', { retainsUnusedReanchor: !flight && retained() }) || !recoverOrAwait('SEEK', f)) return false;
             }
             // Known unready media waits without treating a historical readiness
             // sample as permanent authorization. Revalidated again at dispatch.
-            if (!f.ready || f.ended) { clearTimer('read'); cancelWake(); cq42fNote('MEDIA_WAIT'); phase = 'WAITING_MEDIA'; return false; }
+            if (!f.ready || f.ended) { clearTimer('read'); cancelWake(); phase = 'WAITING_MEDIA'; return false; }
             return true;
         }
         function flush(f, recoveredResponse) {
@@ -2029,10 +1792,6 @@ function reloadReason(body, consumed) {
             if (!check('SEQUENTIAL_RESPONSE')) return null;
             pendingOrigins = slots?.pending || null;
             if (!selection) { terminal('REPLAY_TEMPORAL_INVALID'); return null; }
-            { const was = Array.isArray(pending) ? pending.length : 0, handed = selection.due?.length ?? 0, cap = selection.capacityDropped ?? 0;
-              dpDue = Math.min(dpDue + handed, 1000000); dpCap = Math.min(dpCap + cap, 1000000);
-              dpPast = Math.min(dpPast + Math.max(0, was - (selection.pending?.length ?? 0) - handed - cap), 1000000);
-              dpSched = Number.isSafeInteger(f?.schedulerPendingCount) && f.schedulerPendingCount >= 0 ? Math.min(f.schedulerPendingCount, 1000000) : -1; }
             pending = selection.pending; dropped += selection.capacityDropped;
             const schedulerKnown = Number.isInteger(f.schedulerPendingCount) && f.schedulerPendingCount >= 0;
             runway = selection.due.length > 0 || (schedulerKnown && f.schedulerPendingCount > 0)
@@ -2075,7 +1834,7 @@ function reloadReason(body, consumed) {
                         sequenceCurrent: true, generationCurrent: true, revisionCurrent: true, lifecycleCurrent: true,
                         targetCurrent: true, modeReplay: binding.mode === 'replay', visible: current.visible,
                         navigationPending: false, adActive: current.adActive, seekActive: current.seeking,
-                        reanchorActive: kind === 'REANCHOR' && !Number.isFinite(recovery?.after), diagnosticLock: false,
+                        reanchorActive: kind === 'REANCHOR' && !Number.isFinite(recovery?.after), singleFlightLock: false,
                         controlSuspended: state.phase === 'SUSPENDED', videoCurrent: current.video === binding.video,
                         mediaPaused: current.paused, mediaEnded: current.ended, mediaSeeking: current.seeking,
                         playerTimingValid: core.validatePlayerSeekOffset(current.currentTime, current.duration) !== null,
@@ -2132,7 +1891,6 @@ function reloadReason(body, consumed) {
                     }
                     if (!drainOnPause(f) && !releaseOnPause(f)) { terminal('REPLAY_PAUSED_IN_FLIGHT'); return false; }
                 }
-                cq42fNote('PAUSE');
                 if (state.phase === 'REANCHORING' && unsentReservation(f)) {
                     const reason = holdReservation();
                     if (!event('MEDIA_PAUSE', { unsentReservation: true })) return false;
@@ -2146,10 +1904,9 @@ function reloadReason(body, consumed) {
                 if (!event('MEDIA_PLAY')) return false;
                 deferDue(f);
                 if (state.phase === 'REANCHORING') {
-                    // CQ-42G P1+. The held authority is checked again now and its one use waits 1500 ms at this position.
+                    // The held authority is checked again now and its one use waits 1500 ms at this position.
                     const reason = pausedRecovery; pausedRecovery = null;
                     if (reason === null && awaiting === null) { terminal('REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE'); return false; }
-                    cq42fNote('RESUME_SETTLE');
                     if (reason === null) awaiting.at = time();
                     else {
                         if (reason === 'FOREGROUND') { foregroundActive = true; foregroundResult = 'STARTED'; }
@@ -2165,13 +1922,12 @@ function reloadReason(body, consumed) {
             if (awaiting !== null) {
                 if (!available(seekAuthority, 'REANCHOR') && adoptHeld(f) === 'WAIT') return false;
                 const wait = awaiting; awaiting = null; promoteSpare();
-                if (!available(seekAuthority, 'REANCHOR')) { cq42fNote('REANCHOR_MISSING'); terminal('REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE'); return false; }
-                cq42fNote('AWAIT_RESOLVED');
+                if (!available(seekAuthority, 'REANCHOR')) { terminal('REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE'); return false; }
                 if (!queueRecovery(wait.reason, f, true, wait.at)) return false;
             }
             if (behind) { behind = false; if (!queueRecovery('STRETCH', f)) return false; }
             if (kind === 'REANCHOR') { phase = 'READY'; armRead(); return true; }
-            if ((nativeFacts || privateReplay) && state.phase === 'READING' && !paused && !resumeRead) {
+            if ((privateReplay) && state.phase === 'READING' && !paused && !resumeRead) {
                 const hole = core.hasReplayCurrentWindowCoverageHole({ pendingMessages: pending,
                     currentTimeSeconds: f.currentTime, dueCount: selection?.due.length || 0, schedulerPendingCount: f.schedulerPendingCount });
                 coverageEpisode = core.transitionReplayCoverageHoleEpisode(coverageEpisode, hole ? 'HOLE_OBSERVED' : 'HOLE_CLEARED');
@@ -2227,9 +1983,9 @@ function reloadReason(body, consumed) {
             const continuations=response.continuationContents.liveChatContinuation.continuations;
             if(continuations.filter(entry=>Object.hasOwn(entry??{},'playerSeekContinuationData')).length!==1)return;
             const {utf8Bytes}=require('./bootstrap-contract.js');
-            const {B2_POLICY}=require('./request-body-guard.js');
+            const {READ_REQUEST_POLICY}=require('./request-body-guard.js');
             const bytes=utf8Bytes(token);
-            if(bytes===null||bytes>B2_POLICY.continuation)return;
+            if(bytes===null||bytes>READ_REQUEST_POLICY.continuation)return;
             const settlement=parserAudits.get(ticket)?.settlement;
             if(settlement?.ticket!==ticket||settlement.owner!==originOwner||settlement.binding!==binding||
                !settlement.portCurrent()||!currentFlight(ticket))return;
@@ -2247,7 +2003,6 @@ function reloadReason(body, consumed) {
             shelve();
             seekAuthority=candidate;
             seekAuthorityToken=token;
-            cq42fNote('REANCHOR_AVAILABLE');
         }
         async function executeReplay() {
             if (revoked) return;
@@ -2257,24 +2012,22 @@ function reloadReason(body, consumed) {
             if (now < due) { armRead(); return; }
             const type = kind;
             { const free = type === 'REANCHOR' && !grant ? slotDue(now) : null;
-              if (free !== null) { due = free; cq42fNote('SLOT_WAIT'); armRead(); return; } }
+              if (free !== null) { due = free; armRead(); return; } }
             if (bootstrapUnused() && Number.isFinite(documentSlot) && documentSlot > now) {
-                due = Math.min(documentSlot, now + 60000); cq42fNote('SLOT_WAIT'); armRead(); return;
+                due = Math.min(documentSlot, now + 60000); armRead(); return;
             }
             const recoveryReason = type === 'REANCHOR' ? (recovery?.reason || 'INITIAL_ALIGNMENT') : null;
-            if (type === 'REANCHOR') cq42fNote('RECOVERY_STARTED');
             const requestGrant = grant || authorize(authority, type, f);
             grant = null;
-            if (!requestGrant) { diagnostic?.record('O_GRANT_DENIED'); terminal('REPLAY_AUTHORITY_INVALID'); return; }
+            if (!requestGrant) { terminal('REPLAY_AUTHORITY_INVALID'); return; }
             const claimFacts = facts();
             if (!claimFacts || !observe(claimFacts) || !validMedia(claimFacts) || claimFacts.paused) return;
             if (!event(type === 'BOOTSTRAP' ? 'BOOTSTRAP_AUTHORIZED' : type === 'REANCHOR' ? 'REANCHOR_AUTHORIZED' : 'SEQUENTIAL_AUTHORIZED',
                 { preservePending: recoveryReason === 'COVERAGE_HOLE' })) return;
             if (revoked) return;
             const claimed = control.claimAuthorityRequestGrant(requestGrant, type);
-            if (!claimed.ok) { diagnostic?.record('O_GRANT_DENIED'); terminal('REPLAY_GRANT_INVALID'); return; }
+            if (!claimed.ok) { terminal('REPLAY_GRANT_INVALID'); return; }
             authority = null;
-            if (type === 'REANCHOR') cq42fNote('REANCHOR_CONSUMED');
             const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null, early, kind: type };
             const previous=cadencePredecessor;
             cadencePredecessor=null;
@@ -2316,7 +2069,6 @@ function reloadReason(body, consumed) {
                     },15000);
                 };
                 if (!privateReplay) startTimeout();
-                diagnostic?.record('O_READ_CALL_REACHED');
                 const request = {
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: privateReplay ? body : JSON.stringify(body),
                     ...(privateReplay?{retirement:createRetirementBinding(ticket,{token:claimed.opaqueToken,registry}),startReplayTimeout(){
@@ -2350,7 +2102,7 @@ function reloadReason(body, consumed) {
                 const token = core.extractPlayerSeekContinuation(payload);
                 if (!currentFlight(ticket)) return;
                 if (type === 'REANCHOR') {
-                    const relation = core.summarizePlayerSeekDiagnosticResponse(payload, offset).responseOffsetRelation;
+                    const relation = core.summarizePlayerSeekResponse(payload, offset).responseOffsetRelation;
                     if (!['CROSSES_TARGET', 'ALL_NEAR_OR_AFTER_TARGET'].includes(relation) &&
                         !(relation === 'NO_TIMESTAMPED_ACTIONS' && quietAnswer(payload, messages))) {
                         rejectAudit(ticket, messages, 'REPLAY_ALIGNMENT_INVALID'); terminal('REPLAY_ALIGNMENT_INVALID'); return;
@@ -2394,7 +2146,6 @@ function reloadReason(body, consumed) {
                 const next = validation.continuationInfo.continuation;
                 const opening = ticket.moved ? openGeneration(ticket, requestGrant) : null;
                 if (ticket.moved && !opening) {
-                    generationWord = 'GENERATION_DENIED'; chainDenial = ['CHAIN_GENERATION_DENIED', 'PROGRESS_NONE'];
                     rejectAudit(ticket, messages, 'REPLAY_NO_FRESH_CHAIN');
                     terminal('REPLAY_NO_FRESH_CHAIN'); return;
                 }
@@ -2402,21 +2153,18 @@ function reloadReason(body, consumed) {
                 const wait = progress === 'RETURNED_TO_SEEN' && !!privateReplay && type === 'REANCHOR' && !opening && behindCount < 8 &&
                     (typeof token === 'string' && token !== next && token !== seekAuthorityToken && !registry.ever(token) || hasSpare());
                 if (progress !== 'ADVANCED' && !wait) {
-                    chainDenial = ['CHAIN_PROGRESS_DENIED', 'PROGRESS_' + progress];
-                    deniedGen = typeof next === 'string' && seenGen.has(next) ? Math.max(0, (type === 'REANCHOR' ? gen + 1 : gen) - seenGen.get(next)) : null;
                     rejectAudit(ticket, messages, 'REPLAY_NO_FRESH_CHAIN');
                     terminal('REPLAY_NO_FRESH_CHAIN'); return;
                 }
                 if (!currentFlight(ticket)) return;
                 const fresh = wait ? null : make('SEQUENTIAL', next);
-                if (!fresh && !wait || !currentFlight(ticket)) { chainDenial = [fresh ? 'CHAIN_CURRENTNESS_LOST' : 'CHAIN_CREATION_FAILED', 'PROGRESS_ADVANCED']; terminal('REPLAY_NO_FRESH_CHAIN'); return; }
+                if (!fresh && !wait || !currentFlight(ticket)) { terminal('REPLAY_NO_FRESH_CHAIN'); return; }
                 if (type === 'REANCHOR') {
                     if (recoveryReason !== 'COVERAGE_HOLE') { clearPending(); start = offset / 1000; }
                     if (!currentFlight(ticket)) return;
                     grant = wait ? null : authorize(fresh, 'SEQUENTIAL', facts(), opening);
-                    if (!grant && !wait) { chainDenial = ['CHAIN_AUTHORIZATION_DENIED', 'PROGRESS_ADVANCED']; rejectAudit(ticket, messages, 'REPLAY_NO_FRESH_CHAIN'); terminal('REPLAY_NO_FRESH_CHAIN'); return; }
+                    if (!grant && !wait) { rejectAudit(ticket, messages, 'REPLAY_NO_FRESH_CHAIN'); terminal('REPLAY_NO_FRESH_CHAIN'); return; }
                     if (!currentFlight(ticket)) return;
-                    if (opening) generationWord = 'GENERATION_OPENED';
                     move = null; adSince = false;
                     resumeRead = !wait;
                 }
@@ -2424,12 +2172,8 @@ function reloadReason(body, consumed) {
                 if (!currentFlight(ticket)) return;
                 authority = fresh; kind = 'SEQUENTIAL'; pending = pending.concat(messages);
                 coverEnd = lastOffset(messages) ?? (type === 'REANCHOR' ? null : coverEnd); spentWindow = null; behindCount = !wait ? 0 : recoveryReason === 'STRETCH' ? behindCount + 1 : 1;
-                dpReads = Math.min(dpReads + 1, 100000); dpMsgs = Math.min(dpMsgs + messages.length, 1000000);
-                if (typeof claimed?.opaqueToken === 'string' && seenGen.size < 4096) seenGen.set(claimed.opaqueToken, type === 'REANCHOR' ? gen + 1 : gen);
                 recovery = null;
                 if (recoveryReason === 'FOREGROUND') { foregroundActive = false; foregroundResult = 'SUCCESS'; }
-                if (type === 'REANCHOR') { cq42fNote('RECOVERY_COMPLETED'); lastCompletedAt = time();
-                    gen = Math.min(gen + 1, 100000); dpReads = 1; dpMsgs = Math.min(messages.length, 1000000); dpDue = 0; dpPast = 0; dpCap = 0; }
                 accepted++; ticket.accepted = true;
                 if (origins) {
                     const occurrences = captureOrigin(ticket, b, messages);
@@ -2440,7 +2184,7 @@ function reloadReason(body, consumed) {
                 const updated = facts(); if (!updated || (!privateReplay||!updated.paused)&&!flush(updated,{ticket,messages}) || phase === 'TERMINAL') return;
                 if (wait) {
                     // At least 5 s of media time further, also when the answer had no comment ahead.
-                    heldEnd = Math.max(coverEnd ?? 0, updated.currentTime * 1000 + 5000); behind = true; cq42fNote('STRETCH_WAIT');
+                    heldEnd = Math.max(coverEnd ?? 0, updated.currentTime * 1000 + 5000); behind = true;
                 } else if ((ticket.early && episode && budget === 1) || pending.length >= 100) {
                     event(ticket.early ? 'EARLY_RESUME_COMPLETED' : 'BUFFER_HIGH_WATERMARK');
                     paused = true; episode = true;
@@ -2457,8 +2201,6 @@ function reloadReason(body, consumed) {
                 if (flight === ticket) flight = null;
                 if (phase !== 'TERMINAL'&&!pauseNoEmission) synchronize();
                 finishParserAudit(ticket);
-                const flushed = diagnostic?.flush();
-                if (flushed !== null && ['object', 'function'].includes(typeof flushed)) readExit.fault();
             }
         }
         return {
@@ -2471,34 +2213,6 @@ function reloadReason(body, consumed) {
                 try { readTimer = timers.setTimeout(read, Math.max(0, due - at)); } catch { terminal('TIMER_FAILED'); }
             } },
             read: executeReplay, sync, observe, pausedResponse, unsentClosed, noteClaimed, noteSettled, dropSpares,
-            cq42fAuth: () => !seekAuthority ? 'NONE' : authority === seekAuthority && kind === 'REANCHOR' ? 'RESERVED' :
-                registry?.ever?.(seekAuthorityToken) ? 'CONSUMED' : recorded(seekAuthority, 'REANCHOR') ? 'AVAILABLE' : 'UNUSABLE',
-            cq42h3Display: () => [dpReads, dpMsgs, dpDue, dpPast, dpCap, Array.isArray(pending) ? Math.min(pending.length, 1000000) : 0, dpSched],
-            cq42h4Generation: () => {
-                const d = registry?.diagnostic?.() ?? {};
-                return [Math.min(d.generation ?? 0, 1000000), Math.min(d.consumedCount ?? 0, 1000000), Math.min(d.reused ?? 0, 1000000), generationWord];
-            },
-            cq42h3History: () => [gen, deniedGen === null ? -1 : deniedGen,
-                deniedGen === null ? (chainDenial ? 'HISTORY_UNTRACKED' : 'HISTORY_NONE') : deniedGen === 0 ? 'HISTORY_SAME_GENERATION' : 'HISTORY_EARLIER_GENERATION',
-                Math.min(seenGen.size, 4096)],
-            cq42h2Trigger: () => {
-                const t = lastTrigger ?? ['TRIGGER_NONE', -1, 0, 'COVERAGE_UNKNOWN', 'NOT_DEFERRED'];
-                return [...t, recorded(authority, 'SEQUENTIAL') ? 'SEQ_AVAILABLE' : Number.isFinite(spentWindow) ? 'SEQ_SPENT_UNSENT' : 'SEQ_NONE',
-                    ...(chainDenial ?? ['CHAIN_NONE', 'PROGRESS_NONE'])];
-            },
-            cq42hStage: () => {
-                const t = flight, audit = t ? parserAudits.get(t) : null, claim = audit?.claimStatus;
-                return [['PENDING', 'NO_DEBIT', 'COMMITTED'].includes(claim) ? 'CLAIM_' + claim : 'CLAIM_NONE',
-                    audit?.beginUnresolved === true ? 'BEGIN_UNRESOLVED' : t?.invoked ? 'BEGIN_COMMITTED' : 'BEGIN_NONE',
-                    t?.invoked ? 'INVOKED' : 'NOT_INVOKED', t?.dispatch ? 'DISPATCHED' : 'NOT_DISPATCHED',
-                    t?.headers ? 'ANSWER' : 'NO_ANSWER', t?.accepted ? 'ACCEPTED' : 'NOT_ACCEPTED',
-                    audit?.discarded ? 'DISCARDED' : audit?.settlement ? 'SETTLED' : 'NOT_SETTLED',
-                    ['BOOTSTRAP', 'SEQUENTIAL', 'REANCHOR'].includes(t?.kind) ? 'KIND_' + t.kind : 'KIND_NONE',
-                    awaiting ? 'LATEST_WAITING' : 'LATEST_NONE', Math.min(replacedOps, 3600000),
-                    pausedRecovery !== null ? 'HOLD_RESERVATION' : awaiting?.unsent ? 'HOLD_UNSENT' : awaiting ? 'HOLD_DRAIN' : 'HOLD_NONE',
-                    recorded(seekAuthority, 'REANCHOR') ? 'NEXT_AVAILABLE' : typeof awaiting?.token === 'string' ? 'NEXT_HELD' : 'NEXT_NONE'];
-            },
-            cq42fState: () => state.phase === 'SUSPENDED' ? 'SUSPENDED_' + state.suspendedReason : state.phase,
             cadenceEpisode(ticket,previous){
                 const row=recoveredRunway;
                 if(row?.ticket!==previous.ticket||!row.depleted||!row.episode)return;
@@ -2509,20 +2223,19 @@ function reloadReason(body, consumed) {
                 return row.episode;
             },
             canFenceTransport(){
-                const denied=reason=>{dReport?.('R7_LOCAL','DENIED_POLICY',reason);return false;};
                 if (!privateReplay || !['AD', 'HIDDEN'].includes(phase) || state.phase !== 'SUSPENDED' ||
-                    state.suspendedReason !== phase) return denied('R7_AD_WAIT_INELIGIBLE');
-                if (!suspensionCandidate || suspensionCandidate !== seekAuthority) return denied('R7_RETAINED_AUTHORITY_MISMATCH');
-                if (recovery || foregroundActive || seekObserved) return denied('R7_RECOVERY_INTENT_CONFLICT');
+                    state.suspendedReason !== phase) return false;
+                if (!suspensionCandidate || suspensionCandidate !== seekAuthority) return false;
+                if (recovery || foregroundActive || seekObserved) return false;
                 if (flight || retirementAudit || pauseNoEmission || grant || authority || readTimer !== null || wake !== null)
-                    return denied('R7_READ_OR_GRANT_PENDING');
-                if (pendingDelivery || pendingFault || observingSource || origins.isDelivering()) return denied('R7_OWNER_PRODUCER_PENDING');
-                if (!control.isOwnerPolicyContextCurrent(policyContext)) return denied('R7_OWNER_POLICY_STALE');
-                const witness = control.authorityDiagnostic(seekAuthority,b);
-                if (witness.authorityCurrent !== true) return denied('R7_AUTHORITY_NOT_CURRENT');
-                if (witness.authorityState !== 'OBSERVED_UNUSED') return denied('R7_AUTHORITY_NOT_OBSERVED_UNUSED');
-                if (typeof seekAuthorityToken !== 'string') return denied('R7_AUTHORITY_TOKEN_UNAVAILABLE');
-                if (registry.ever(seekAuthorityToken)) return denied('R7_AUTHORITY_CONSUMED');
+                    return false;
+                if (pendingDelivery || pendingFault || observingSource || origins.isDelivering()) return false;
+                if (!control.isOwnerPolicyContextCurrent(policyContext)) return false;
+                const witness = control.authoritySnapshot(seekAuthority,b);
+                if (witness.authorityCurrent !== true) return false;
+                if (witness.authorityState !== 'OBSERVED_UNUSED') return false;
+                if (typeof seekAuthorityToken !== 'string') return false;
+                if (registry.ever(seekAuthorityToken)) return false;
                 return true;
             },
             current: f => validMedia(f) && !f.paused,
@@ -2543,5 +2256,5 @@ function reloadReason(body, consumed) {
     }
 }
 
-module.exports = Object.freeze({ createLiveAcquisitionOwner, createDevSuccessorOwner });
+module.exports = Object.freeze({ createSuccessorOwner });
 })();

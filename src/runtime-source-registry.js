@@ -4,8 +4,8 @@ const scheduler = require('./scheduler-runtime.js');
 const pending = require('./pending-selection.js');
 const MAX_RETAINED_RUNTIME_SOURCES_PER_OWNER = 64;
 
-// Extension-private diagnostic ownership. No Product work is authorized here.
-function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = false, devReport }) {
+// Extension-private ownership of presentation evidence. No Product work is authorized here.
+function createRuntimeSourceRegistry({ owner, onProof }) {
     if (!owner || typeof owner !== 'object' || typeof onProof !== 'function') return null;
     const retained = new Map(), runtimes = new WeakMap(), routes = new WeakMap();
     const seen = new WeakSet(), queued = new WeakSet(), items = new WeakMap(), attempts = new WeakMap();
@@ -13,15 +13,10 @@ function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = fa
     let dependencies = null, busy = false, released = 0, current = null, productFence = null, privateParticipation = null;
     const totals = { item: 0, evaluation: 0 };
     const fault = reason => {
-        const first = faults.size === 0;
         faults.add(reason);
-        if (first)try {
-            devReport?.('REGISTRY_FIRST_FAULT','DENIED_POLICY',["DUPLICATE_PROOF","PROOF_BUFFER_OVERFLOW","RUNTIME_SOURCE_OVERFLOW","SOURCE_IDENTITY","SOURCE_AFTER_SEAL","SOURCE_FAULT","COUNTER_OVERFLOW","ITEM_SOURCE_AMBIGUOUS","UNFINALIZED_PROOF","COLLECTOR_CONSUMPTION_MISSING","DETACH_IDENTITY","SOURCE_SEAL_MISSING","CONTENT_SOURCE_IDENTITY","RENDERER_SOURCE_IDENTITY","DUPLICATE_COMMIT","NATIVE_OBLIGATION","RENDERER_PROOF_KIND","ITEM_SOURCE_IDENTITY","EVALUATION_FAULT","ATTEMPT_IDENTITY","DUPLICATE_REMOVAL","REENTRANT","COLLECTOR_SOURCE_FAULT","REGISTRY_DRAIN_FAILED","EXTERNAL_SOURCE_FAULT"].includes(reason)?reason:'UNKNOWN_UPSTREAM_FAULT');
-        } catch {}
     };
     function enqueue(kind, proof, record) {
         if (faults.size) {
-            if (kind === 'item')try { devReport?.('ATTEMPT_BINDING','DENIED_POLICY','REGISTRY_NOTIFICATION_SUPPRESSED'); } catch {}
             return;
         }
         if (!proof || typeof proof !== 'object' || seen.has(proof) || queued.has(proof) || routes.has(proof)) { fault('DUPLICATE_PROOF'); return; }
@@ -46,7 +41,7 @@ function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = fa
         }
         if (productFence) options = { ...options, productMutationFence: productFence };
         // Only the existing current reference holds an untracked source. Never
-        // overwrite queued/busy original Product work after diagnostic overflow.
+        // overwrite queued/busy original Product work after evidence overflow.
         if (current && !runtimes.has(current) && privateParticipation === true &&
             (typeof productFence?.quiescent !== 'function' || productFence.quiescent() !== true ||
                 typeof current.replacementReady !== 'function' || current.replacementReady() !== true))
@@ -59,7 +54,7 @@ function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = fa
             if (runtime) current = runtime;
             return runtime ? Object.freeze({ runtime, tracked: false }) : null;
         }
-        const source = scheduler.createPrivateSchedulerRuntime(devReport ? {...options, devSourceFault:devReport} : options,
+        const source = scheduler.createPrivateSchedulerRuntime(options,
             (_item, _outcome, proof) => enqueue('evaluation', proof, record),
             (_event, proof) => enqueue('item', proof, record));
         if (!source) return null;
@@ -91,10 +86,6 @@ function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = fa
     }
     function router(kind) {
         return Object.freeze({ recognize: proof => recognize(kind, proof),
-            devPhase(proof) {
-                const route = routes.get(proof);
-                return route?.kind === kind ? route.record.phase : undefined;
-            },
             isDelivering: () => [...retained.values()].some(r => r.source.isProofDelivering()),
             status: () => sourceStatus(kind),
             coverage: () => { const s = sourceStatus(kind); return kind === 'item' ? s.itemAttempts : s.attempts; } });
@@ -114,7 +105,7 @@ function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = fa
     }
     function releaseRejectedAttempt(o) {
         const result = o.result;
-        if (!devReconcileAttempts || faults.size || !o.attempt || !o.rejected || o.commit ||
+        if (faults.size || !o.attempt || !o.rejected || o.commit ||
             o.confirmed || result?.identity.attempt !== o.attempt || result.created !== false ||
             !['drop', 'defer'].includes(result.status)) return;
         // Both receipts were finalized and consumed by Collector. Only
@@ -176,7 +167,7 @@ function createRuntimeSourceRegistry({ owner, onProof, devReconcileAttempts = fa
             if (o.attempt || !e.attempt) throw Error('ATTEMPT_IDENTITY');
             o.attempt = e.attempt; attempts.set(e.attempt, original);
         } else if (e.type === 'LAUNCH_REJECTED') {
-            if (devReconcileAttempts && (o.attempt !== e.attempt || o.rejected || o.commit)) throw Error('ATTEMPT_IDENTITY');
+            if ((o.attempt !== e.attempt || o.rejected || o.commit)) throw Error('ATTEMPT_IDENTITY');
             o.rejected = true;
             releaseRejectedAttempt(o);
         }

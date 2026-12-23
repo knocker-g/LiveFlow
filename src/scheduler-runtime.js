@@ -37,17 +37,17 @@
         function productOperation(operation) {
             if (!fence) return operation();
             mutationDepth++; fence.enter();
-            let primary, threw = false;
+            let threw = false;
             try { return operation(); }
-            catch (error) { primary = error; threw = true; throw error; }
+            catch (error) { threw = true; throw error; }
             finally {
                 mutationDepth--;
                 try { fence.leave(); }
                 catch (error) { if (!threw) throw error; }
             }
         }
-        // The private diagnostic wrapper uses this same Product stack, outside
-        // proof finalization/receiver return. Diagnostic health is never read.
+        // The private evidence wrapper uses this same Product stack, outside
+        // proof finalization/receiver return. Its health is never read.
         if (evaluationObserver) evaluationObserver.productOperation = productOperation;
         if (typeof clock !== 'function' || typeof scheduleOneShot !== 'function' || typeof cancelOneShot !== 'function' ||
             typeof generation !== 'function' || (config?.sourceActivity &&
@@ -57,7 +57,7 @@
         const queue = itemObserver ? pending.createPrivatePendingQueue(itemObserver) : pending.createPendingQueue();
         const policy = pending.createSpecialPreferencePolicy();
         const launchProofs = new WeakMap();
-        const itemDiagnosticState = new WeakMap();
+        const itemStates = new WeakMap();
         let physicalSaturationSeen = false;
         let sourceActivityState = null;
         let sourceActivityBindingReset = false;
@@ -160,10 +160,10 @@
         }
 
         function evaluateItem(item, densityLevel, evaluation) {
-            const itemState = itemDiagnosticState.get(item) || { evaluated: 0, collisionBlocked: false, safeSeen: false, alreadyStaleOnEnqueue: false };
+            const itemState = itemStates.get(item) || { evaluated: 0, collisionBlocked: false, safeSeen: false, alreadyStaleOnEnqueue: false };
             itemState.evaluated += 1;
             itemState.surfaceMismatch = false;
-            itemDiagnosticState.set(item, itemState);
+            itemStates.set(item, itemState);
             const refreshed = geometryAdapter.refresh();
             const geometryState = refreshed.geometry;
             if (geometryState?.state === geometry.GEOMETRY_STATES.UNKNOWN && geometryState.capabilityAvailable !== false) {
@@ -250,12 +250,12 @@
             } } : {}),
             policy,
             config,
-            allowDScheduler:options.allowDScheduler,
+            allowScheduler:options.allowScheduler,
             ...(fence ? {
                 onEvaluationExit: () => fence.active() ||
                     (typeof fence.presentationBlocked === 'function' && fence.participates() === true),
                 mayArm: selection => {
-                    if(options.allowDScheduler?.()===false)return false;
+                    if(options.allowScheduler?.()===false)return false;
                     if (typeof fence.presentationBlocked === 'function' && fence.participates() === true) {
                         if (fence.presentationBlocked() || !fence.mayArm()) return false;
                         // A selection is already inside its own genuine stack.
@@ -279,7 +279,7 @@
                     }, densityConfig);
                 },
                 classifyStale(item) {
-                    const state = itemDiagnosticState.get(item);
+                    const state = itemStates.get(item);
                     if (state?.alreadyStaleOnEnqueue) return 'ALREADY_STALE_ON_ENQUEUE';
                     if (state?.collisionBlocked) return 'COLLISION_BLOCKED';
                     if (state?.surfaceMismatch) return 'SURFACE_MISMATCH';
@@ -294,7 +294,7 @@
                     // Busy lanes are free again within seconds. The comment waits; its age decides.
                     if (config.retainSaturated === true) return Object.freeze([]);
                     const dropped = itemObserver ? itemObserver.inContext('RUNTIME_SATURATION', () => queue.relieveSaturation(1)) : queue.relieveSaturation(1);
-                    for (const item of dropped) itemDiagnosticState.delete(item);
+                    for (const item of dropped) itemStates.delete(item);
                     if (dropped.length > 0) notify({ type: 'CAPACITY_DROPPED', count: dropped.length,
                         semanticClass: 'NORMAL', reason: 'PHYSICAL_SATURATION' });
                     return dropped;
@@ -311,14 +311,14 @@
             const item = pending.createPendingItem({ id, enqueuedAt, rendererType, payload, footprint, releaseAt });
             if (item && evaluationObserver?.own) evaluationObserver.own(item);
             if (!item || !scheduler.enqueue(item)) return false;
-            itemDiagnosticState.set(item, {
+            itemStates.set(item, {
                 evaluated: 0,
                 collisionBlocked: false,
                 safeSeen: false,
                 alreadyStaleOnEnqueue: clock() - enqueuedAt > config.maxPendingAge
             });
             const emergencyDropped = itemObserver ? itemObserver.inContext('RUNTIME_CAPACITY', () => queue.enforceHardCount(config.maxPendingCount)) : queue.enforceHardCount(config.maxPendingCount);
-            for (const dropped of emergencyDropped) itemDiagnosticState.delete(dropped);
+            for (const dropped of emergencyDropped) itemStates.delete(dropped);
             if (emergencyDropped.length > 0) notify({ type: 'EMERGENCY_PENDING_DROPPED', count: emergencyDropped.length,
                 reason: 'MAX_PENDING_COUNT' });
             return true;
@@ -328,14 +328,14 @@
         function makeRoom() {
             const dropped = itemObserver ? itemObserver.inContext('RUNTIME_CAPACITY', () => queue.enforceHardCount(config.maxPendingCount - 1))
                 : queue.enforceHardCount(config.maxPendingCount - 1);
-            for (const item of dropped) itemDiagnosticState.delete(item);
+            for (const item of dropped) itemStates.delete(item);
             if (dropped.length > 0) notify({ type: 'EMERGENCY_PENDING_DROPPED', count: dropped.length, reason: 'MAX_PENDING_COUNT' });
         }
 
         function clear() {
             scheduler.stop();
             const cleared = itemObserver ? itemObserver.inContext('RUNTIME_CLEAR', () => queue.enforceHardCount(0)) : queue.enforceHardCount(0);
-            for (const item of cleared) itemDiagnosticState.delete(item);
+            for (const item of cleared) itemStates.delete(item);
             if (cleared.length > 0) notify({ type: 'PENDING_CLEARED', count: cleared.length,
                 pendingCount: 0, reason: 'LIFECYCLE_SUPPRESSED' });
         }
@@ -344,7 +344,7 @@
             // Reentrant mutation during launch/evaluation cannot safely invalidate a selected item.
             if (scheduler.status().state === 'EVALUATING') return Object.freeze({ status: 'FAILED', count: 0 });
             const result = itemObserver ? itemObserver.inContext('RUNTIME_OWNER_REMOVAL', () => queue.removePendingOwner(binding)) : queue.removePendingOwner(binding);
-            for (const item of result.removed) { itemDiagnosticState.delete(item); launchProofs.delete(item); }
+            for (const item of result.removed) { itemStates.delete(item); launchProofs.delete(item); }
             if (result.removed.length) {
                 if (queue.snapshot().length === 0) scheduler.stop();
                 notify({ type: 'PENDING_OWNER_REMOVED', count: result.removed.length,
@@ -389,9 +389,7 @@
     function createPrivateSchedulerRuntime(options, onEvaluation, onItemEvent) {
         const faults = new Set();
         function sourceFault(reason) {
-            const first = faults.size === 0;
             faults.add(reason);
-            if (first)try { options.devSourceFault?.('SCHEDULER_FIRST_FAULT','DENIED_POLICY',reason); } catch {}
         }
         let delivering = false, attempts = 0;
         const observeItems = arguments.length >= 3;
@@ -561,7 +559,7 @@
                     if (!cleared || delivering || proofDepth || faults.size || activeTimers.size) return null;
                     const state = runtime.status();
                     if (state.state !== 'IDLE' || state.armed || state.pendingCount !== 0) return null;
-                    // Irreversible diagnostic issuer seal, not a claim that clear/cancel
+                    // Irreversible evidence issuer seal, not a claim that clear/cancel
                     // settled native renderer work. Original Product methods remain live.
                     sourceSealed = true;
                     sealProof = Object.freeze({});

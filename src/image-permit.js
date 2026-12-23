@@ -1,16 +1,14 @@
 'use strict';
-// CQ-44A, extended by CQ-44A2: every cause has its own word and count, and the page can tell the popup that nothing can be granted.
 // The page side of the shared image budget. It asks the Worker for a grant before each request and tells it how the request ended.
 // A port is open only while images are wanted. A lost port, a late or a missing answer grants nothing and is tried again after a rest.
-const PORT = 'lf-cq44-image-budget-v1', KINDS = ['AVATAR', 'CUSTOM_EMOJI'];
+const PORT = 'liveflow-image-budget-v1', KINDS = ['AVATAR', 'CUSTOM_EMOJI'];
 const bounds = Object.freeze({ flying: 2, answer: 3000, quiet: 3000, longest: 1920000, fault: 1000, faults: 60000, use: 1000, trouble: 10000 });
-// The answers of the Worker and the faults of this side. The first five are limits or an ordinary wait, the others are failures before any request.
-const names = Object.freeze({ RATE: 'no_rate', BUDGET: 'no_budget', REST: 'no_rest', BUSY: 'no_busy', WORKER_NOT_READY: 'not_ready', LOCK_UNAVAILABLE: 'fail_lock', STORAGE_READ_FAILED: 'fail_read',
-    STORAGE_WRITE_FAILED: 'fail_write', STORAGE_VERIFY_FAILED: 'fail_verify', RECORD_INVALID: 'fail_record', PORT_DISCONNECTED: 'fail_port', GRANT_TIMEOUT: 'fail_timeout', UNAVAILABLE: 'fail_other' });
-function createImagePermits({ connect, clock, later, cancel, changed, note = () => {} }) {
+// The answers of the Worker and the faults of this side: limits or an ordinary wait, and failures before any request.
+const limited = Object.freeze(['RATE', 'BUDGET', 'REST', 'BUSY', 'WORKER_NOT_READY']);
+const broken = Object.freeze(['LOCK_UNAVAILABLE', 'STORAGE_READ_FAILED', 'STORAGE_WRITE_FAILED', 'STORAGE_VERIFY_FAILED', 'RECORD_INVALID', 'PORT_DISCONNECTED', 'GRANT_TIMEOUT', 'UNAVAILABLE']);
+function createImagePermits({ connect, clock, later, cancel, changed, refused = () => {} }) {
     const asks = new Map(), grants = [], used = new Map();
     const blocked = Object.fromEntries(KINDS.map(kind => [kind, { until: 0, code: '' }]));
-    const counts = { asks: 0, grants: 0, faults: 0, unused: 0, known: false, hour: 0, hour_bytes: 0, ...Object.fromEntries(Object.values(names).map(name => [name, 0])) };
     let port = null, next = 0, faults = 0, quiet = null;
     // Failures since the last grant, and when they began.
     let troubles = 0, since = 0;
@@ -20,8 +18,8 @@ function createImagePermits({ connect, clock, later, cancel, changed, note = () 
         for (const one of kind === 'CUSTOM_EMOJI' ? KINDS : [kind]) blocked[one] = { until: clock() + ms, code };
     }
     function tell(code) {
-        counts[names[code]]++;
-        if (names[code].startsWith('fail_')) { counts.faults++; if (!troubles++) since = clock(); }
+        if (broken.includes(code) && !troubles++) since = clock();
+        refused(code);
     }
     function shut() {
         if (quiet !== null) { cancel(quiet); quiet = null; }
@@ -36,7 +34,6 @@ function createImagePermits({ connect, clock, later, cancel, changed, note = () 
         tell(code);
         faults = Math.min(6, faults + 1);
         block('CUSTOM_EMOJI', Math.min(bounds.faults, bounds.fault * 2 ** faults), code);
-        note('IMAGE_BUDGET_FAULT', code);
         changed();
     }
     function send(message) {
@@ -49,7 +46,7 @@ function createImagePermits({ connect, clock, later, cancel, changed, note = () 
     // A grant that nobody used in time is given up. Its place is free again, its charge stays.
     function sweep() {
         const at = clock();
-        for (let i = grants.length - 1; i >= 0; i--) if (at > grants[i].until || at < grants[i].at) { const [old] = grants.splice(i, 1); counts.unused++; send({ kind: 'DONE', lease: old.lease, end: 'UNUSED', bytes: 0 }); }
+        for (let i = grants.length - 1; i >= 0; i--) if (at > grants[i].until || at < grants[i].at) { const [old] = grants.splice(i, 1); send({ kind: 'DONE', lease: old.lease, end: 'UNUSED', bytes: 0 }); }
     }
     function receive(from, message) {
         if (from !== port) return;
@@ -59,16 +56,13 @@ function createImagePermits({ connect, clock, later, cancel, changed, note = () 
         cancel(ask.timer);
         if (message.kind === 'GRANT' && Number.isSafeInteger(message.lease) && Number.isSafeInteger(message.until) && Number.isSafeInteger(message.at) && message.until - message.at <= bounds.use) {
             faults = troubles = 0;
-            counts.grants++;
-            for (const [name, value] of [['hour', message.hour], ['hour_bytes', message.bytes]]) if (Number.isSafeInteger(value) && value >= 0) { counts[name] = value; counts.known = true; }
             // Both clocks are the clock of this computer. The Worker reads it once, so a small difference is allowed.
             grants.push({ lease: message.lease, image: ask.image, at: message.at - 50, until: message.until });
         } else {
-            const code = Object.hasOwn(names, message.code) ? message.code : 'UNAVAILABLE';
+            const code = limited.includes(message.code) || broken.includes(message.code) ? message.code : 'UNAVAILABLE';
             tell(code);
             const ms = Number.isSafeInteger(message.wait) ? Math.max(50, Math.min(bounds.longest, message.wait)) : bounds.faults;
             block(ask.image, ms, code);
-            note('IMAGE_BUDGET_WAIT', code);
         }
         rest();
         changed();
@@ -96,7 +90,6 @@ function createImagePermits({ connect, clock, later, cancel, changed, note = () 
             }
             const id = ++next;
             asks.set(id, { image, timer: later(() => fault('GRANT_TIMEOUT'), bounds.answer) });
-            counts.asks++;
             if (!send({ kind: 'ASK', id, image })) { fault('PORT_DISCONNECTED'); return false; }
             rest();
             return true;
@@ -117,7 +110,6 @@ function createImagePermits({ connect, clock, later, cancel, changed, note = () 
             send({ kind: 'DONE', lease, end, bytes: Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : 0 });
             rest();
         },
-        counts: () => ({ ...counts }),
         // Failures that go on, not a short wait or a single one. The next grant ends this.
         failing: () => troubles >= 2 && !(clock() - since < bounds.trouble),
         close: shut

@@ -179,7 +179,7 @@
         return Math.max(0, Math.min(Math.floor(overlayHeight / (lineHeight + laneGap)), Math.floor(maxLanes)));
     }
 
-    // CQ-43C. The lanes in which a comment can really move: whole lanes outside every excluded row, fewer when the text is taller.
+    // The lanes in which a comment can really move: whole lanes outside every excluded row, fewer when the text is taller.
     function countUsableLanes({ top, laneCount, lanePitch, rowHeight = lanePitch, exclusions = [] } = {}) {
         if (![top, laneCount, lanePitch, rowHeight].every(Number.isFinite) || laneCount <= 0 || lanePitch <= 0 || rowHeight <= 0 ||
             !Array.isArray(exclusions)) return 0;
@@ -341,7 +341,7 @@
             currentPlayerOwnsVideo === true;
     }
 
-    function isEffectiveDisplayActive({ userEnabled, nativeChatVisible } = {}) {
+    function isEffectiveDisplayActive({ userEnabled } = {}) {
         return userEnabled === true;
     }
 

@@ -1,10 +1,10 @@
 'use strict';
-// PROPOSED DEV ONLY. These policy values confer no Product authority.
+// The largest request the Worker and the page may send. These limits grant nothing.
 const { FIELDS, utf8Bytes } = require('./bootstrap-contract.js');
 const core = require('./chat-read-core.js');
 const FIXTURE_POLICY = Object.freeze({ label: 'SYNTHETIC_NOT_PRODUCT', ordinary: 256,
     visitorData: 512, continuation: 1024, body: 2048 });
-const B2_POLICY = Object.freeze({ label: 'B2_TEMPORARY_ISOLATED', ordinary: 24576,
+const READ_REQUEST_POLICY = Object.freeze({ label: 'FIXED_REQUEST_LIMIT', ordinary: 24576,
     visitorData: 24576, context: 24576, continuation: 32768, body: 221214, reanchorBody: 221271 });
 function record(v) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('SCHEMA');
@@ -23,10 +23,10 @@ function createBodyGuard({ serialize = JSON.stringify, bypassBodySize = false } 
     const stats = { serializations: 0 };
     function validateAndEncodeChatRequest({ kind, context, continuation, playerOffsetMs, policy }) {
         try {
-            if (!['LIVE', 'REPLAY', 'REANCHOR'].includes(kind) || !policy || ![FIXTURE_POLICY.label, B2_POLICY.label].includes(policy.label)) throw Error('POLICY');
+            if (!['LIVE', 'REPLAY', 'REANCHOR'].includes(kind) || !policy || ![FIXTURE_POLICY.label, READ_REQUEST_POLICY.label].includes(policy.label)) throw Error('POLICY');
             for (const key of ['ordinary', 'visitorData', 'continuation', 'body'])
                 if (!Number.isSafeInteger(policy[key]) || policy[key] < 1) throw Error('POLICY');
-            if (policy.label === B2_POLICY.label &&
+            if (policy.label === READ_REQUEST_POLICY.label &&
                 ![policy.context, policy.reanchorBody].every(n => Number.isSafeInteger(n) && n > 0)) throw Error('POLICY');
             const ctx = values(context, ['client']);
             const client = values(ctx.client, FIELDS);
@@ -60,10 +60,10 @@ function createBodyGuard({ serialize = JSON.stringify, bypassBodySize = false } 
             if (contextBytes === null || contextBytes > (policy.context ?? policy.ordinary)) throw Error('CONTEXT_SIZE');
             const n = utf8Bytes(encodedBody);
             const maxBody = (kind === 'REANCHOR' && policy.reanchorBody) ? policy.reanchorBody : policy.body;
-            if (n === null || ((policy.label === B2_POLICY.label || !bypassBodySize) && n > maxBody)) throw Error('BODY_SIZE');
+            if (n === null || ((policy.label === READ_REQUEST_POLICY.label || !bypassBodySize) && n > maxBody)) throw Error('BODY_SIZE');
             return Object.freeze({ ok: true, encodedBody, utf8Bytes: n });
         } catch (e) { return Object.freeze({ ok: false, reason: e.message }); }
     }
     return { validateAndEncodeChatRequest, stats };
 }
-module.exports = {createBodyGuard, FIXTURE_POLICY, B2_POLICY};
+module.exports = {createBodyGuard, FIXTURE_POLICY, READ_REQUEST_POLICY};
