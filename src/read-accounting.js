@@ -11,6 +11,7 @@ const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov',
 const headerOf=(headers,name)=>{try{const value=headers?.get(name);return typeof value==='string'?value.trim():'';}catch{return '';}};
 // The three forms of a date in HTTP (RFC 9110, 5.6.7). null: not a date.
 function httpDate(text){
+ // A year of two digits that would lie more than 50 years ahead is one of the past.
  const now=/^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(text),
   old=now?null:/^[A-Za-z]{6,9}, (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(text),
   c=now||old?null:/^[A-Za-z]{3} ([A-Za-z]{3}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(text);
@@ -18,7 +19,7 @@ function httpDate(text){
  if(!parts)return null;
  const month=MONTHS.indexOf(parts[1]),[day,,year,h,m,s]=parts.map(Number);
  if(month<0||h>23||m>59||s>60)return null;
- const full=old?2000+year:year,at=Date.UTC(full,month,day,h,m,s);
+ const full=!old?year:2000+year>new Date().getUTCFullYear()+50?1900+year:2000+year,at=Date.UTC(full,month,day,h,m,s);
  return new Date(Date.UTC(full,month,day)).getUTCDate()===day?at:null;
 }
 // What the server says the time is, for one page. Each answer brings a date; between two answers the steady clock of the
