@@ -90,7 +90,11 @@ function createReadTurns(store,host,wakeAll) {
             own.hidden=hidden;
             if(!before(port,own))return false;
             const left=await store.nextWakeDelay();
-            if(left!==0)return early&&left>0&&!(await store.delayAge()<=EARLY_COST_MS)&&!!before(port,own);
+            if(left!==0){
+                if(!early||!(left>0))return false;
+                const age=await store.delayAge();
+                return !(typeof age==='number'&&age<=EARLY_COST_MS)&&!!before(port,own);
+            }
             for(let next;(next=before(port,own));) {
                 if(asked?.port!==next.port) {
                     asked={port:next.port,at:host.now()};
