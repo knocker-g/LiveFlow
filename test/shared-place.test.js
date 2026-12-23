@@ -103,6 +103,18 @@ test('the quarantine goes on in a new Worker from what was observed, and is neve
     await w.go(6000); await open(await visit(w, 3, 5));
 });
 
+test('the delay of the last answer runs beside the quarantine in a new Worker, in full', async () => {
+    const w = world(), one = await visit(w, 1, 1);
+    let key = await open(one); assert.equal(await one.ledger.settle({ key, delay: 20000 }), 'COMMITTED');
+    await w.go(20000); await open(one, 2);
+    one.pair.lose(); w.gone.add(doc(1)); w.timers = []; w.start(); await w.go(100);
+    const two = await visit(w, 2, 2), from = w.now;
+    await taken(two);
+    await w.go(59900); await taken(two);
+    await w.go(300); await open(two);
+    assert.ok(w.now - from >= 60000);
+});
+
 test('a READ is reported as failed only by the page that has it on its way, and once', async () => {
     const { w, one, two, key } = await pair(), fail = { action: 'FAIL', operation: key, delay: 60000, failure: 'SERVER_ERROR' };
     for (const bad of [{ ...fail, failure: 'x' }, { ...fail, delay: 59999 }, { ...fail, delay: 2 ** 31 }, { ...fail, delay: 6e4 + .5 }, { ...fail, operation: one.read(2) }, { ...fail, binding: 'a'.repeat(32) }])
