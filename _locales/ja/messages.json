@@ -1,48 +1,179 @@
 {
-    "extensionName": {
-        "message": "LiveFlow"
-    },
-    "extensionDescription": {
-        "message": "YouTubeライブチャットをコメントオーバーレイで表示する読み取り専用拡張機能"
-    },
-    "managementBarLabel": {
-        "message": "LiveFlow コントロール"
-    },
-    "liveFlowOn": {
-        "message": "LiveFlow ON"
-    },
-    "liveFlowOff": {
-        "message": "LiveFlow OFF"
-    },
-    "globalSettingsNote": { "message": "YouTube全体に適用されます" },
-    "commentsSection": { "message": "コメント表示" },
-    "appearanceSection": { "message": "表示" },
-    "adaptiveSection": { "message": "自動調整" },
-    "nativeChatSection": { "message": "Native Chat" },
-    "otherSection": { "message": "その他" },
-    "guestComments": { "message": "一般" },
-    "memberComments": { "message": "メンバー" },
-    "moderatorComments": { "message": "モデレーター" },
-    "ownerComments": { "message": "配信者" },
-    "yourComments": { "message": "自分" },
-    "superChatComments": { "message": "Super Chat" },
-    "superStickerComments": { "message": "Super Sticker" },
-    "membershipComments": { "message": "メンバーシップ" },
-    "showAvatars": { "message": "アバターを表示" },
-    "showPinnedComments": { "message": "固定コメントを表示" },
-    "fontSize": { "message": "文字サイズ" },
-    "commentSpeed": { "message": "コメント速度" },
-    "opacity": { "message": "不透明度" },
-    "emojiImages": { "message": "絵文字画像" },
-    "adaptiveDensity": { "message": "コメント密度を自動調整" },
-    "avoidSubtitles": { "message": "字幕を避ける" },
-    "chatClosedEnablesLiveFlow": { "message": "Chatを閉じたらLiveFlowをON" },
-    "liveFlowOffOpensChat": { "message": "LiveFlowをOFFにしたらChatを開く" },
-    "automatic": { "message": "自動" },
-    "resetSettings": { "message": "設定を初期化" },
-    "resetConfirmation": { "message": "すべての設定を初期値に戻しますか？" },
-    "cancel": { "message": "キャンセル" },
-    "confirmReset": { "message": "リセット" },
-    "settingsSaved": { "message": "保存しました" },
-    "settingsReset": { "message": "設定を初期化しました" }
+  "extensionName": {
+    "message": "LiveFlow"
+  },
+  "extensionDescription": {
+    "message": "YouTubeライブチャットをコメントオーバーレイで表示する読み取り専用拡張機能"
+  },
+  "managementBarLabel": {
+    "message": "LiveFlow コントロール"
+  },
+  "liveFlowOn": {
+    "message": "LiveFlow ON"
+  },
+  "liveFlowOff": {
+    "message": "LiveFlow OFF"
+  },
+  "globalSettingsNote": {
+    "message": "YouTube全体に適用されます"
+  },
+  "commentsSection": {
+    "message": "表示要素"
+  },
+  "appearanceSection": {
+    "message": "文字・外観"
+  },
+  "nativeChatSection": {
+    "message": "YouTubeチャット欄"
+  },
+  "showImages": {
+    "message": "画像を表示"
+  },
+  "imagesDescription": {
+    "message": "コメントのアイコンと絵文字を画像で表示します。通信量を抑えるため、全タブ合計で1分240件・1時間10,800件・1時間48MBまでです。画像は保存しません。"
+  },
+  "showAvatars": {
+    "message": "アイコン表示"
+  },
+  "fontSize": {
+    "message": "文字サイズ"
+  },
+  "opacity": {
+    "message": "不透明度"
+  },
+  "emojiImages": {
+    "message": "絵文字画像"
+  },
+  "chatClosedEnablesLiveFlow": {
+    "message": "Chatを閉じたらLiveFlowをON"
+  },
+  "liveFlowOffOpensChat": {
+    "message": "LiveFlowをOFFにしたらChatを開く"
+  },
+  "automatic": {
+    "message": "自動"
+  },
+  "resetSettings": {
+    "message": "設定を初期化"
+  },
+  "resetConfirmation": {
+    "message": "すべての設定を初期値に戻しますか？"
+  },
+  "cancel": {
+    "message": "キャンセル"
+  },
+  "confirmReset": {
+    "message": "リセット"
+  },
+  "settingsSaved": {
+    "message": "保存しました"
+  },
+  "settingsReset": {
+    "message": "設定を初期化しました"
+  },
+  "settingsLanguage": {
+    "message": "ja"
+  },
+  "showUsernames": {
+    "message": "ユーザー名表示"
+  },
+  "roleColorsEnabled": {
+    "message": "コメントの色分け"
+  },
+  "roleColorsDescription": {
+    "message": "メンバー・モデレーター・配信者を色分けします"
+  },
+  "specialPresentationMode": {
+    "message": "スパチャのカード表示"
+  },
+  "specialCardsDescription": {
+    "message": "Super Chat・Super Stickerに適用します"
+  },
+  "manual": {
+    "message": "手動"
+  },
+  "manualFontScale": {
+    "message": "文字サイズの倍率"
+  },
+  "settingsSaveFailed": {
+    "message": "設定を保存できませんでした"
+  },
+  "settingsLoadFailed": {
+    "message": "設定を読み込めませんでした"
+  },
+  "settingsResetFailed": {
+    "message": "設定を初期化できませんでした"
+  },
+  "restartMoving": {
+    "message": "弾幕を再起動"
+  },
+  "movingReset": {
+    "message": "弾幕を再起動中"
+  },
+  "movingAd": {
+    "message": "広告終了待ち"
+  },
+  "movingAuto": {
+    "message": "自動復旧中"
+  },
+  "movingUnknown": {
+    "message": "チャットの状態を判定できません"
+  },
+  "movingNone": {
+    "message": "チャットなし"
+  },
+  "movingStop": {
+    "message": "弾幕停止中です。ページを再読み込みしてください"
+  },
+  "movingPrepare": {
+    "message": "弾幕を準備中"
+  },
+  "movingWait": {
+    "message": "新着コメントを待っています"
+  },
+  "movingPause": {
+    "message": "再生を一時停止中"
+  },
+  "movingFlow": {
+    "message": "弾幕を表示中"
+  },
+  "shortPrepare": {
+    "message": "準備中"
+  },
+  "shortWait": {
+    "message": "待機中"
+  },
+  "shortAuto": {
+    "message": "復旧中"
+  },
+  "shortStop": {
+    "message": "再読込み"
+  },
+  "reloadPage": {
+    "message": "再読み込みする"
+  },
+  "imagesOn": {
+    "message": "ON：画像を表示します。"
+  },
+  "imagesOff": {
+    "message": "OFF：画像は取得しません。"
+  },
+  "imagesFull": {
+    "message": "ON（通信上限）：1時間の上限に近いため、新しい画像を控えています。枠が空くと再開します。"
+  },
+  "imagesResting": {
+    "message": "ON（待機中）：配信元が応答しないため、画像を約$MINUTES$分休止しています。文字は流れます。",
+    "placeholders": {
+      "minutes": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "imagesUnavailable": {
+    "message": "利用不可：画像の状態を確認できません。"
+  },
+  "imagesBlocked": {
+    "message": "ON（取得不可）：画像を取得できません。自動で再確認します。文字は流れます。"
+  }
 }

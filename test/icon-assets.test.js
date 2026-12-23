@@ -36,7 +36,5 @@ test('manifest assigns the formal icon set without changing extension capabiliti
         16: 'icons/icon16.png', 32: 'icons/icon32.png', 48: 'icons/icon48.png', 128: 'icons/icon128.png'
     });
     assert.deepEqual(manifest.action.default_icon, { 16: 'icons/icon16.png', 32: 'icons/icon32.png' });
-    assert.deepEqual(manifest.permissions, ['storage']);
-    assert.equal(Object.hasOwn(manifest, 'host_permissions'), false);
-    assert.equal(Object.hasOwn(manifest, 'background'), false);
+    assert.deepEqual(manifest.permissions, ['storage', 'scripting']);
 });

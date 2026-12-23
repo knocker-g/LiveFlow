@@ -8,7 +8,7 @@
         const { state: inputState, document, window, performance, overlayCore, schedulerFoundations,
             geometryCore, phase5Tuning, PHASE3_UNTUNED_RUNTIME, isEffectiveDisplayActive,
             getCurrentMainMedia, ensureSubtitleGeometryObservers, disconnectSubtitleGeometryObservers,
-            logInfo, publishReplaySchedulerDiagnostic, observer, recognizeAttempt, runtimeObserver,
+            observer, recognizeAttempt, runtimeObserver,
             isProductCurrent, resolveProductLease, withPresentationCleanup } = dependencies;
         const observed = observer !== undefined;
         const records = observed ? new Map() : null;
@@ -77,7 +77,7 @@
                 original.attempt === record.productAttempt && original.attempt.record === record
                 ? original.attempt : null;
         }
-        function prepareDanmaku(message, generation, video, proof, settings, diagnosticLease, productLease) {
+        function prepareDanmaku(message, generation, video, proof, settings, evidenceLease, productLease) {
             if (rendererCleanupDepth.get(document)) return null;
             if (typeof isProductCurrent !== 'function' || typeof resolveProductLease !== 'function') return null;
             const association = resolveProductLease(productLease);
@@ -122,7 +122,6 @@
                 },
                 settled(outcome) {
                     attempt.native = outcome;
-                    if (attempt.counted) try { dependencies.presented?.(outcome, attempt.endCause ?? (outcome === 'FINISHED' ? undefined : dependencies.endCause?.(attempt.page))); } catch { /* Counting only. */ }
                     if (attempt.cleanup === 'CLEANED') {
                         state.activeDanmaku.delete(attempt.token);
                         if (attempt.observation) confirmCleanup(attempt.observation);
@@ -130,7 +129,6 @@
                 },
                 abort() {
                     attempt.aborted = true;
-                    try { attempt.endCause ??= dependencies.endCause?.(attempt.page); } catch { /* Counting only. */ }
                     releaseImage();
                     let primary, threw = false;
                     try {
@@ -149,7 +147,7 @@
             function releaseImage() { try { attempt.image?.release(); } catch { /* The text path continues. */ } }
             function launchImage() {
                 try {
-                    dependencies.imageDiagnostic?.launched(attempt, () => ({
+                    dependencies.images?.launched(attempt, () => ({
                         current: attempt.current(), launchConfirmed: attempt.queueConfirmed,
                         active: attempt.visibleActive && attempt.nativeReturned && !attempt.cleanupAttempted && attempt.node.isConnected === true,
                         settings: state.runtimeSettings
@@ -166,7 +164,7 @@
                     used = true;
                     if (!attempt.current()) { attempt.abort(); return false; }
                     try {
-                        const result = renderDanmaku(message, generation, video, proof, settings, diagnosticLease, productLease, attempt);
+                        const result = renderDanmaku(message, generation, video, proof, settings, evidenceLease, productLease, attempt);
                         if (result?.status !== 'rendered' || !attempt.current()) { attempt.abort(); return false; }
                         return true;
                     } catch (error) {
@@ -177,16 +175,11 @@
                     }
                 },
                 isCurrent: attempt.current, abort: attempt.abort,
-                markQueueConfirmed() { attempt.queueConfirmed = true; try { attempt.counted = dependencies.countsAnimation?.() === true; attempt.page = dependencies.endPage?.(); } catch { /* Counting only. */ } launchImage(); }, status
+                markQueueConfirmed() { attempt.queueConfirmed = true; launchImage(); }, status
             });
         }
         function latchFault(reason) {
-            const first = faults.size === 0;
             faults.add(reason);
-            if (first && dependencies.devNativeSettlement) {
-                try { dependencies.d4Diagnostics?.('RENDERER_FIRST_FAULT', 'DENIED_POLICY', reason); }
-                catch { /* Diagnostic output cannot alter the Renderer. */ }
-            }
         }
         function issuedProof() {
             if (proofCount < Number.MAX_SAFE_INTEGER) proofCount++; else latchFault('PROOF_COUNTER_OVERFLOW');
@@ -202,19 +195,14 @@
         if (observed && (!observer || ['onCommit', 'onTerminal', 'onFault'].some(key => typeof observer[key] !== 'function'))) {
             fault(null, 'OBSERVER_INVALID');
         }
-        function rejectIdentity(reason) {
-            if (dependencies.devNativeSettlement)
-                try { dependencies.d4Diagnostics?.('ATTEMPT_REGISTRATION','DENIED_POLICY',reason); } catch {}
-            fault(null, 'IDENTITY_INVALID');
-        }
         function registerAttempt(scope, pendingOwner, attempt) {
             if (!observed || ![scope, pendingOwner, attempt].every(value => value !== null && typeof value === 'object') ||
-                typeof recognizeAttempt !== 'function') { rejectIdentity('I1_REGISTRATION_INPUT'); return null; }
-            if (registeredAttempts.has(attempt)) { rejectIdentity('I2_ATTEMPT_DUPLICATE'); return null; }
+                typeof recognizeAttempt !== 'function') { fault(null, 'IDENTITY_INVALID'); return null; }
+            if (registeredAttempts.has(attempt)) { fault(null, 'IDENTITY_INVALID'); return null; }
             try {
-                if (recognizeAttempt(scope, pendingOwner, attempt) !== true) { rejectIdentity('I3_ATTEMPT_UNRECOGNIZED'); return null; }
-            } catch (_) { rejectIdentity('I4_ATTEMPT_RECOGNIZER_THROW'); return null; }
-            if (!scopeOwned(scope)) { rejectIdentity('I5_SCOPE_NOT_OWNED'); return null; }
+                if (recognizeAttempt(scope, pendingOwner, attempt) !== true) { fault(null, 'IDENTITY_INVALID'); return null; }
+            } catch (_) { fault(null, 'IDENTITY_INVALID'); return null; }
+            if (!scopeOwned(scope)) { fault(null, 'IDENTITY_INVALID'); return null; }
             const lease = Object.freeze({});
             registeredAttempts.add(attempt);
             leases.set(lease, { scope, pendingOwner, attempt, used: false });
@@ -324,7 +312,7 @@
             const lease = args[5];
             const registered = lease && leases.get(lease);
             let binding = null;
-            if (!registered || registered.used) rejectIdentity(registered ? 'I7_LEASE_ALREADY_USED' : 'I6_LEASE_UNRECOGNIZED');
+            if (!registered || registered.used) fault(null, 'IDENTITY_INVALID');
             else {
                 registered.used = true;
                 binding = Object.freeze({ scope: registered.scope, pendingOwner: registered.pendingOwner,
@@ -457,7 +445,6 @@
             if (state.overlayRoot?.isConnected && state.overlayRoot.parentElement === player &&
                 state.overlaySurface?.isConnected && state.overlaySurface.parentElement === state.overlayRoot) return true;
             if (state.overlayRoot) {
-                try{dependencies.d4Diagnostics?.('CQ27_SURFACE','PASS');}catch{}
                 if (typeof withPresentationCleanup === 'function' && productLease) cleanupPresentation(productLease);
                 else cleanupOverlay();
                 return false;
@@ -473,7 +460,6 @@
             player.appendChild(state.overlayRoot);
             ensureSubtitleGeometryObservers(player);
             state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
-            logInfo('Overlay attached');
             return true;
         }
 
@@ -492,7 +478,7 @@
                     state.overlaySurface.style[key] === applied.style[key]);
         }
 
-        // CQ-43D. A change of the surface below two pixels does not move it under running comments; they and the new ones share it.
+        // A change of the surface below two pixels does not move it under running comments; they and the new ones share it.
         const surfaceStep = 2;
         const surfaceApart = (a, b) => surfaceKeys.some(key => Math.abs(a[key] - b[key]) >= surfaceStep);
         function surfaceInUse(surfaceRect) {
@@ -532,7 +518,7 @@
                 for (const [token, value] of [...state.activeDanmaku]) {
                     const product = originalProductAttempt(token, value);
                     if (!entryOwned(value)) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); continue; }
-                    if (product) { product.endCause ??= 'endedSurface'; product.abort(); continue; }
+                    if (product) { product.abort(); continue; }
                     if (value.productAttempt || value[productRecordOwner]) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); continue; }
                     const record = records?.get(token);
                     if (record) record.cancel = 'THREW';
@@ -545,7 +531,6 @@
                 if (records) for (const record of records.values()) confirmCleanup(record);
                 for (const { payload } of state.phase3Runtime?.queue.snapshot() ?? [])
                     if (payload?.generation === before && payload.video === video) payload.generation = state.rendererGeneration;
-                dependencies.surfaceRenewed?.();
             });
         }
 
@@ -609,7 +594,7 @@
         }
 
         function planImages(message, normalized, settings, measuring) {
-            try { return dependencies.imageDiagnostic?.plan(message, normalized, settings, measuring) ?? null; } catch { return null; }
+            try { return dependencies.images?.plan(message, normalized, settings, measuring) ?? null; } catch { return null; }
         }
 
         function createDanmakuNode(normalized, settingsSnapshot = state.runtimeSettings, imageSlots = null, imagePlan = null) {
@@ -836,7 +821,7 @@
 
         const preparedAhead = new WeakMap();
         function renderDanmakuImpl(message, scheduledGeneration = state.rendererGeneration, scheduledVideo = null, launchProof = null,
-            settingsSnapshot = state.runtimeSettings, diagnosticLease = null, productLease = null, productAttempt = null) {
+            settingsSnapshot = state.runtimeSettings, evidenceLease = null, productLease = null, productAttempt = null) {
             if (rendererCleanupDepth.get(document)) return { status: 'drop' };
             if (!isEffectiveDisplayActive()) return { status: 'drop' };
             const media = getCurrentMainMedia();
@@ -854,7 +839,7 @@
             if (!normalized) return { status: 'drop' };
             if (productAttempt) {
                 try {
-                    dependencies.imageDiagnostic?.ahead?.(() => (state.phase3Runtime?.queue.snapshot() ?? [])
+                    dependencies.images?.ahead?.(() => (state.phase3Runtime?.queue.snapshot() ?? [])
                         .filter(item => item?.payload?.message && item.payload.message !== message).slice(0, 24)
                         .map(item => {
                             const waiting = item.payload.message;
@@ -896,7 +881,7 @@
             const node = createDanmakuNode(normalized, settingsSnapshot, imageSlots, imagePlan);
             if (!node) return { status: 'drop' };
             if (productAttempt) {
-                try { dependencies.imageDiagnostic?.offer(node, normalized, imageSlots, imagePlan); } catch { /* Text only. */ }
+                try { dependencies.images?.offer(node, normalized, imageSlots, imagePlan); } catch { /* Text only. */ }
                 productAttempt.node = node; productAttempt.cleanup = 'INCOMPLETE';
                 productAttempt.record = own({ productAttempt, animation: null, node, trajectory: null });
                 Object.defineProperty(productAttempt.record, productRecordOwner, { value: Object.freeze({
@@ -912,7 +897,7 @@
                 return { status: 'drop' };
             }
             const renderedRect = node.getBoundingClientRect();
-            if (productAttempt) try { dependencies.imageDiagnostic?.measured?.(node, renderedRect, surfaceRect); } catch { /* Text only. */ }
+            if (productAttempt) try { dependencies.images?.measured(node, renderedRect); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
             const baseDurationMs = overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth);
@@ -993,7 +978,6 @@
             node.style.visibility = 'visible';
             if (productAttempt && !productAttempt.current()) return { status: 'drop' };
             if (productAttempt) productAttempt.nativeAttempted = true;
-            dependencies.d4Diagnostics?.('ANIMATION','STARTED','ANIMATE_REQUESTED');
             const animation = node.animate([
                 { transform: `translateX(${motion.startX}px)` },
                 { transform: `translateX(${motion.endX}px)` }
@@ -1033,22 +1017,17 @@
             };
             if (productAttempt) {
                 Object.assign(productAttempt.record, activeRecord); productAttempt.visibleActive = true;
-                if(productAttempt.nativeReturned)try{dependencies.d4Diagnostics?.('CQ27_STARTED','PASS');}catch{}
                 if(productAttempt.nativeReturned)dependencies.afterStart?.();
             } else state.activeDanmaku.set(token, own(activeRecord));
-            if (state.currentChatMode === 'replay') {
-                state.replayDiagnosticDisplayed += 1;
-                publishReplaySchedulerDiagnostic();
-            }
             if (observation) commitObservation(observation);
             let finished;
             try { finished = animation.finished; }
             catch (error) {
-                if (productAttempt && dependencies.devNativeSettlement)
+                if (productAttempt)
                     fault(observation?.identity || null, 'SETTLEMENT_UNOBSERVABLE');
                 throw error;
             }
-            if (productAttempt && dependencies.devNativeSettlement) {
+            if (productAttempt) {
                 const clean = () => productAttempt.clean();
                 try {
                     // The captured Promise intrinsic checks the receiver's
@@ -1062,16 +1041,6 @@
                     fault(observation?.identity || null, 'SETTLEMENT_UNOBSERVABLE');
                     return { status: 'drop' };
                 }
-            } else if (productAttempt) {
-                const then = finished.then;
-                const originalNative = then === nativeThen;
-                const clean = () => productAttempt.clean();
-                const next = originalNative ? Reflect.apply(then, finished, [
-                    () => { productAttempt.settled('FINISHED'); clean(); },
-                    () => { productAttempt.settled('REJECTED'); clean(); }
-                ]) : Reflect.apply(then, finished, [clean]);
-                if (!originalNative) productAttempt.native = 'UNKNOWN';
-                next.catch(() => { if (!productAttempt.cleanupAttempted) clean(); });
             } else finished.then(() => {
                 cleanupToken(token, node, observation);
             }).catch(() => {
@@ -1081,7 +1050,7 @@
             return { status: 'rendered' };
         }
 
-        return Object.freeze({ devDocument:()=>document, devState:()=>inputState, cleanupOverlay, cleanupPresentation, attachOverlay, applyOverlaySurfaceRect,
+        return Object.freeze({ currentDocument:()=>document, currentState:()=>inputState, cleanupOverlay, cleanupPresentation, attachOverlay, applyOverlaySurfaceRect,
             ownsEpoch: value => value === epoch,
             markSubtitleGeometryDirty(signal) {
                 const marked = state.subtitleGeometryAdapter?.markDirty(signal);
@@ -1105,8 +1074,7 @@
         const { state, overlayCore, phase5Tuning, performance, PHASE3_UNTUNED_RUNTIME,
             isEffectiveDisplayActive, getCurrentMainMedia, cleanupOverlay, ensurePhase3Runtime,
             ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
-            observeLivePresentationBatch, publishReplaySchedulerDiagnostic,
-            rememberReplayPendingOwner, pending, getPending, privateEntry } = dependencies;
+            pending, getPending, privateEntry } = dependencies;
         const MAX_MESSAGES = 500;
         // Dormant CommonJS composition only; the browser path never loads this module.
         const admissionFactory = privateEntry ? require('./bridge-admission.js').createBridgeAdmissionObserver : null;
@@ -1133,9 +1101,7 @@
         }
         function fault(reason) {
             if (faults) {
-                const first = !faults.size;
                 faults.add(reason);
-                if (first)try { privateEntry.devFault?.(reason); } catch {}
                 try { privateEntry.onFault?.(reason); } catch (_) { faults.add('FAULT_RECEIVER_THROWN'); }
             }
         }
@@ -1269,13 +1235,12 @@
         if (productInvalidated(productLease)) return;
         const messageIds = new Set(state.currentMessages.map((message) => message.id).filter(Boolean));
         const newMessages = [];
-        let exactIdDedupedCount = 0;
         messages.forEach((message, index) => {
             if (productInvalidated(productLease)) return;
             if (active) active.visited[index] = true;
             if (message.id && messageIds.has(message.id)) {
                 if (active) record(index, 'EXACT_ID_DUPLICATE');
-                exactIdDedupedCount += 1; return;
+                return;
             }
             if (message.id) messageIds.add(message.id);
             if (productInvalidated(productLease)) return;
@@ -1288,12 +1253,9 @@
             state.currentMessages.splice(0, state.currentMessages.length - MAX_MESSAGES);
         }
         const pendingOwner = active ? active.identity.pendingOwner : (getPending ? getPending() : pending).clonePendingOwner(sourceOwner);
-        rememberReplayPendingOwner(pendingOwner, sourceScope);
         if (productInvalidated(productLease)) return;
         scheduleDanmakuBatch(newMessages, pendingOwner, productLease);
         if (productInvalidated(productLease)) return;
-        if (state.currentChatMode === 'replay' && exactIdDedupedCount > 0) publishReplayBatchAccounting({ exactIdDedupedCount });
-        if (state.currentChatMode === 'live') dependencies.duplicates?.(exactIdDedupedCount);
     }
 
     function currentSourceActivityBinding() {
@@ -1325,13 +1287,8 @@
 
     function scheduleDanmakuBatch(messages, pendingOwner = null, productLease) {
         if (productInvalidated(productLease)) return;
-        const inputCount = Array.isArray(messages) ? messages.length : 0;
         if (!isEffectiveDisplayActive()) {
             if (active) markScheduled('DISPLAY_SUPPRESSED');
-            observeLivePresentationBatch({ input: inputCount, lifecycleSuppressed: inputCount, suppressedOther: inputCount }, 'DISPLAY_SUPPRESSED');
-            if (state.currentChatMode === 'replay') publishReplayBatchAccounting({
-                inputCount, lifecycleDiscarded: inputCount, lifecycleDiscardedDisplayDisabled: inputCount
-            });
             return;
         }
         const media = getCurrentMainMedia();
@@ -1340,19 +1297,6 @@
             (state.currentChatMode === 'live' && media.video.seeking === true)) {
             if (active) markScheduled('MEDIA_SUPPRESSED');
             state.phase3Runtime?.clear();
-            observeLivePresentationBatch({ input: inputCount, lifecycleSuppressed: inputCount,
-                suppressedPaused: media?.video?.paused === true ? inputCount : 0,
-                suppressedOther: media?.video?.paused === true ? 0 : inputCount }, 'MEDIA_SUPPRESSED');
-            if (state.currentChatMode === 'replay') {
-                const reasonField = !media ? 'lifecycleDiscardedMediaMissing'
-                    : media.player?.classList?.contains?.('ad-showing') === true ? 'lifecycleDiscardedAdShowing'
-                        : media.player?.classList?.contains?.('ad-interrupting') === true ? 'lifecycleDiscardedAdInterrupting'
-                            : media.video?.ended === true ? 'lifecycleDiscardedMediaEnded'
-                                : !Number.isFinite(media.video?.readyState) || media.video.readyState < 2
-                                    ? 'lifecycleDiscardedMediaNotReady' : media.video?.paused === true
-                                        ? 'lifecycleDiscardedMediaPaused' : 'lifecycleDiscardedMediaMissing';
-                publishReplayBatchAccounting({ inputCount, lifecycleDiscarded: inputCount, [reasonField]: inputCount });
-            }
             return;
         }
         if (productInvalidated(productLease)) return;
@@ -1362,8 +1306,6 @@
         if (productInvalidated(productLease)) return;
         if (!runtime) {
             if (active) active.scheduled.forEach((index) => observeAdmission(null, index, null, null, productLease));
-            observeLivePresentationBatch({ input: inputCount, enqueueRejected: inputCount }, 'NO_ENQUEUE');
-            if (state.currentChatMode === 'replay') publishReplayBatchAccounting({ inputCount, enqueueRejected: inputCount });
             return;
         }
         ensureSubtitleGeometryObservers(media.player);
@@ -1386,10 +1328,8 @@
         if (productInvalidated(productLease)) return;
         observeCurrentWindowSourceActivity(runtime, visibleMessages, media, productLease);
         if (productInvalidated(productLease)) return;
-        let enqueuedCount = 0;
         const releases = planReleases(runtime, visibleMessages);
-        state.replayDiagnosticBatchInProgress = true;
-        try { visibleMessages.forEach((message, index) => {
+        visibleMessages.forEach((message, index) => {
             if (productInvalidated(productLease)) return;
             if (enqueue(runtime, {
             message,
@@ -1410,25 +1350,10 @@
                 ? { width: 520, height: 68, kind: 'SPECIAL' }
                 : { width: 720, height: phase5Tuning.lineHeight, kind: 'NORMAL' }
             }, index, productLease)) {
-                enqueuedCount += 1;
                 dependencies.admitted?.(message, launchSettingsSnapshot);
             }
-        }); } finally { state.replayDiagnosticBatchInProgress = false; }
+        });
         if (productInvalidated(productLease)) return;
-        if (state.currentChatMode === 'replay') {
-            publishReplayBatchAccounting({ inputCount, visibleCount: visibleMessages.length, enqueuedCount,
-                visibilityFiltered: inputCount - visibleMessages.length, enqueueRejected: visibleMessages.length - enqueuedCount });
-        }
-        observeLivePresentationBatch({ input: inputCount, enqueued: enqueuedCount,
-            visibilityFiltered: inputCount - visibleMessages.length,
-            enqueueRejected: visibleMessages.length - enqueuedCount }, undefined);
-    }
-
-    function publishReplayBatchAccounting(fields) {
-        for (const [key, value] of Object.entries(fields)) {
-            if (Number.isInteger(value) && value >= 0) state.replayDiagnosticBatch[key] = (state.replayDiagnosticBatch[key] || 0) + value;
-        }
-        publishReplaySchedulerDiagnostic();
     }
 
         return Object.freeze({
@@ -1453,13 +1378,12 @@
         return;
     }
 
-function createManagementUI({realm, api, write, validRoute, target, recovering, diagnostic, reloadPage}) {
+function createManagementUI({realm, api, write, validRoute, target, recovering, reloadPage}) {
     let noticeTarget, message='', media='media', busy=false, navigating=false;
     // flowing means that an Animation started after the last interruption.
-    let flowing=false, detailKey='', scope={}, resets=0;
+    let flowing=false, detailKey='', revision=0;
     // An offer belongs to one safe stop. It is dropped with that stop and grants no READ.
     let reloadOffer=null, reloadUsed=false;
-    function note(reason){try{diagnostic?.(reason,scope);}catch{}}
     function clearNotice(){message='';media='media';flowing=false;noticeTarget=undefined;reloadOffer=null;}
     function notice(id,key){
         if(disposed||navigating||!id||id!==target())return;
@@ -1469,7 +1393,6 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         else message=key;
         if(previous!==message||previousMedia!==media){
             if(message!=='movingStop')reloadOffer=null;
-            if(previous!==message&&message==='movingStop')note('RESET_RELOAD');
             schedule();
         }
     }
@@ -1479,31 +1402,26 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         realm.queueMicrotask(()=>{scheduled=false;if(!disposed)render();});
     }
     function restart(event){
-        if(event.isTrusted!==true)return note('RESET_UNTRUSTED');
-        if(navigating)return note('RESET_STALE');
-        if(busy)return note('RESET_BUSY');
-        if(!loaded||!enabled)return note('RESET_OFF');
+        if(event.isTrusted!==true||navigating||busy||!loaded||!enabled)return;
         const next=placement(), candidate=owner;
         if(!next||!mounted||mounted.reset!==event.currentTarget||!mounted.bar.isConnected||
            mounted.reset.parentNode!==mounted.bar||mounted.bar.parentNode!==next.parent||
-           mounted.bar.nextSibling!==next.before||!candidate||!isCurrent(candidate)||recovering())
-            return note('RESET_STALE');
-        // Separate a bounded number of restarts in the shared diagnostic limit.
-        if(resets<4){resets++;scope={};}
+           mounted.bar.nextSibling!==next.before||!candidate||!isCurrent(candidate)||recovering())return;
+        revision++;
         busy=true;flowing=false;
         try{
             paint();
-            if(!isCurrent(candidate)||!candidate.restart(note))return note('RESET_STALE');
-            note('RESET_DONE');
-        }catch{note('RESET_FAILED');}
+            if(isCurrent(candidate))candidate.restart();
+        }catch{/* The bar shows what really moves. */}
         finally{
             realm.setTimeout(()=>{busy=false;if(!disposed)paint();},500);
         }
     }
+    // The circular arrow belongs to the restart button alone. The centre never shows it.
     const VIEW=Object.freeze({
         off:['',''],flow:['›››››','','movingFlow'],wait:['⋯','shortWait','movingWait'],
         prepare:['⋯','shortPrepare','movingPrepare'],pause:['Ⅱ','','movingPause'],
-        ad:['AD','','movingAd'],reset:['⟳','','movingReset'],auto:['⟳','shortAuto','movingAuto'],
+        ad:['AD','','movingAd'],reset:['⋯','shortPrepare','movingReset'],auto:['⋯','shortAuto','movingAuto'],
         unknown:['―','','movingUnknown'],none:['―','movingNone','movingNone'],stop:['⚠','shortStop','movingStop']
     });
     const NOTIFY=new Set(['ad','reset','auto','unknown','none','stop']);
@@ -1524,9 +1442,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(disposed||!mounted||mounted.state!==event.currentTarget||!NOTIFY.has(mounted.bar.dataset.state))return;
         const name=mounted.bar.dataset.state;
         reloadOffer=null;
-        if(name==='stop'&&event.isTrusted!==true)return note('RELOAD_UNTRUSTED');
+        if(name==='stop'&&event.isTrusted!==true)return;
         detailKey=detailKey?'':name;
-        if(detailKey==='stop'&&canReload()){reloadOffer={target:noticeTarget,owner,scope};note('RELOAD_OFFER');}
+        if(detailKey==='stop'&&canReload())reloadOffer={target:noticeTarget,owner,revision};
         paint();
     }
     function canReload(){
@@ -1537,30 +1455,29 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     }
     function cancelReload(event){
         if(disposed||!mounted||mounted.cancel!==event.currentTarget||event.isTrusted!==true)return;
-        if(reloadOffer)note('RELOAD_CANCEL');
         reloadOffer=null;detailKey='';
         paint();
         mounted.state.focus?.();
     }
     function confirmReload(event){
-        if(event.isTrusted!==true)return note('RELOAD_UNTRUSTED');
+        if(event.isTrusted!==true)return;
         const offer=reloadOffer;
         reloadOffer=null;
-        if(!offer||!canReload()||detailKey!=='stop'||offer.target!==target()||offer.owner!==owner||offer.scope!==scope||
+        if(!offer||!canReload()||detailKey!=='stop'||offer.target!==target()||offer.owner!==owner||offer.revision!==revision||
            mounted.confirm!==event.currentTarget||mounted.confirm.parentNode!==mounted.actions||
            mounted.actions.parentNode!==mounted.bar){
-            note('RELOAD_STALE');paint();return;
+            paint();return;
         }
         reloadUsed=true;
-        note('RELOAD_GO');paint();
-        try{reloadPage();}catch{note('RELOAD_FAILED');}
+        paint();
+        try{reloadPage();}catch{/* The notice stays; there is no second try. */}
     }
     const {document, LiveFlowOverlayCore: core, LiveFlowSettingsCore: settings} = realm;
     const storage = api.storage;
     let mounted = null, styleNode = null, owner = null;
     let enabled = true, readState = 'idle', disposed = false, scheduled = false, loaded = false;
     let snapshot = settings.createSettingsSnapshot(), observedSettings = false;
-        const MANAGEMENT_BAR_ID = 'liveflow-management-bar';
+    const MANAGEMENT_BAR_ID = 'liveflow-management-bar';
     const MANAGEMENT_STYLE_ID = 'liveflow-management-bar-style';
     const UI_FALLBACK_MESSAGES = Object.freeze({
         restartMoving:"Restart danmaku",
@@ -1758,9 +1675,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         write(parent, style, true, () => parent.appendChild(style));
     }
 
-
     function createBar() {
-                const bar = document.createElement('div');
+        const bar = document.createElement('div');
         bar.id = MANAGEMENT_BAR_ID;
         bar.setAttribute('role', 'toolbar');
         bar.setAttribute('aria-label', getUiMessage('managementBarLabel'));
@@ -1906,47 +1822,23 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         }
     });
 }
-    function startContent(cutover = null) {
-    let devLive=true; const devListeners=[],devObservers=[],devTimers=new Set(),devStorage=[];
-    const devLife=cutover?.devLife;
-    const managementUI = cutover?.managementUI;
+    function startContent(session) {
+    if (!session) return;
+    let live=true; const listeners=[],observers=[],timers=new Set();
+    const lifecycle=session.lifecycle;
+    const managementUI = session.managementUI;
     let sharedBar = null, sharedBarCandidate = null;
-    let resetStart=null;
     let admitted=false;
-    function devGuard(f){return function(...args){if(devLive)return f.apply(this,args);};}
-    function devListen(target,type,fn,options){if(!target)return;const f=devLife?devGuard(fn):fn;target.addEventListener(type,f,options);if(devLife)devListeners.push(()=>target.removeEventListener(type,f,options));}
-    function devTimeout(fn,ms){if(!devLife)return window.setTimeout(fn,ms);let id;id=window.setTimeout(devGuard(()=>{devTimers.delete(id);fn();}),ms);devTimers.add(id);return id;}
-    function devClear(id){devTimers.delete(id);window.clearTimeout(id);}
-    function devQueue(fn){window.queueMicrotask(devLife?devGuard(fn):fn);}
-    function devObserver(Ctor){if(!devLife||!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(devGuard(fn));devObservers.push(x);return x;}};}
-    const MutationObserver=devObserver(window.MutationObserver),ResizeObserver=devObserver(window.ResizeObserver);
-    function devSubscribe(fn){const source=globalThis.chrome?.storage?.onChanged;if(!source)return;const f=devLife?devGuard(fn):fn;source.addListener(f);if(devLife)devStorage.push(()=>source.removeListener(f));}
-    function devDispose(){if(!devLive)return true;devLive=false;sharedBar?.detach();for(const f of devListeners)f();for(const o of devObservers)o.disconnect();for(const t of devTimers)window.clearTimeout(t);devTimers.clear();for(const f of devStorage)f();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();cleanupManagementBar();return true;}
+    function guarded(f){return function(...args){if(live)return f.apply(this,args);};}
+    function listen(target,type,fn,options){if(!target)return;const f=guarded(fn);target.addEventListener(type,f,options);listeners.push(()=>target.removeEventListener(type,f,options));}
+    function later(fn,ms){let id;id=window.setTimeout(guarded(()=>{timers.delete(id);fn();}),ms);timers.add(id);return id;}
+    function cancelLater(id){timers.delete(id);window.clearTimeout(id);}
+    function soon(fn){window.queueMicrotask(guarded(fn));}
+    function guardedObserver(Ctor){if(!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(guarded(fn));observers.push(x);return x;}};}
+    const MutationObserver=guardedObserver(window.MutationObserver),ResizeObserver=guardedObserver(window.ResizeObserver);
+    function dispose(){if(!live)return true;live=false;sharedBar?.detach();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
 
-    const privateBridge = cutover ? cutover.createBridge() : null;
-    const LOG_PREFIX = '[LiveFlow PoC]';
-    const REQUEST_TYPE = 'LIVEFLOW_REQUEST_INITIAL_CHAT_CONTINUATION';
-    const RESPONSE_TYPE = 'LIVEFLOW_INITIAL_CHAT_CONTINUATION';
-    const READ_REQUEST_TYPE = 'LIVEFLOW_REQUEST_CHAT_READ_ONCE';
-    const READ_RESPONSE_TYPE = 'LIVEFLOW_CHAT_READ_ONCE_RESULT';
-    const STOP_READ_LOOP_TYPE = 'LIVEFLOW_STOP_CHAT_READ_LOOP';
-    const RESUME_READ_LOOP_TYPE = 'LIVEFLOW_RESUME_CHAT_READ_AFTER_VISIBILITY';
-    const NAVIGATION_INVALIDATED_TYPE = 'LIVEFLOW_PAGE_LIFECYCLE_INVALIDATED';
-    const LIFECYCLE_DIAGNOSTIC_TYPE = 'LIVEFLOW_READ_LIFECYCLE_DIAGNOSTIC';
-    const REPLAY_AD_ENTER_TYPE = 'LIVEFLOW_REPLAY_AD_ENTER';
-    const REPLAY_AD_EXIT_TYPE = 'LIVEFLOW_REPLAY_AD_EXIT';
-    const REPLAY_PIPELINE_DIAGNOSTIC_TYPE = 'LIVEFLOW_REPLAY_PIPELINE_DIAGNOSTIC';
-    const PENDING_ONLY_CLEAR_TYPE = 'LIVEFLOW_PENDING_ONLY_CLEAR';
-    const PENDING_ONLY_CLEAR_ACK_TYPE = 'LIVEFLOW_PENDING_ONLY_CLEAR_ACK';
-    const MAX_MESSAGES = 500;
-    const MANAGEMENT_BAR_ID = 'liveflow-management-bar';
-    const MANAGEMENT_STYLE_ID = 'liveflow-management-bar-style';
-    const UI_FALLBACK_MESSAGES = Object.freeze({
-        managementBarLabel: 'LiveFlow controls',
-        liveFlowOn: 'LiveFlow ON',
-        liveFlowOff: 'LiveFlow OFF'
-    });
-    // Structural integration placeholders only; Phase 5 owns production tuning.
+    const privateBridge = session.createBridge();
     const PHASE3_UNTUNED_RUNTIME = Object.freeze({
         geometryEpsilon: 1,
         subtitleMargin: 8,
@@ -2002,463 +1894,34 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     let playbackContextObserver = null;
     let playbackContextObservedPlayer = null;
     let playbackContextWasAd = false;
-    let internalApiContext = null;
-    let chatAvailable = false;
     let currentPageRevision = 0;
-    let readRequestedRevision = -1;
     let currentMessages = [];
     let currentPageKey = '';
     let rendererGeneration = 0;
-    let acceptingReadResults = false;
-    let minimumAcceptedPageRevision = 0;
     let geometryChangeQueued = false;
     let pageGeneration = 0;
     let currentPageLifecycleGeneration = -1;
     let currentChatMode = 'unknown';
-    let livePresentationAccounting = createLivePresentationAccounting();
-    let replaySchedulerDiagnostic = createReplaySchedulerDiagnostic();
-    let replayDiagnosticEpoch = null;
-    let replayDiagnosticLifecycle = 0;
-    let replayDiagnosticSequence = 0;
-    let replayDiagnosticBatch = {};
-    let replayDiagnosticDisplayed = 0;
-    let replayDiagnosticAwaiting = null;
-    let replayDiagnosticIncomplete = false;
-    let replayDiagnosticBatchInProgress = false;
-    const replayContentPendingOwners = new Map();
-    const replayContentClearOperations = new Map();
-    let replayPendingClearApplying = null;
 
-    function rememberReplayPendingOwner(binding, scope) {
-        if (!binding || binding.lifecycle !== currentPageLifecycleGeneration || binding.revision !== currentPageRevision) return;
-        const key = binding.document + ':' + binding.stream;
-        const existing = replayContentPendingOwners.get(key);
-        if (existing) {
-            if (!window.LiveFlowPendingSelection.samePendingOwner(existing.owner, binding)) replayDiagnosticIncomplete = true;
-            return;
-        }
-        if (replayContentPendingOwners.size >= 64) { replayDiagnosticIncomplete = true; return; }
-        replayContentPendingOwners.set(key, { owner: binding, video: getCurrentMainMedia()?.video,
-            epoch: scope?.epoch, lifecycle: scope?.lifecycle });
-    }
-
-    function handlePendingOnlyClear(event) {
-        if (event.source !== window || event.origin !== window.location.origin) return;
-        const data = event.data;
-        if (data?.source !== 'liveflow-page-state' || data.type !== PENDING_ONLY_CLEAR_TYPE) return;
-        const owner = window.LiveFlowPendingSelection.clonePendingOwner(data.owner);
-        if (!owner || data.document !== owner.document || data.reason !== 'FAIL_CLOSED' ||
-            !Number.isSafeInteger(data.operationId) || data.operationId < 1 ||
-            !Number.isSafeInteger(data.epoch) || data.epoch < 0 || data.lifecycle !== owner.lifecycle) return;
-        const key = data.document + ':' + data.operationId;
-        const previous = replayContentClearOperations.get(key);
-        let result;
-        if (previous) {
-            result = window.LiveFlowPendingSelection.samePendingOwner(previous.owner, owner) &&
-                previous.reason === data.reason && previous.epoch === data.epoch && previous.lifecycle === data.lifecycle
-                ? { ...previous, status: 'DUPLICATE', originalStatus: previous.status }
-                : { operationId: data.operationId, owner, reason: data.reason,
-                    epoch: data.epoch, lifecycle: data.lifecycle, status: 'FAILED', count: 0 };
-        } else {
-            const known = replayContentPendingOwners.get(owner.document + ':' + owner.stream);
-            result = { operationId: data.operationId, owner, reason: data.reason,
-                epoch: data.epoch, lifecycle: data.lifecycle, status: 'NOT_APPLIED_UNKNOWN', count: 0 };
-            if (replayContentClearOperations.size >= 64) {
-                replayDiagnosticIncomplete = true; result.status = 'FAILED';
-            } else {
-                const media = getCurrentMainMedia();
-                if (known && window.LiveFlowPendingSelection.samePendingOwner(known.owner, owner) &&
-                    owner.lifecycle === currentPageLifecycleGeneration && owner.revision === currentPageRevision &&
-                    known.video === media?.video && (!phase3Runtime || phase3RuntimeVideo === media?.video)) {
-                    const applying = { owner, epoch: known.epoch, lifecycle: known.lifecycle, count: 0, fault: false };
-                    const batching = replayDiagnosticBatchInProgress;
-                    replayDiagnosticBatchInProgress = true;
-                    replayPendingClearApplying = applying;
-                    try {
-                        const removed = phase3Runtime?.removePendingOwner(owner) || { status: 'STALE_OR_NOT_FOUND', count: 0 };
-                        result.status = removed.status; result.count = removed.count;
-                        if (applying.count !== removed.count || applying.fault || known.epoch !== data.epoch ||
-                            known.lifecycle !== data.lifecycle) { result.status = 'FAILED'; replayDiagnosticIncomplete = true; }
-                    } catch { result.status = 'FAILED'; replayDiagnosticIncomplete = true; }
-                    finally { replayPendingClearApplying = null; replayDiagnosticBatchInProgress = batching; }
-                }
-                replayContentClearOperations.set(key, Object.freeze(result));
-            }
-            publishReplaySchedulerDiagnostic();
-        }
-        window.postMessage({ source: 'liveflow-content-script', type: PENDING_ONLY_CLEAR_ACK_TYPE,
-            ...result, document: owner.document }, window.location.origin);
-    }
-
-    function publishReplayScopeSnapshot(terminal = false) {
-        if (cutover) return;
-        if (replayDiagnosticEpoch === null) return;
-        window.postMessage({ source: 'liveflow-content-script', type: REPLAY_PIPELINE_DIAGNOSTIC_TYPE,
-            pageLifecycleGeneration: replayDiagnosticLifecycle, diagnosticScopeEpoch: replayDiagnosticEpoch,
-            diagnosticSequence: ++replayDiagnosticSequence, diagnosticTerminal: terminal,
-            diagnosticIncomplete: replayDiagnosticIncomplete, batch: { ...replayDiagnosticBatch },
-            pendingClearResults: [...replayContentClearOperations.values()].filter(r =>
-                r.epoch === replayDiagnosticEpoch && r.lifecycle === replayDiagnosticLifecycle),
-            displayedCount: replayDiagnosticDisplayed, scheduler: { ...replaySchedulerDiagnostic } }, window.location.origin);
-    }
-
-    function resetReplayDiagnosticCounters() {
-        replayDiagnosticSequence = 0;
-        replayDiagnosticBatch = {};
-        replayDiagnosticDisplayed = 0;
-        replaySchedulerDiagnostic = createReplaySchedulerDiagnostic();
-        resetReplayLaunchGapDiagnostic();
-    }
-
-    function closeReplayDiagnosticScope() {
-        if (replayDiagnosticEpoch === null) {
-            // A second transition before binding cannot be represented as a complete scope.
-            replayDiagnosticIncomplete = true;
-            return;
-        }
-        publishReplayScopeSnapshot(true);
-        replayDiagnosticAwaiting = replayDiagnosticEpoch;
-        replayDiagnosticEpoch = null;
-        resetReplayDiagnosticCounters();
-    }
-
-    function handleReplayDiagnosticScopeOpen(event) {
-        if (event.source !== window || event.origin !== window.location.origin) return;
-        const data = event.data;
-        if (data?.source !== 'liveflow-page-state' || data.type !== 'LIVEFLOW_REPLAY_DIAGNOSTIC_SCOPE_OPEN' ||
-            !Number.isSafeInteger(data.diagnosticScopeEpoch) || data.diagnosticScopeEpoch < 0 ||
-            data.pageLifecycleGeneration !== currentPageLifecycleGeneration) return;
-        if (replayDiagnosticEpoch === data.diagnosticScopeEpoch ||
-            (replayDiagnosticAwaiting !== null && data.diagnosticScopeEpoch <= replayDiagnosticAwaiting) ||
-            (replayDiagnosticEpoch !== null && data.diagnosticScopeEpoch < replayDiagnosticEpoch)) return;
-        const initialBinding = replayDiagnosticEpoch === null && replayDiagnosticAwaiting === null && data.previousEpoch === null;
-        const expectedHandoff = replayDiagnosticEpoch === null && replayDiagnosticAwaiting !== null &&
-            data.previousEpoch === replayDiagnosticAwaiting;
-        if (!initialBinding && !expectedHandoff) {
-            // Never clear runtime here: a missed close only invalidates diagnostics.
-            replayDiagnosticIncomplete = true;
-            resetReplayDiagnosticCounters();
-        }
-        replayDiagnosticEpoch = data.diagnosticScopeEpoch;
-        replayDiagnosticLifecycle = data.pageLifecycleGeneration;
-        replayDiagnosticAwaiting = null;
-        publishReplayScopeSnapshot();
-    }
-
-    let userEnabled = managementUI?.enabled() ?? true;
+    let userEnabled = managementUI.enabled() ?? true;
     let nativeChatVisible = true;
     let nativeChatKnown = false;
     let nativeChatObserver = null;
 
-    function createReplaySchedulerDiagnostic() {
-        return {
-            pendingCurrent: 0,
-            schedulerLifecycleDiscarded: 0,
-            schedulerStructuralDiscarded: 0,
-            opportunitiesArmed: 0,
-            opportunitiesEvaluated: 0,
-            stalePruned: 0,
-            staleAfterCollision: 0,
-            staleAfterPacing: 0,
-            staleAfterSelectionMiss: 0,
-            staleAlreadyOnEnqueue: 0,
-            staleOther: 0,
-            capacityDropped: 0,
-            emergencyPendingDropped: 0,
-            sourceActivityBand: 'LOW',
-            densityProvenance: 'NONE',
-            selectionNone: 0,
-            selectionNoneNoPending: 0,
-            selectionNoneCollisionBlocked: 0,
-            selectionNoneNoEligible: 0,
-            collisionBlocked: 0,
-            collisionActiveDanmaku: 0,
-            collisionSubtitle: 0,
-            collisionCandidateGeometry: 0,
-            collisionNoUsableLane: 0,
-            collisionOther: 0,
-            geometryUnknown: 0,
-            generationInvalidated: 0,
-            geometryInvalidated: 0,
-            launchCommitted: 0,
-            launchAttempted: 0,
-            launchRejected: 0,
-            launchGapClass: 'NONE',
-            launchGapCause: 'UNKNOWN',
-            launchGapDuePending: false,
-            launchGapEligibleCandidate: false,
-            launchGapActiveDanmaku: false,
-            launchGapCollisionBlocked: false,
-            launchGapSchedulerState: 'IDLE',
-            launchGapDensityLevel: 'NORMAL',
-            schedulerState: 'IDLE'
-        };
-    }
-
-    function createLivePresentationAccounting() {
-        return {
-            input: 0,
-            enqueued: 0,
-            visibilityFiltered: 0,
-            enqueueRejected: 0,
-            lifecycleSuppressed: 0,
-            suppressedPaused: 0,
-            suppressedOther: 0
-        };
-    }
-
-    // CQ-43C. One outcome for each admitted comment, counted for as long as this Document lives. The waits are evaluations, not comments.
-    const displayLedger = require('./source-ledger.js').open();
-    // CQ-44B. Why an animation ends early, read at that moment. It decides nothing.
-    let endReason = null;
-    const endPage = () => window.location.pathname + window.location.search;
-    function endCause(page) {
-        try {
-            if (endReason) return endReason;
-            if (page !== undefined && page !== endPage()) return 'endedNavigation';
-            if (document.hidden) return 'endedBackground';
-            const media = getCurrentMainMedia();
-            if (!media) return 'endedNavigation';
-            return isAdPlaybackActive(media.player) ? 'endedAd' : media.video.seeking ? 'endedSeek' : media.video.paused ? 'endedPause' : 'endedOther';
-        } catch { return 'endedOther'; }
-    }
-    function endingBy(reason, action) { const before = endReason; endReason = reason; try { return action(); } finally { endReason = before; } }
-    let displayReportedAt = null, displayReports = 0;
-    function observeDisplay(event) {
-        const count = Number.isInteger(event?.count) && event.count > 0 ? event.count : 0, add = (name, n = count) => displayLedger.add(name, n);
-        switch (event?.type) {
-        case 'LAUNCH_COMMITTED': add('started', 1); break;
-        case 'STALE_PRUNED': {
-            const why = event.staleReasons || {}, known = { expiredCollision: why.collisionBlocked || 0, expiredLimit: why.activeLimit || 0,
-                expiredSurface: why.surfaceMismatch || 0, expiredPacing: why.pacingWait || 0 };
-            for (const [name, n] of Object.entries(known)) add(name, n);
-            add('expiredOther', count - Object.values(known).reduce((sum, n) => sum + n, 0));
-            break;
-        }
-        case 'EMERGENCY_PENDING_DROPPED': add('overflow'); break;
-        case 'CAPACITY_DROPPED': add('saturated'); break;
-        case 'STRUCTURAL_DROPPED': add('structural'); break;
-        case 'PENDING_CLEARED': case 'PENDING_OWNER_REMOVED': add('cleared'); break;
-        case 'COLLISION_ACTIVE_DANMAKU': case 'COLLISION_NO_USABLE_LANE': add('waitCollision', 1); break;
-        case 'ACTIVE_LIMIT_WAIT': add('waitLimit', 1); break;
-        case 'SURFACE_RECT_MISMATCH': add('waitSurface', 1); break;
-        case 'COLLISION_SUBTITLE': add('waitCaption', 1); break;
-        }
-    }
-    function displayStatus() {
-        const waiting = phase3Runtime?.queue.snapshot() ?? [], at = performance.now();
-        const held = waiting.filter(item => item.releaseAt > at).length;
-        const moving = [...activeDanmaku.values()].filter(({ productAttempt: a }) => a?.queueConfirmed === true && !['FINISHED', 'REJECTED'].includes(a.native)).length;
-        return displayLedger.rows({ held, moving, pending: waiting.length - held });
-    }
-    function reportDisplay() {
-        const now = performance.now();
-        if (displayReportedAt !== null && now - displayReportedAt < (displayReports < 20 ? 30000 : 300000)) return;
-        displayReportedAt = now; displayReports += 1;
-        try {
-            for (const row of displayStatus()) {
-                devLife?.diagnose?.('CQ44', 'SOURCE', row);
-                devLife?.diagnose?.('CQ43', 'DISPLAY', row);
-            }
-        } catch { /* Counting only. */ }
-    }
-
-    function observeLivePresentationBatch(fields = {}, outcome) {
-        if (currentChatMode !== 'live') return;
-        for (const [name, key] of [['read', 'input'], ['filtered', 'visibilityFiltered'], ['refused', 'enqueueRejected'],
-            ['suppressed', 'lifecycleSuppressed'], ['admitted', 'enqueued']])
-            if (Number.isInteger(fields[key]) && fields[key] > 0) displayLedger.add(name, fields[key]);
-        reportDisplay();
-        for (const key of Object.keys(livePresentationAccounting)) {
-            const value = fields[key];
-            if (Number.isInteger(value) && value >= 0) livePresentationAccounting[key] += value;
-        }
-        try {
-            const {input,enqueued}=livePresentationAccounting;
-            devLife?.diagnose?.('CQ28',outcome??(fields.enqueued?'ENQUEUED':'NO_ENQUEUE'),
-                ['NOT_EVALUATED',enqueued,input-enqueued]);
-        } catch {}
-    }
-
-    function livePresentationAccountingStatus() {
-        const ledger = overlayCore?.computeLivePresentationAccounting?.(livePresentationAccounting) ||
-            Object.freeze({ accounted: 0, lostUnaccounted: livePresentationAccounting.input, valid: false });
-        return Object.freeze({ ...livePresentationAccounting, ...ledger });
-    }
-
-    if (!cutover) window.LiveFlowLivePresentationDiagnostic = Object.freeze({ status: livePresentationAccountingStatus });
-
-    let replayLastLaunchAt = null;
-    let replayGapCollisionBlocked = false;
-    let replayGapSelectionNone = false;
-    let replayGapGeometryBlocked = false;
-    let replayGapStaleOnly = false;
-    let replayGapHadNoDuePeriod = false;
-
-    function resetReplayLaunchGapDiagnostic() {
-        replayLastLaunchAt = null;
-        replayGapCollisionBlocked = false;
-        replayGapSelectionNone = false;
-        replayGapGeometryBlocked = false;
-        replayGapStaleOnly = false;
-        replayGapHadNoDuePeriod = false;
-    }
-
-    function classifyReplayLaunchGap(elapsed) {
-        return schedulerRuntimeCore?.classifyLaunchGapClass?.(elapsed) || 'NONE';
-    }
-
-    function updateReplayLaunchGap(status, completed = false) {
-        if (replayLastLaunchAt === null) return;
-        replaySchedulerDiagnostic.launchGapClass = classifyReplayLaunchGap(performance.now() - replayLastLaunchAt);
-        replaySchedulerDiagnostic.launchGapDuePending = (status?.pendingCount || 0) > 0;
-        replaySchedulerDiagnostic.launchGapEligibleCandidate = completed === true;
-        replaySchedulerDiagnostic.launchGapActiveDanmaku = activeDanmaku.size > 0;
-        replaySchedulerDiagnostic.launchGapCollisionBlocked = replayGapCollisionBlocked;
-        replaySchedulerDiagnostic.launchGapSchedulerState = ['IDLE', 'ARMED', 'EVALUATING'].includes(status?.state) ? status.state : 'IDLE';
-        replaySchedulerDiagnostic.launchGapDensityLevel = ['NORMAL', 'COMPACT', 'DENSE', 'MAX_READABLE'].includes(status?.density) ? status.density : 'NORMAL';
-        replaySchedulerDiagnostic.launchGapCause = schedulerRuntimeCore?.classifyLaunchGapCause?.({
-            pendingCount: replayGapHadNoDuePeriod ? 0 : status?.pendingCount || 0,
-            geometryBlocked: replayGapGeometryBlocked,
-            collisionBlocked: replayGapCollisionBlocked,
-            selectionNone: replayGapSelectionNone,
-            staleOnly: replayGapStaleOnly
-        }) || 'UNKNOWN';
-    }
-
-    function publishReplaySchedulerDiagnostic(stableEvaluationBoundary = false) {
-        if (cutover) return;
-        if (currentChatMode !== 'replay' || replayDiagnosticBatchInProgress) return;
-        const status = phase3Runtime?.status?.();
-        // Counters still update at every original event. Publish only a coherent event/batch boundary.
-        if (status?.state === 'EVALUATING' && !stableEvaluationBoundary) return;
-        if (Number.isInteger(status?.pendingCount)) replaySchedulerDiagnostic.pendingCurrent = status.pendingCount;
-        publishReplayScopeSnapshot();
-    }
-
-    function observeReplayScheduler(event) {
-        if (!event || typeof event.type !== 'string') return;
-        const surfaceDropped = event.type === 'STALE_PRUNED' ? event.staleReasons?.surfaceMismatch || 0 : 0;
-        if (surfaceDropped || event.type === 'SURFACE_RECT_MISMATCH') try {
-            devLife?.diagnose?.('CQ41', surfaceDropped ? 'SURFACE_RECT_STALE' : 'SURFACE_RECT_MISMATCH', surfaceDropped);
-        } catch {}
-        if (event.type === 'ARMED') replaySchedulerDiagnostic.opportunitiesArmed += 1;
-        if (event.type === 'EVALUATING') replaySchedulerDiagnostic.opportunitiesEvaluated += 1;
-        if (event.type === 'STALE_PRUNED') {
-            replaySchedulerDiagnostic.stalePruned += Number.isInteger(event.count) ? event.count : 0;
-            replaySchedulerDiagnostic.staleAfterCollision += event.staleReasons?.collisionBlocked || 0;
-            replaySchedulerDiagnostic.staleAfterPacing += event.staleReasons?.pacingWait || 0;
-            replaySchedulerDiagnostic.staleAfterSelectionMiss += event.staleReasons?.selectionMiss || 0;
-            replaySchedulerDiagnostic.staleAlreadyOnEnqueue += event.staleReasons?.alreadyStaleOnEnqueue || 0;
-            replaySchedulerDiagnostic.staleOther += (event.staleReasons?.other || 0) + (event.staleReasons?.surfaceMismatch || 0);
-            replayGapStaleOnly = true;
-        }
-        if (event.type === 'CAPACITY_DROPPED') {
-            replaySchedulerDiagnostic.capacityDropped += Number.isInteger(event.count) ? event.count : 0;
-        }
-        if (event.type === 'STRUCTURAL_DROPPED') {
-            replaySchedulerDiagnostic.schedulerStructuralDiscarded += Number.isInteger(event.count) ? event.count : 0;
-        }
-        if (event.type === 'EMERGENCY_PENDING_DROPPED') {
-            replaySchedulerDiagnostic.emergencyPendingDropped += Number.isInteger(event.count) ? event.count : 0;
-        }
-        if (event.type === 'PENDING_CLEARED' && event.reason === 'LIFECYCLE_SUPPRESSED') {
-            replaySchedulerDiagnostic.schedulerLifecycleDiscarded += Number.isInteger(event.count) ? event.count : 0;
-        }
-        if (event.type === 'PENDING_OWNER_REMOVED') {
-            const applying = replayPendingClearApplying;
-            if (applying && window.LiveFlowPendingSelection.samePendingOwner(applying.owner, event.pendingOwner) &&
-                Number.isSafeInteger(event.count) && event.count > 0) {
-                applying.count += event.count;
-                if (applying.epoch === replayDiagnosticEpoch && applying.lifecycle === replayDiagnosticLifecycle) {
-                    replaySchedulerDiagnostic.schedulerLifecycleDiscarded += event.count;
-                } else { applying.fault = true; replayDiagnosticIncomplete = true; }
-            } else replayDiagnosticIncomplete = true;
-        }
-        if (event.type === 'SELECTION_NONE') {
-            replaySchedulerDiagnostic.selectionNone += 1;
-            if ((event.pendingCount || 0) === 0) replaySchedulerDiagnostic.selectionNoneNoPending += 1;
-            else if (replayGapCollisionBlocked) replaySchedulerDiagnostic.selectionNoneCollisionBlocked += 1;
-            else replaySchedulerDiagnostic.selectionNoneNoEligible += 1;
-            replayGapSelectionNone = true;
-        }
-        if (event.type === 'COLLISION_BLOCKED') {
-            replaySchedulerDiagnostic.collisionBlocked += 1;
-            replayGapCollisionBlocked = true;
-        }
-        if (event.type === 'COLLISION_ACTIVE_DANMAKU') replaySchedulerDiagnostic.collisionActiveDanmaku += 1;
-        if (event.type === 'COLLISION_SUBTITLE') replaySchedulerDiagnostic.collisionSubtitle += 1;
-        if (event.type === 'COLLISION_CANDIDATE_GEOMETRY') replaySchedulerDiagnostic.collisionCandidateGeometry += 1;
-        if (event.type === 'COLLISION_NO_USABLE_LANE') replaySchedulerDiagnostic.collisionNoUsableLane += 1;
-        if (event.type === 'COLLISION_OTHER') replaySchedulerDiagnostic.collisionOther += 1;
-        if (event.type === 'GEOMETRY_UNKNOWN') { replaySchedulerDiagnostic.geometryUnknown += 1; replayGapGeometryBlocked = true; }
-        if (event.type === 'GENERATION_INVALIDATED') replaySchedulerDiagnostic.generationInvalidated += 1;
-        if (event.type === 'GEOMETRY_INVALIDATED') replaySchedulerDiagnostic.geometryInvalidated += 1;
-        if (event.type === 'LAUNCH_COMMITTED') replaySchedulerDiagnostic.launchCommitted += 1;
-        if (event.type === 'LAUNCH_ATTEMPTED') replaySchedulerDiagnostic.launchAttempted += 1;
-        if (event.type === 'LAUNCH_REJECTED') replaySchedulerDiagnostic.launchRejected += 1;
-        const status = phase3Runtime?.status?.();
-        updateReplayLaunchGap(status, event.type === 'LAUNCH_COMMITTED');
-        if (event.type === 'LAUNCH_COMMITTED') {
-            replayGapHadNoDuePeriod = (status?.pendingCount || 0) === 0;
-            replayLastLaunchAt = performance.now();
-            replayGapCollisionBlocked = false;
-            replayGapSelectionNone = false;
-            replayGapGeometryBlocked = false;
-            replayGapStaleOnly = false;
-        }
-        replaySchedulerDiagnostic.pendingCurrent = Number.isInteger(status?.pendingCount) ? status.pendingCount :
-            Number.isInteger(event.pendingCount) ? event.pendingCount : replaySchedulerDiagnostic.pendingCurrent;
-        if (['LOW', 'MEDIUM', 'HIGH', 'BURST'].includes(status?.sourceActivityBand)) {
-            replaySchedulerDiagnostic.sourceActivityBand = status.sourceActivityBand;
-        }
-        replaySchedulerDiagnostic.densityProvenance = ['SOURCE_ACTIVITY', 'PRESSURE_RESCUE', 'BOTH'].includes(status?.densityProvenance)
-            ? status.densityProvenance : 'NONE';
-        replaySchedulerDiagnostic.schedulerState = ['IDLE', 'ARMED', 'EVALUATING'].includes(status?.state)
-            ? status.state : ['IDLE', 'ARMED', 'EVALUATING'].includes(event.state) ? event.state : replaySchedulerDiagnostic.schedulerState;
-        publishReplaySchedulerDiagnostic(['LAUNCH_COMMITTED', 'LAUNCH_REJECTED', 'SELECTION_NONE', 'GENERATION_INVALIDATED', 'GEOMETRY_INVALIDATED'].includes(event.type));
-    }
     let observedWatchRoot = null;
     let visibilityEvaluationQueued = false;
     let managementAttachmentTask = null;
-    let managementBar = null;
-    let managementToggleButton = null;
-    let managementToggleLabel = null;
-    let managementReadIndicator = null;
     let readIndicatorState = 'idle';
     let nativeChatOpenAttempt = null;
 
-    function logInfo(message) {
-        console.log(`${LOG_PREFIX} ${message}`);
-    }
-
-    function getUiMessage(key) {
-        return overlayCore.getLocalizedMessage(globalThis.chrome?.i18n, key, UI_FALLBACK_MESSAGES[key]);
-    }
-
     function requestInitialContinuation() {
-        if (privateBridge) return privateBridge.start();
-        window.postMessage({
-            source: 'liveflow-content-script',
-            type: REQUEST_TYPE
-        }, window.location.origin);
+        return privateBridge.start();
     }
-
-    if (!cutover) window.LiveFlowStopReadLoop = function () {
-        window.postMessage({
-            source: 'liveflow-content-script',
-            type: STOP_READ_LOOP_TYPE
-        }, window.location.origin);
-    };
 
     function resetPageState() {
-        internalApiContext = null;
-        chatAvailable = false;
-        readRequestedRevision = -1;
         currentMessages = [];
         currentPageKey = '';
         currentChatMode = 'unknown';
-        livePresentationAccounting = createLivePresentationAccounting();
         setReadIndicatorState('idle');
         cleanupOverlay();
     }
@@ -2472,14 +1935,14 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         return video ? { player, video } : null;
     }
 
-    function cleanupOverlay(management = false) { return privateBridge ? privateBridge.cleanupPresentation(renderer, management) : renderer.cleanupOverlay(); }
+    function cleanupOverlay(management = false) { return privateBridge.cleanupPresentation(renderer, management); }
 
     function isEffectiveDisplayActive() {
         return overlayCore?.isEffectiveDisplayActive?.({ userEnabled, nativeChatVisible }) === true;
     }
 
     function applyDisplayAction(action, restorePresentation = false) {
-        if (devLife && !devLive) return;
+        if (!live) return;
         const wasUserEnabled = userEnabled;
         const transition = overlayCore.reduceDisplayState(
             { userEnabled, nativeChatVisible, nativeChatKnown },
@@ -2490,46 +1953,23 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         nativeChatVisible = transition.nativeChatVisible;
         nativeChatKnown = transition.nativeChatKnown;
         if (nativeChatVisible && nativeChatOpenAttempt) {
-            logInfo('Native Chat open confirmation: observerTransition=true, result=confirmed');
             clearNativeChatOpenAttempt();
         }
         if (transition.cleanupRequired) {
-            try { cutover?.imageDiagnostic?.lost('DISPLAY'); } catch { /* Image diagnostics are optional. */ }
-            const management = action?.type === 'set-user-enabled' && cutover?.managementReplacement?.() === true;
-            endingBy('endedOff', () => cleanupOverlay(management));
+            try { session.images?.lost('DISPLAY'); } catch { /* Images are optional. */ }
+            const management = action?.type === 'set-user-enabled' && session.managementReplacement?.() === true;
+            cleanupOverlay(management);
         }
         if (wasUserEnabled && !userEnabled) {
             currentMessages = [];
         }
-        if (action?.type === 'set-user-enabled' && wasUserEnabled !== userEnabled) {
-            if (!managementUI) persistDisplayDefault(userEnabled);
-        }
-        updateManagementBar();
         if (!restorePresentation && transition.requestNativeChatOpen) {
-            logInfo(`Native Chat open linkage: triggered=true, visible=${nativeChatVisible}`);
             tryOpenNativeChat();
         }
-        if (managementUI) sharedBar?.setEnabled(userEnabled);
-        if (!managementUI || action?.type !== "set-user-enabled") privateBridge?.synchronize();
+        sharedBar?.setEnabled(userEnabled);
+        if (action?.type !== "set-user-enabled") privateBridge.synchronize();
         return transition;
     }
-
-    if (!cutover) window.LiveFlowDisplayState = Object.freeze({
-        setUserEnabled(value) {
-            if (typeof value !== 'boolean') return false;
-            applyDisplayAction({ type: 'set-user-enabled', value });
-            return true;
-        },
-        getUserEnabled() {
-            return userEnabled;
-        },
-        getNativeChatVisible() {
-            return nativeChatVisible;
-        },
-        getEffectiveDisplayActive() {
-            return isEffectiveDisplayActive();
-        }
-    });
 
     function readNativeChatVisibility(watchRoot) {
         if (!watchRoot) return true;
@@ -2568,7 +2008,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function scheduleNativeChatVisibilityEvaluation() {
         if (visibilityEvaluationQueued) return;
         visibilityEvaluationQueued = true;
-        devQueue(evaluateNativeChatVisibility);
+        soon(evaluateNativeChatVisibility);
     }
 
     function nodeContainsNativeChat(node) {
@@ -2628,7 +2068,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function clearNativeChatOpenAttempt() {
         if (!nativeChatOpenAttempt) return;
-        devClear(nativeChatOpenAttempt.timerId);
+        cancelLater(nativeChatOpenAttempt.timerId);
         nativeChatOpenAttempt = null;
     }
 
@@ -2637,11 +2077,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const watchRoot = document.querySelector(PLAYER_SELECTORS.watchRoot);
         const frame = watchRoot?.querySelector(PLAYER_SELECTORS.nativeChat) || null;
         if (!watchRoot) {
-            logInfo('Native Chat open attempt: started=false, result=no-watch-root');
             return false;
         }
         if (readNativeChatVisibility(watchRoot) !== false) {
-            logInfo('Native Chat open attempt: started=false, result=visibility-not-closed');
             return false;
         }
         const chatContainer = watchRoot.querySelector(PLAYER_SELECTORS.nativeChatContainer);
@@ -2685,246 +2123,36 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 height: rect.height
             };
             candidate.rejectionReason = overlayCore.getNativeChatOpenCandidateRejectionReason(candidate);
-            logInfo(`Native Chat open candidate: strategy=${strategy}, accepted=${candidate.rejectionReason === 'none'}, reason=${candidate.rejectionReason}`);
             return candidate;
         });
         const button = overlayCore.selectFirstUsableNativeChatButton(candidates);
         if (!button) {
-            logInfo(`Native Chat open attempt: started=true, candidates=${elements.length}, clickIssued=false, result=no-candidate`);
             return false;
         }
         const attemptGeneration = pageGeneration;
         if (attemptGeneration !== pageGeneration || document.querySelector(PLAYER_SELECTORS.watchRoot) !== watchRoot ||
             !watchRoot.contains(button) || readNativeChatVisibility(watchRoot) !== false) {
-            logInfo('Native Chat open attempt: started=true, clickIssued=false, result=stale-or-open');
             return false;
         }
         button.click();
-        const timerId = devTimeout(() => {
+        const timerId = later(() => {
             if (nativeChatOpenAttempt?.generation !== attemptGeneration) return;
             nativeChatOpenAttempt = null;
-            logInfo(`Native Chat open confirmation: visible=${nativeChatVisible}, result=${nativeChatVisible ? 'confirmed' : 'not-confirmed'}`);
         }, 1500);
         nativeChatOpenAttempt = { generation: attemptGeneration, timerId };
-        logInfo(`Native Chat open attempt: started=true, candidates=${elements.length}, clickIssued=true, result=pending`);
         return true;
     }
 
-    function ensureManagementStyle() {
-        if (document.getElementById(MANAGEMENT_STYLE_ID)) return;
-        const style = document.createElement('style');
-        style.id = MANAGEMENT_STYLE_ID;
-        style.textContent = `
-            #${MANAGEMENT_BAR_ID} {
-                display: flex;
-                position: relative;
-                z-index: 1;
-                align-items: center;
-                gap: clamp(4px, 2vw, 10px);
-                box-sizing: border-box;
-                width: 100%;
-                max-width: calc(100vw - 16px);
-                margin-inline: auto;
-                margin-top: 8px;
-                min-height: 48px;
-                padding: 1px 8px;
-                border-top: 1px solid var(--yt-spec-10-percent-layer, rgba(255,255,255,.1));
-                border-bottom: 1px solid var(--yt-spec-10-percent-layer, rgba(255,255,255,.1));
-                border-radius: 8px;
-                color: var(--yt-spec-text-primary, #f1f1f1);
-                background: color-mix(in srgb, currentColor 7%, transparent);
-                font: 500 14px/1.2 Roboto, Arial, sans-serif;
-            }
-            :root:not([dark]) #${MANAGEMENT_BAR_ID} {
-                color: #0f0f0f;
-                background: var(--yt-spec-general-background-a, #f2f2f2);
-            }
-            #${MANAGEMENT_BAR_ID} button {
-                flex: 0 0 auto;
-                min-width: 44px;
-                min-height: 44px;
-                border: 0;
-                border-radius: 4px;
-                padding: 0 6px;
-                color: inherit;
-                background: transparent;
-                font: inherit;
-                cursor: pointer;
-            }
-            #${MANAGEMENT_BAR_ID} .liveflow-toggle-button {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                max-width: 100%;
-                white-space: nowrap;
-            }
-            #${MANAGEMENT_BAR_ID} .liveflow-status-icon { width: 1em; text-align: center; }
-            #${MANAGEMENT_BAR_ID} .liveflow-status-icon::before {
-                display: block;
-                width: 0;
-                height: 0;
-                margin: auto;
-                border-top: 7px solid transparent;
-                border-bottom: 7px solid transparent;
-                border-left: 11px solid currentColor;
-                content: '';
-            }
-            #${MANAGEMENT_BAR_ID}[data-status-shape="stopped"] .liveflow-status-icon::before {
-                width: 12px;
-                height: 12px;
-                border: 0;
-                background: currentColor;
-            }
-            #${MANAGEMENT_BAR_ID} button:focus-visible {
-                outline: 2px solid currentColor;
-                outline-offset: 1px;
-            }
-            #${MANAGEMENT_BAR_ID} .liveflow-read-indicator {
-                flex: 1;
-                min-width: 0;
-                overflow: hidden;
-                color: var(--yt-spec-call-to-action, #3ea6ff);
-                letter-spacing: 3px;
-                white-space: nowrap;
-                opacity: .35;
-            }
-            #${MANAGEMENT_BAR_ID}[data-read-state="active"] .liveflow-read-indicator {
-                opacity: 1;
-                animation: liveflow-read-indicator 1.2s ease-in-out infinite alternate;
-            }
-            #${MANAGEMENT_BAR_ID}[data-enabled="false"] .liveflow-read-indicator {
-                visibility: hidden;
-            }
-            .liveflow-danmaku { display: inline-flex; align-items: center; gap: 6px; max-width: none; white-space: nowrap; }
-            .liveflow-danmaku-avatar { flex: 0 0 22px; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
-            .liveflow-danmaku-author { flex: 0 0 auto; font-weight: 700; }
-            .liveflow-danmaku-message { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; }
-            .liveflow-danmaku-emoji { width: 1.2em; height: 1.2em; object-fit: contain; vertical-align: middle; }
-            .liveflow-danmaku-special { box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: max-content; min-width: 180px; min-height: 68px; height: auto; padding: 4px 8px; overflow: visible; border-radius: 8px; background: rgba(24,24,24,.8); color: #fff; }
-            .liveflow-danmaku-special-header, .liveflow-danmaku-special-body { display: flex; min-width: 0; align-items: center; gap: 6px; }
-            .liveflow-danmaku-special-header { flex: 0 0 28px; white-space: nowrap; }
-            .liveflow-danmaku-special-body { flex: 1 1 28px; overflow: visible; white-space: nowrap; }
-            .liveflow-danmaku-special .liveflow-danmaku-message { flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; overflow-wrap: normal; }
-            .liveflow-danmaku-special .liveflow-danmaku-author { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; color: #fff; }
-            .liveflow-danmaku-amount { flex: 0 0 auto; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.25); color: #fff; font-weight: 700; }
-            .liveflow-danmaku-sticker { flex: 0 0 32px; width: 32px; height: 32px; object-fit: contain; }
-            .liveflow-danmaku[data-author-role="guest"] { color: #fff; -webkit-text-stroke: 1.4px #101010; paint-order: stroke fill; }
-            .liveflow-danmaku[data-author-role="member"] { color: #66e08a; -webkit-text-stroke: 1.1px #0b2011; paint-order: stroke fill; }
-            .liveflow-danmaku[data-author-role="moderator"] { color: #70b7ff; -webkit-text-stroke: 1.1px #0e2338; paint-order: stroke fill; }
-            .liveflow-danmaku[data-author-role="owner"] { color: #ffd75e; -webkit-text-stroke: 1.1px #302709; paint-order: stroke fill; }
-            .liveflow-danmaku.liveflow-danmaku-special { -webkit-text-stroke: .8px rgba(0,0,0,.85); paint-order: stroke fill; }
-            .liveflow-danmaku img { -webkit-text-stroke: 0; }
-            @keyframes liveflow-read-indicator { from { opacity: .35; } to { opacity: 1; } }
-            @media (prefers-reduced-motion: reduce) {
-                #${MANAGEMENT_BAR_ID}[data-read-state="active"] .liveflow-read-indicator { animation: none; }
-            }
-        `;
-        (document.head || document.documentElement).appendChild(style);
-    }
-
-    function updateManagementBar() {
-        if (!managementBar) return;
-        const view = overlayCore.getManagementBarViewModel({
-            userEnabled,
-            readState: readIndicatorState,
-            enabledLabel: getUiMessage('liveFlowOn'),
-            disabledLabel: getUiMessage('liveFlowOff')
-        });
-        managementBar.dataset.enabled = String(view.enabled);
-        managementBar.dataset.readState = view.readState;
-        managementBar.dataset.statusShape = view.statusShape;
-        managementToggleLabel.textContent = view.toggleLabel;
-        managementToggleButton.setAttribute('aria-pressed', String(view.togglePressed));
-    }
-
-    function cleanupManagementBar() {
-        if (managementUI) return;
-        managementBar?.remove();
-        managementBar = null;
-        managementToggleButton = null;
-        managementToggleLabel = null;
-        managementReadIndicator = null;
-    }
-
-    function getManagementBarPlacement(watchRoot, media) {
-        const belowPlayer = watchRoot.querySelector(PLAYER_SELECTORS.belowPlayer);
-        if (belowPlayer?.parentElement && watchRoot.contains(belowPlayer)) {
-            return { parent: belowPlayer.parentElement, before: belowPlayer };
-        }
-        return null;
-    }
-
-    function attachManagementBar() {
-        if (managementUI) { managementUI.schedule(); return true; }
-        const media = getCurrentMainMedia();
-        if (!media) {
-            devLife?.diagnose?.('BAR','WAIT_EXPECTED','BAR_MEDIA_UNAVAILABLE');
-            cleanupManagementBar();
-            return false;
-        }
-        const watchRoot = document.querySelector(PLAYER_SELECTORS.watchRoot);
-        if (!watchRoot || !watchRoot.contains(media.player)) {
-            devLife?.diagnose?.('BAR','WAIT_EXPECTED','BAR_WATCH_MISMATCH');
-            cleanupManagementBar();
-            return false;
-        }
-        const placement = getManagementBarPlacement(watchRoot, media);
-        if (!placement?.parent || !watchRoot.contains(placement.parent)) {
-            devLife?.diagnose?.('BAR','WAIT_EXPECTED','BAR_PLACEMENT_UNAVAILABLE');
-            cleanupManagementBar();
-            return false;
-        }
-        if (managementBar?.isConnected && watchRoot.contains(managementBar) &&
-            managementBar.parentElement === placement.parent && managementBar.nextSibling === placement.before) {
-            updateManagementBar();
-            return true;
-        }
-        cleanupManagementBar();
-        document.getElementById(MANAGEMENT_BAR_ID)?.remove();
-        ensureManagementStyle();
-
-        const bar = document.createElement('div');
-        bar.id = MANAGEMENT_BAR_ID;
-        bar.setAttribute('role', 'toolbar');
-        bar.setAttribute('aria-label', getUiMessage('managementBarLabel'));
-
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'liveflow-toggle-button';
-        toggle.addEventListener('click', () => applyDisplayAction({ type: 'set-user-enabled', value: !userEnabled }));
-        const statusIcon = document.createElement('span');
-        statusIcon.className = 'liveflow-status-icon';
-        statusIcon.setAttribute('aria-hidden', 'true');
-        const toggleLabel = document.createElement('span');
-        toggleLabel.className = 'liveflow-toggle-label';
-        toggle.append(statusIcon, toggleLabel);
-
-        const indicator = document.createElement('span');
-        indicator.className = 'liveflow-read-indicator';
-        indicator.textContent = '›››››';
-        indicator.setAttribute('aria-hidden', 'true');
-
-        bar.append(toggle, indicator);
-        devLife?.diagnose?.('BAR','STARTED','BAR_INSERT_REQUESTED');
-        placement.parent.insertBefore(bar, placement.before);
-        devLife?.diagnose?.('BAR','PASS','BAR_ATTACHED');
-        managementBar = bar;
-        managementToggleButton = toggle;
-        managementToggleLabel = toggleLabel;
-        managementReadIndicator = indicator;
-        updateManagementBar();
-        return true;
-    }
+    function attachManagementBar() { managementUI.schedule(); }
 
     function setReadIndicatorState(state) {
         readIndicatorState = state;
         if (state === 'active') admitted = true;
-        if (managementUI) sharedBar?.setIndicator(state);
-        else updateManagementBar();
+        sharedBar?.setIndicator(state);
     }
 
     function applyPersistentSettings(settings, { initializeDisplay = false } = {}) {
-        if (devLife && !devLive) return;
+        if (!live) return;
         const snapshot = window.LiveFlowSettingsCore?.createSettingsSnapshot?.(settings);
         if (!snapshot) return;
         const fontMetricsChanged = runtimeSettings.fontSizeMode !== snapshot.fontSizeMode ||
@@ -2942,31 +2170,6 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if (fontMetricsChanged) phase3Runtime?.markGeometryDirty(geometryCore.DIRTY_SIGNALS.FONT_METRICS);
     }
 
-    function persistDisplayDefault(value) {
-        const settingsCore = window.LiveFlowSettingsCore;
-        const storageArea = globalThis.chrome?.storage?.local;
-        if (!settingsCore || typeof value !== 'boolean') return;
-        settingsCore.updateSettings(storageArea, runtimeSettings, { displayEnabled: value })
-            .then(applyPersistentSettings);
-    }
-
-    function initializePersistentSettings() {
-        const settingsCore = window.LiveFlowSettingsCore;
-        const storageArea = globalThis.chrome?.storage?.local;
-        if (!settingsCore) {
-            persistentSettingsReady = true;
-            return Promise.resolve();
-        }
-        devSubscribe((changes, areaName) => {
-            if (areaName !== 'local' || !changes?.[settingsCore.STORAGE_KEY]) return;
-            applyPersistentSettings(changes[settingsCore.STORAGE_KEY].newValue);
-        });
-        return settingsCore.getStoredSettings(storageArea).then((settings) => {
-            applyPersistentSettings(settings, { initializeDisplay: true });
-            persistentSettingsReady = true;
-        });
-    }
-
     function refreshManagementBarPlacement() {
         attachManagementBar();
     }
@@ -2975,7 +2178,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if (!watchRoot || managementAttachmentTask) return;
         const task = { watchRoot, pageGeneration };
         managementAttachmentTask = task;
-        devQueue(() => {
+        soon(() => {
             if (managementAttachmentTask !== task) return;
             managementAttachmentTask = null;
             if (task.pageGeneration !== pageGeneration || !isYouTubeWatchPage() ||
@@ -2984,15 +2187,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         });
     }
 
-    function attachOverlay(...args) { return renderer.attachOverlay(...args); }
-
-    function applyOverlaySurfaceRect(...args) { return renderer.applyOverlaySurfaceRect(...args); }
-
-    function snapshotActiveGeometry(...args) { return renderer.snapshotActiveGeometry(...args); }
-
     function readSubtitleGeometry(...args) { return renderer.readSubtitleGeometry(...args); }
-
-    function isCaptionTrackEnabled(...args) { return renderer.isCaptionTrackEnabled(...args); }
 
     function disconnectSubtitleGeometryObservers() {
         const mutation = subtitleMutationObserver, resize = subtitleResizeObserver;
@@ -3033,27 +2228,15 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         playbackContextObserver?.disconnect();
         playbackContextObservedPlayer = player;
         playbackContextWasAd = isAdPlaybackActive(player);
-        if (playbackContextWasAd && !cutover) {
-            window.postMessage({ source: 'liveflow-content-script', type: REPLAY_AD_ENTER_TYPE }, window.location.origin);
-        }
         if (typeof MutationObserver !== 'function') return;
         playbackContextObserver = new MutationObserver(() => {
             const adActive = isAdPlaybackActive(player);
             if (adActive === playbackContextWasAd) return;
             playbackContextWasAd = adActive;
-            if (cutover) { privateBridge.synchronize(); cleanupOverlay(); return; }
-            cleanupOverlay();
-            window.postMessage({
-                source: 'liveflow-content-script',
-                type: adActive ? REPLAY_AD_ENTER_TYPE : REPLAY_AD_EXIT_TYPE
-            }, window.location.origin);
+            privateBridge.synchronize(); cleanupOverlay();
         });
         playbackContextObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
     }
-
-    function createDanmakuNode(...args) { return renderer.createDanmakuNode(...args); }
-
-    function applySpecialFit(...args) { return renderer.applySpecialFit(...args); }
 
     function getCandidateProof(...args) { return renderer.getCandidateProof(...args); }
 
@@ -3069,8 +2252,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         subtitleGeometryAdapter.refresh();
         const runtimeOptions = {
             clock: () => performance.now(),
-            scheduleOneShot: (callback, delay) => devTimeout(callback, Math.max(0, Math.ceil(delay))),
-            cancelOneShot: (timer) => devClear(timer),
+            scheduleOneShot: (callback, delay) => later(callback, Math.max(0, Math.ceil(delay))),
+            cancelOneShot: (timer) => cancelLater(timer),
             generation: () => rendererGeneration,
             sourceActivityBinding: currentSourceActivityBinding,
             sourceActivityTime: () => {
@@ -3079,10 +2262,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             },
             geometryAdapter: subtitleGeometryAdapter,
             candidateProof: getCandidateProof,
-            launch: (entry, proof) => privateBridge
-                ? privateBridge.launch(entry, proof, renderDanmaku)
-                : renderDanmaku(entry.message, entry.generation, entry.video, proof, entry.settingsSnapshot).status === 'rendered',
-            observe: currentChatMode === 'live' ? event => { observeDisplay(event); observeReplayScheduler(event); } : observeReplayScheduler,
+            // A comment starts only through the selected transaction of the bridge, never through this older entry.
+            launch: () => false,
             config: {
                 get maxPendingAge() { return currentChatMode === 'live' ? overlayCore.DANMAKU_LIVE_MAX_WAIT_MS : overlayCore.DANMAKU_TARGET_DURATION_MS; },
                 get retainSaturated() { return currentChatMode === 'live'; },
@@ -3111,8 +2292,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 normalOverlapPolicy: phase5Tuning.normalOverlapPolicy
             }
         };
-        phase3Runtime = privateBridge ? privateBridge.createRuntime(runtimeOptions)
-            : schedulerRuntimeCore.createSchedulerRuntime(runtimeOptions);
+        phase3Runtime = privateBridge.createRuntime(runtimeOptions);
         phase3RuntimeVideo = getCurrentMainMedia()?.video || null;
         return phase3Runtime;
     }
@@ -3120,278 +2300,75 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function currentSourceActivityBinding() { return contentHandoff.currentSourceActivityBinding(); }
 
 
-
-    function renderDanmaku(...args) { return renderer.renderDanmaku(...args); }
-
-    function scheduleDanmakuBatch(...args) { return contentHandoff.scheduleDanmakuBatch(...args); }
-
-
-
-
-
-    function handleInitialContinuation(event) {
-        if (event.source !== window || event.origin !== window.location.origin) return;
-        if (event.data?.source !== 'liveflow-page-state' || event.data.type !== RESPONSE_TYPE) return;
-        if (!Number.isInteger(event.data.pageRevision) || event.data.pageRevision < minimumAcceptedPageRevision) {
-            logInfo('Bridge page-state rejected: reason=stale-revision');
-            return;
-        }
-        if (!Number.isInteger(event.data.pageLifecycleGeneration) || event.data.pageLifecycleGeneration < currentPageLifecycleGeneration) {
-            logInfo('Bridge page-state rejected: reason=stale-generation');
-            return;
-        }
-
-        const previousRevision = currentPageRevision;
-        const nextPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`;
-        const pageChanged = Boolean(currentPageKey && currentPageKey !== nextPageKey);
-        internalApiContext = event.data.context && typeof event.data.context === 'object'
-            ? event.data.context
-            : null;
-        currentPageRevision = Number.isInteger(event.data.pageRevision) ? event.data.pageRevision : currentPageRevision;
-        currentPageLifecycleGeneration = event.data.pageLifecycleGeneration;
-        if (replayDiagnosticEpoch === null && replayDiagnosticAwaiting === null) {
-            window.postMessage({ source: 'liveflow-content-script', type: 'LIVEFLOW_REPLAY_DIAGNOSTIC_SCOPE_HELLO' }, window.location.origin);
-        }
-        currentChatMode = ['live', 'replay'].includes(event.data.mode) ? event.data.mode : 'unknown';
-        acceptingReadResults = true;
-        logInfo(`New page established: revision=${currentPageRevision}, generation=${currentPageLifecycleGeneration}`);
-        if (pageChanged) {
-            readRequestedRevision = -1;
-            currentMessages = [];
-        }
-        currentPageKey = nextPageKey;
-        const revisionChanged = previousRevision !== currentPageRevision;
-        if (revisionChanged) {
-            readRequestedRevision = -1;
-            currentMessages = [];
-        }
-        if (pageChanged || revisionChanged) cleanupOverlay();
-        chatAvailable = event.data.chatAvailable === true;
-
-        if (chatAvailable) {
-            logInfo('Initial live chat continuation found');
-        } else {
-            logInfo('Live chat is not available');
-        }
-
-        if (internalApiContext) {
-            logInfo('YouTube internal API context found');
-        } else {
-            logInfo('YouTube internal API context is not available');
-        }
-
-        const media = getCurrentMainMedia();
-        attachManagementBar();
-        if (media && event.data.mode === 'replay') ensurePlaybackContextObserver(media.player);
-        if (media && isEffectiveDisplayActive()) attachOverlay(media.player);
-        requestReadOnce();
-    }
-
-    function requestReadOnce() {
-        if (!chatAvailable || !internalApiContext || readRequestedRevision === currentPageRevision) return;
-        readRequestedRevision = currentPageRevision;
-        window.postMessage({
-            source: 'liveflow-content-script',
-            type: READ_REQUEST_TYPE,
-            pageLifecycleGeneration: currentPageLifecycleGeneration
-        }, window.location.origin);
-        setReadIndicatorState('active');
-    }
-
-    function handleReadResult(event) {
-        if (event.source !== window || event.origin !== window.location.origin) return;
-        if (event.data?.source !== 'liveflow-page-state' || event.data.type !== READ_RESPONSE_TYPE) return;
-        if (!acceptingReadResults) {
-            logInfo('Bridge READ batch rejected: reason=lifecycle-inactive');
-            return;
-        }
-        if (event.data.pageRevision !== currentPageRevision) {
-            logInfo('Bridge READ batch rejected: reason=stale-revision');
-            return;
-        }
-        if (event.data.pageLifecycleGeneration !== currentPageLifecycleGeneration) {
-            logInfo('Bridge READ batch rejected: reason=stale-generation');
-            return;
-        }
-
-        if (!event.data.ok) {
-            setReadIndicatorState('stopped');
-            const readNumber = event.data.readNumber || 0;
-            if (event.data.status === null || event.data.status === undefined) {
-                logInfo(`READ #${readNumber} failed: ${event.data.errorType}`);
-            } else {
-                logInfo(`READ #${readNumber} completed: HTTP ${event.data.status}`);
-            }
-            return;
-        }
-
-        const readNumber = event.data.readNumber || 0;
-        setReadIndicatorState('active');
-        const messages = Array.isArray(event.data.messages) ? event.data.messages : [];
-        contentHandoff.processLegacySuccess(messages, event.data.pendingOwner, event.data.pendingOwnerScope);
-        logInfo(`READ #${readNumber} completed: HTTP ${event.data.status}`);
-        logInfo(`READ #${readNumber} parsed messages: ${event.data.parsedMessageCount ?? messages.length}`);
-        if (event.data.nextContinuationAvailable) logInfo(`READ #${readNumber} next continuation available`);
-    }
-
     function isYouTubeWatchPage() {
         return /(?:^|\.)youtube\.com\/(?:watch|live)(?:[/?]|$)/i.test(window.location.href);
     }
 
     function detectPage() {
-        if (devLife && !devLive) return;
+        if (!live) return;
         if (!persistentSettingsReady) return;
         if (!isYouTubeWatchPage()) return;
         const nextPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`;
         if (currentPageKey !== nextPageKey) resetPageState();
-        logInfo('YouTube watch page detected');
         attachManagementBar();
         evaluateNativeChatVisibility();
         requestInitialContinuation();
     }
 
     function handleNavigation() {
-        if (devLife && !devLive) return;
+        if (!live) return;
         if (!persistentSettingsReady) return;
         attachManagementBar();
         requestInitialContinuation();
     }
 
     function handleNavigationStart() {
-        if (devLife && !privateBridge?.devIsSuccessor) { endingBy('endedNavigation', () => { devLife.navigation(); privateBridge?.synchronize(); }); return; }
-        if (cutover) {
-            if (endingBy('endedNavigation', () => privateBridge.navigationChanged())) {
-                currentMessages = []; cleanupManagementBar(); endingBy('endedNavigation', () => cleanupOverlay());
-            }
-            return;
-        }
-        logInfo(`Navigation invalidate: rendererGeneration=${rendererGeneration}, queue=${phase3Runtime?.status().pendingCount || 0}, active=${activeDanmaku.size}, timer=${phase3Runtime?.status().armed === true}`);
-        pageGeneration += 1;
-        acceptingReadResults = false;
-        minimumAcceptedPageRevision = currentPageRevision + 1;
-        clearNativeChatOpenAttempt();
-        disconnectNativeChatObserver();
-        applyDisplayAction({ type: 'reset-native-chat' });
-        cleanupManagementBar();
-        setReadIndicatorState('idle');
-        cleanupOverlay();
+        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); }
     }
 
     function handlePageHide() {
-        if (cutover) privateBridge.retire();
-        acceptingReadResults = false;
+        privateBridge.retire();
         clearNativeChatOpenAttempt();
         disconnectNativeChatObserver();
-        cleanupManagementBar();
         cleanupOverlay();
     }
 
     function handleVisibilityChange() {
-        if (cutover) {
-            privateBridge.synchronize();
-            if (document.hidden) { setReadIndicatorState('idle'); cleanupOverlay(); }
-            return;
-        }
-        if (document.hidden) {
-            acceptingReadResults = false;
-            setReadIndicatorState('idle');
-            cleanupOverlay();
-            return;
-        }
-        if (!isYouTubeWatchPage()) return;
-        readRequestedRevision = -1;
-        acceptingReadResults = true;
-        window.postMessage({
-            source: 'liveflow-content-script',
-            type: RESUME_READ_LOOP_TYPE,
-            pageLifecycleGeneration: currentPageLifecycleGeneration,
-            userEnabled: true
-        }, window.location.origin);
-    }
-
-    function handlePageLifecycleInvalidated(event) {
-        if (event.source !== window || event.origin !== window.location.origin) return;
-        if (event.data?.source !== 'liveflow-page-state' || event.data.type !== NAVIGATION_INVALIDATED_TYPE) return;
-        if (!Number.isInteger(event.data.pageRevision) || !Number.isInteger(event.data.pageLifecycleGeneration)) return;
-        acceptingReadResults = false;
-        minimumAcceptedPageRevision = Math.max(minimumAcceptedPageRevision, event.data.pageRevision);
-        currentPageLifecycleGeneration = Math.max(currentPageLifecycleGeneration, event.data.pageLifecycleGeneration);
-        internalApiContext = null;
-        chatAvailable = false;
-        readRequestedRevision = -1;
-        currentMessages = [];
-        currentChatMode = 'unknown';
-        cleanupOverlay();
-        if (Number.isSafeInteger(event.data.diagnosticScopeEpoch) &&
-            event.data.pageLifecycleGeneration === currentPageLifecycleGeneration &&
-            event.data.diagnosticScopeEpoch > (replayDiagnosticEpoch ?? replayDiagnosticAwaiting ?? -1)) {
-            closeReplayDiagnosticScope();
-            resetReplayDiagnosticCounters();
-            replayDiagnosticEpoch = event.data.diagnosticScopeEpoch;
-            replayDiagnosticLifecycle = event.data.pageLifecycleGeneration;
-            replayDiagnosticAwaiting = null;
-            replayDiagnosticIncomplete = false;
-            publishReplayScopeSnapshot();
-        } else {
-            publishReplayScopeSnapshot();
-        }
-        logInfo(`Page lifecycle invalidated: revision=${event.data.pageRevision}, generation=${event.data.pageLifecycleGeneration}`);
-    }
-
-    function handleReadLifecycleDiagnostic(event) {
-        if (event.source !== window || event.origin !== window.location.origin) return;
-        if (event.data?.source !== 'liveflow-page-state' || event.data.type !== LIFECYCLE_DIAGNOSTIC_TYPE) return;
-        const allowedEvents = new Set(['NAV_INVALIDATE', 'PAGE_STATE_REJECTED', 'NEW_PAGE_STATE', 'READ_START_REJECTED', 'READ_START', 'READ_REQUEST_BEGIN', 'READ_RESPONSE_RECEIVED', 'READ_STOP']);
-        if (!allowedEvents.has(event.data.eventName)) return;
-        const lifecycleSignal = ['request', 'yt-navigate-start', 'yt-navigate-finish', 'yt-page-data-updated', 'watch-root-mutation', 'visibility-resume'].includes(event.data.lifecycleSignal || event.data.eventSource)
-            ? event.data.lifecycleSignal || event.data.eventSource
-            : 'unknown';
-        logInfo(`READ lifecycle: event=${event.data.eventName}, signal=${lifecycleSignal}, pageRevision=${event.data.pageRevision}, pageGeneration=${event.data.pageLifecycleGeneration}, readGeneration=${event.data.readGeneration}, active=${event.data.readActive}, inFlight=${event.data.requestInFlight}, reason=${event.data.rejectionReason || 'NONE'}, pageDataSeen=${event.data.navigationPageDataUpdated === true}, canReevaluate=${event.data.canReevaluate === true}, navigationTargetMatched=${event.data.navigationTargetMatched === true}, targetKnown=${event.data.targetKnown === true}, bootstrapKnown=${event.data.bootstrapKnown === true}, ownershipSource=${event.data.ownershipSource === 'WATCH_ROOT_SNAPSHOT' ? event.data.ownershipSource : 'NONE'}, ownershipContinuationAvailable=${event.data.ownershipContinuationAvailable === true}, ownershipSameSnapshot=${event.data.ownershipSameSnapshot === true}, watchRootObserved=${event.data.watchRootObserved === true}, watchRootRebound=${event.data.watchRootRebound === true}, pageTargetChanged=${event.data.pageTargetChanged === true}, bootstrapTargetMatched=${event.data.bootstrapTargetMatched === true}, supportingCandidates=${Number.isInteger(event.data.supportingCandidateCount) ? event.data.supportingCandidateCount : 0}, supportingMatches=${Number.isInteger(event.data.supportingMatchCount) ? event.data.supportingMatchCount : 0}, abortIssued=${event.data.abortIssued === true}, aborted=${event.data.aborted === true}, requestAfterInvalidation=${event.data.requestAfterInvalidation === true}, responseAfterInvalidation=${event.data.responseAfterInvalidation === true}, watchRootChanged=${event.data.watchRootChanged === true}, videoElementChanged=${event.data.videoElementChanged === true}`);
+        privateBridge.synchronize();
+        if (document.hidden) { setReadIndicatorState('idle'); cleanupOverlay(); }
     }
 
     function handleGeometryChange() {
-        if (cutover && !privateBridge.geometryChanged()) return;
+        if (!privateBridge.geometryChanged()) return;
         subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
         if (geometryChangeQueued) return;
         geometryChangeQueued = true;
-        devQueue(() => {
+        soon(() => {
             geometryChangeQueued = false;
-            if (cutover) renderer.noteSurface(); else cleanupOverlay();
+            renderer.noteSurface();
             refreshManagementBarPlacement();
         });
     }
 
     function handleReplayMediaContextChange(event) {
-        const ending = { pause: 'endedPause', seeking: 'endedSeek' }[event.type] ?? null;
-        if (cutover && !endingBy(ending, () => privateBridge.mediaChanged(currentChatMode === 'live' && (event.type === 'seeking' || event.type === 'pause')))) return;
+        if (!privateBridge.mediaChanged(currentChatMode === 'live' && (event.type === 'seeking' || event.type === 'pause'))) return;
         const media = getCurrentMainMedia();
         if (!media || event.target !== media.video) return;
         if (currentChatMode === 'live' && ['pause', 'seeking'].includes(event.type)) {
-            endingBy(ending, () => cleanupOverlay());
-            observeLivePresentationBatch({}, event.type === 'pause' ? 'PAUSE_HOLD' : 'SEEK_HOLD');
+            cleanupOverlay();
             return;
         }
         if (currentChatMode !== 'replay') return;
         currentMessages = [];
         cleanupOverlay();
-        if (event.type === 'seeking') closeReplayDiagnosticScope();
     }
 
     const renderer = createRenderer({
-        d4Diagnostics: devLife?.diagnose,
-        imageDiagnostic: cutover?.imageDiagnostic,
-        scheduleSurface: (callback, delay) => devTimeout(callback, delay),
-        surfaceRenewed() { displayLedger.add('renewed', 1); }, endCause, endPage,
-        countsAnimation: () => currentChatMode === 'live',
-        presented(outcome, cause) {
-            displayLedger.add(outcome === 'FINISHED' ? 'finished' : 'interrupted', 1);
-            if (outcome !== 'FINISHED') displayLedger.add(cause ?? 'endedOther', 1);
-        },
-        afterStart(){sharedBar?.moving?.();if(resetStart){const note=resetStart;resetStart=null;note('RESET_ANIMATION');}},
-        epochIdentity: privateBridge?.rendererEpoch,
-        devDenyImages: privateBridge?.devIsSuccessor === true,
-        devNativeSettlement: privateBridge?.devIsSuccessor === true,
-        ownsRendererLease: privateBridge?.ownsRendererLease,
+        images: session.images,
+        scheduleSurface: (callback, delay) => later(callback, delay),
+        afterStart() { sharedBar?.moving(); },
+        epochIdentity: privateBridge.rendererEpoch,
+        ownsRendererLease: privateBridge.ownsRendererLease,
         state: {
             get overlayRoot() { return overlayRoot; }, set overlayRoot(value) { overlayRoot = value; },
             get overlaySurface() { return overlaySurface; }, set overlaySurface(value) { overlaySurface = value; },
@@ -3402,19 +2379,17 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             get phase3RuntimeVideo() { return phase3RuntimeVideo; }, set phase3RuntimeVideo(value) { phase3RuntimeVideo = value; },
             get runtimeSettings() { return runtimeSettings; }, set runtimeSettings(value) { runtimeSettings = value; },
             get currentChatMode() { return currentChatMode; }, set currentChatMode(value) { currentChatMode = value; },
-            get subtitleGeometryAdapter() { return subtitleGeometryAdapter; }, set subtitleGeometryAdapter(value) { subtitleGeometryAdapter = value; },
-            get replayDiagnosticDisplayed() { return replayDiagnosticDisplayed; }, set replayDiagnosticDisplayed(value) { replayDiagnosticDisplayed = value; }
+            get subtitleGeometryAdapter() { return subtitleGeometryAdapter; }, set subtitleGeometryAdapter(value) { subtitleGeometryAdapter = value; }
         },
         document, window, performance, overlayCore, schedulerFoundations, geometryCore, phase5Tuning,
         PHASE3_UNTUNED_RUNTIME, isEffectiveDisplayActive, getCurrentMainMedia,
         ensureSubtitleGeometryObservers, disconnectSubtitleGeometryObservers,
-        logInfo, publishReplaySchedulerDiagnostic,
-        observer: privateBridge?.rendererObserver,
-        runtimeObserver: privateBridge?.observeDetached,
-        recognizeAttempt: privateBridge?.recognizeAttempt,
-        isProductCurrent: privateBridge?.privateEntry.isProductCurrent,
-        resolveProductLease: privateBridge?.privateEntry.resolveProductLease,
-        withPresentationCleanup: privateBridge?.privateEntry.withPresentationCleanup
+        observer: privateBridge.rendererObserver,
+        runtimeObserver: privateBridge.observeDetached,
+        recognizeAttempt: privateBridge.recognizeAttempt,
+        isProductCurrent: privateBridge.privateEntry.isProductCurrent,
+        resolveProductLease: privateBridge.privateEntry.resolveProductLease,
+        withPresentationCleanup: privateBridge.privateEntry.withPresentationCleanup
     });
 
     const contentHandoff = createContentHandoff({
@@ -3427,24 +2402,20 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             get phase3Runtime() { return phase3Runtime; }, set phase3Runtime(value) { phase3Runtime = value; },
             get phase3RuntimeVideo() { return phase3RuntimeVideo; }, set phase3RuntimeVideo(value) { phase3RuntimeVideo = value; },
             get rendererGeneration() { return rendererGeneration; }, set rendererGeneration(value) { rendererGeneration = value; },
-            get runtimeSettings() { return runtimeSettings; }, set runtimeSettings(value) { runtimeSettings = value; },
-            get replayDiagnosticBatchInProgress() { return replayDiagnosticBatchInProgress; }, set replayDiagnosticBatchInProgress(value) { replayDiagnosticBatchInProgress = value; },
-            get replayDiagnosticBatch() { return replayDiagnosticBatch; }, set replayDiagnosticBatch(value) { replayDiagnosticBatch = value; }
+            get runtimeSettings() { return runtimeSettings; }, set runtimeSettings(value) { runtimeSettings = value; }
         },
         overlayCore, phase5Tuning, performance, PHASE3_UNTUNED_RUNTIME,
         isEffectiveDisplayActive, getCurrentMainMedia, cleanupOverlay, ensurePhase3Runtime,
         ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
-        observeLivePresentationBatch, publishReplaySchedulerDiagnostic, rememberReplayPendingOwner,
-        duplicates(count) { require('./source-ledger.js').add('duplicate', count); },
         admitted(message, settings) {
-            try { cutover?.imageDiagnostic?.admitted?.(overlayCore.normalizeDanmakuMessage(message), settings); } catch { /* Counting only. */ }
+            try { session.images?.admitted(overlayCore.normalizeDanmakuMessage(message)); } catch { /* Images are optional. */ }
         },
         getPending: () => window.LiveFlowPendingSelection,
-        pending: cutover ? window.LiveFlowPendingSelection : undefined,
-        privateEntry: privateBridge?.privateEntry
+        pending: window.LiveFlowPendingSelection,
+        privateEntry: privateBridge.privateEntry
     });
 
-    if (privateBridge) privateBridge.bind({ renderer, content: contentHandoff, document, window, performance,
+    privateBridge.bind({ renderer, content: contentHandoff, document, window, performance,
         scheduler: schedulerRuntimeCore, enabled: () => userEnabled,
         setBinding(mode) { currentChatMode = mode; currentPageRevision = 0; currentPageLifecycleGeneration = 0;
             currentPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`; },
@@ -3453,48 +2424,36 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);
         }, setReadIndicatorState });
 
-    if (!cutover) {
-    devListen(window,'message', handleReplayDiagnosticScopeOpen);
-    window.postMessage({ source: 'liveflow-content-script', type: 'LIVEFLOW_REPLAY_DIAGNOSTIC_SCOPE_HELLO' }, window.location.origin);
-    devListen(window,'message', handleInitialContinuation);
-    devListen(window,'message', handleReadResult);
-    devListen(window,'message', handlePendingOnlyClear);
-    devListen(window,'message', handlePageLifecycleInvalidated);
-    devListen(window,'message', handleReadLifecycleDiagnostic);
-    }
-    devListen(window,'yt-navigate-start', handleNavigationStart);
-    devListen(window,'yt-navigate-finish', detectPage);
-    devListen(window,'yt-page-data-updated', handleNavigation);
-    devListen(window,'pagehide', handlePageHide);
-    devListen(window,'visibilitychange', handleVisibilityChange);
-    devListen(window,'resize', handleGeometryChange);
-    devListen(window,'orientationchange', handleGeometryChange);
-    devListen(window,'pause', handleReplayMediaContextChange, true);
-    devListen(window,'seeking', handleReplayMediaContextChange, true);
-    devListen(window,'ratechange', handleReplayMediaContextChange, true);
-    if (privateBridge) for (const signal of ['play','playing','seeked','loadedmetadata','loadeddata','canplay','timeupdate','load']) {
+    listen(window,'yt-navigate-start', handleNavigationStart);
+    listen(window,'yt-navigate-finish', detectPage);
+    listen(window,'yt-page-data-updated', handleNavigation);
+    listen(window,'pagehide', handlePageHide);
+    listen(window,'visibilitychange', handleVisibilityChange);
+    listen(window,'resize', handleGeometryChange);
+    listen(window,'orientationchange', handleGeometryChange);
+    listen(window,'pause', handleReplayMediaContextChange, true);
+    listen(window,'seeking', handleReplayMediaContextChange, true);
+    listen(window,'ratechange', handleReplayMediaContextChange, true);
+    for (const signal of ['play','playing','seeked','loadedmetadata','loadeddata','canplay','timeupdate','load']) {
         // Notifications only: actual native facts, never event payloads, authorize work.
-        devListen(window,signal, () => privateBridge.synchronize(), true);
+        listen(window,signal, () => privateBridge.synchronize(), true);
     }
-    devListen(document,'fullscreenchange', handleGeometryChange);
-    devListen(window.visualViewport,'resize', handleGeometryChange);
-    devListen(window.visualViewport,'scroll', handleGeometryChange);
+    listen(document,'fullscreenchange', handleGeometryChange);
+    listen(window.visualViewport,'resize', handleGeometryChange);
+    listen(window.visualViewport,'scroll', handleGeometryChange);
 
     function bindManagement(restorePresentation = false) {
-        if (!devLive || !managementUI || !cutover.managementCurrent()) return;
+        if (!live || !session.managementCurrent()) return;
         sharedBar?.detach();
         const candidate = {
-            current: () => devLive && sharedBarCandidate === candidate && cutover.managementCurrent(),
+            current: () => live && sharedBarCandidate === candidate && session.managementCurrent(),
             admitted: () => admitted,
-            restart(note) {
-                if(!candidate.current()||!userEnabled||!cutover.resetDisplay())return false;
-                note('RESET_ACCEPT');
-                const result=endingBy('endedReset',()=>cleanupOverlay(true));
+            restart() {
+                if(!candidate.current()||!userEnabled||!session.resetDisplay())return false;
+                const result=cleanupOverlay(true);
                 currentMessages=[];
                 if(!['APPLIED','STALE_OR_NOT_FOUND'].includes(result?.status)&&
                    (result!==undefined||overlayRoot||activeDanmaku.size))throw Error('RESET_FAILED');
-                note('RESET_CLEAR');
-                resetStart=note;
                 return true;
             },
             onDisplay(value) {
@@ -3516,13 +2475,12 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         }
         persistentSettingsReady = true;
     }
-    devLife?.capture(Object.freeze({dispose:devDispose,rebindManagement:()=>bindManagement(true),
-        status:()=>Object.freeze({disposed:!devLive,listeners:devListeners.length,observers:devObservers.length})}));
-    const settingsReady = managementUI ? managementUI.ready().then(() => bindManagement()) : initializePersistentSettings();
+    lifecycle.capture(Object.freeze({dispose:dispose,rebindManagement:()=>bindManagement(true),
+        status:()=>Object.freeze({disposed:!live,listeners:listeners.length,observers:observers.length})}));
+    const settingsReady = managementUI.ready().then(() => bindManagement());
     settingsReady.then(() => {
-        if (devLife && !devLive) return;
+        if (!live) return;
         if (isYouTubeWatchPage()) detectPage();
     });
     }
-    startContent();
 })();
