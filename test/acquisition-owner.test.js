@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const { op, until, turn, world, visit, chat } = require('./fixtures/authority-world.js');
 const A = require('../src/read-authority.js');
 const { createSuccessorOwner } = require('../src/acquisition-owner.js');
-const { createAccounting, READ_REQUEST_POLICY } = require('../src/read-accounting.js');
+const { createAccounting, createServerClock, holdOf, READ_REQUEST_POLICY } = require('../src/read-accounting.js');
 const responsePolicy = require('../src/response-policy.js');
 const core = require('../src/chat-read-core.js'), control = require('../src/replay-control-plane-core.js');
 
@@ -151,6 +151,55 @@ test('an error that was received to its end is settled as used, and no tab reads
         const other = await visit(w, 3, 5);
         assert.equal(await other.ledger.claim({ key: other.read(1) }), 'COMMITTED', JSON.stringify(headers));
         assert.equal(v.requests.length, 1);
+    }
+});
+
+const headers = (after, date) => new Headers({ ...(after === undefined ? {} : { 'retry-after': after }), ...(date === undefined ? {} : { date }) });
+const day = 'Wed, 01 Jan 2025 00:00:00 GMT', soon = 'Wed, 01 Jan 2025 00:05:00 GMT';
+
+test('the wait that the server asked for is never made shorter: seconds, all three forms of a date, lists and numbers without end', () => {
+    const none = { read: () => { throw Error('not asked'); } };
+    for (const [after, date, wait] of [['300', undefined, 300000], ['0', undefined, 60000], ['120, 300', undefined, 300000], ['9'.repeat(400), undefined, 2147483647], ['2147484', undefined, 2147483647],
+        [soon, day, 300000], ['Wednesday, 01-Jan-25 00:05:00 GMT', day, 300000], ['Wed Jan  1 00:05:00 2025', day, 300000], [soon, 'Wednesday, 01-Jan-25 00:00:00 GMT', 300000],
+        ['Tue, 31 Dec 2024 00:00:00 GMT', day, 60000], ['-5', undefined, 60000], ['1.5', undefined, 60000], ['Wed, 31 Feb 2025 00:05:00 GMT', day, 60000], ['Wed, 01 Jan 2025 25:05:00 GMT', day, 60000], ['', day, 60000]])
+        assert.equal(holdOf(headers(after, date), none), wait, String(after).slice(0, 40));
+    assert.equal(holdOf(undefined, none), 60000); assert.equal(holdOf({ get() { throw Error('made up'); } }, none), 60000);
+});
+
+test('a date without the date of its answer counts from what the server said before, then from the clock of the computer', () => {
+    const at = Date.parse(day);
+    let now = 5000, wall = at + 280000;
+    const clock = createServerClock({ now: () => now, wall: () => wall });
+    assert.equal(holdOf(headers(soon), clock), 60000, 'only the computer is there to ask');
+    wall = at + 100000; assert.equal(holdOf(headers(soon), clock), 200000);
+    clock.note(headers(undefined, day)); wall = at + 9e8; now += 60000;
+    assert.equal(holdOf(headers(soon), clock), 240000, 'the computer is wrong and not asked');
+    clock.note(headers(undefined, 'soon')); clock.note(headers()); clock.note(undefined);
+    assert.equal(holdOf(headers(soon), clock), 240000);
+    now = 1; wall = at; assert.equal(holdOf(headers(soon), clock), 300000, 'a clock that went back is not used');
+});
+
+test('the date of an earlier answer counts for a later error without one', async () => {
+    const { w, v } = await running(i => Promise.resolve(i === 1 ? new Response(JSON.stringify(chat('made-up-1', ['comment'])), { headers: { date: day } }) : new Response('busy', { status: 503, headers: { 'retry-after': soon } })));
+    await v.run(0); const first = w.now; await w.go(11000); await until(() => v.requests.length === 2 && !v.owner.status().inFlight, 'the second read');
+    assert.equal(v.pair.toWorker.find(m => m.action === 'FAIL').delay, 300000 - (v.requests[1].at - first));
+});
+
+test('a wait outlives a Worker that ended before it heard of the error, and an error body that broke off', async () => {
+    for (const cut of [false, true]) {
+        const answer = {}, { w, v } = await running(() => new Promise(resolve => { answer.give = resolve; }));
+        await w.go(0); await until(() => answer.give, 'the read');
+        if (!cut) { v.pair.lose(); w.timers = []; w.start(); }
+        answer.give(new Response(cut ? new ReadableStream({ start(c) { c.error(Error('made up')); } }) : 'busy', { status: 503, headers: { 'retry-after': '3600' } }));
+        await until(() => !v.owner.status().inFlight, 'the end of the read');
+        assert.notEqual(w.db.rows().get('@global').active, null, 'not settled');
+        const channel = v.channel.closed ? await A.connectDataChannel(v.page.api, v.page.document) : v.channel;
+        // The page goes on as after its complete local end: the proof of that end is a stand-in here.
+        const identity = { owner: v.port.readLifetime().owner, document: v.page.document }, coordinator = { identity, recognize: () => ({ kind: 'FULL_LOCAL_RETIREMENT', identity }) };
+        A.retire(v.candidate); await turn();
+        assert.equal(await A.reportEnded(v.candidate, coordinator, {}, channel, v.page.realm), 'RELEASED');
+        const { active, hold } = w.db.rows().get('@global');
+        assert.equal(active, null); assert.equal(hold.delay, 3600000);
     }
 });
 

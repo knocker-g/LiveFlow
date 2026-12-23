@@ -1,7 +1,7 @@
 'use strict';
 // Starts the page side of LiveFlow in one Document: one connection to the Worker, one owner at a time, one bar.
 const authority=require('./read-authority.js');
-const {createAccounting,READ_REQUEST_POLICY}=require('./read-accounting.js');
+const {createAccounting,createServerClock,READ_REQUEST_POLICY}=require('./read-accounting.js');
 const {createReconciler,createNavigationReadiness}=require('./navigation-reconciler.js');
 const {exactManifest}=require('./production-manifest.js');
 const responsePolicy=require('./response-policy.js');
@@ -18,6 +18,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
  let stopped=false,queued=false,running=false,again=false,reconciler=null,channel=null,current=null,removeWake=null;
  const navigation=createNavigationReadiness(authority,realm);
  let opportunity=0, budgetOpportunity={};
+ const serverClock=createServerClock({now:()=>realm.performance.now()});
  let observer=null, mutationWakePending=false;
  function ownedWrite(parent,node,adds,effect) {
     if(typeof observer?.takeRecords!=="function")return effect();
@@ -175,7 +176,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
   const localTicket=authority.mint(candidate);if(!localTicket){if(authority.discardAcceptedAdmission(candidate))reconciler.abandon(candidate);return;}
   // Display only. The unresolved slot itself is neither read back nor changed here.
   const accounting=createAccounting({store:channel.bound(info.operationId),now:()=>realm.performance.now(),responsePolicy,requestPolicy:READ_REQUEST_POLICY,
-   onUnsettled(){record.unsettled=true;},leaving:()=>kept});
+   onUnsettled(){record.unsettled=true;},leaving:()=>kept,serverClock});
   const key=info.operationId,ownerChannel=channel,record={candidate,accounting,key,ownerChannel,mode:info.mode,bridge:null,coordinator:null,shell:null,ownerPort:null};
    const observation=()=>{
     const linked=channel===ownerChannel||record.readChannel?.closed===false;

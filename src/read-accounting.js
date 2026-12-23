@@ -7,15 +7,41 @@ const {readBoundedJSON,cancelBody,drainBody,validResponsePolicy}=require('./resp
 // What an answer that says error means, and how long no tab reads after it: 60 seconds, or longer when the server says so.
 const HOLD_MS=60000,LONGEST_MS=2147483647;
 const failureOf=status=>status===429?'RATE_LIMITED':status===408||status>=500&&status<=599?'SERVER_ERROR':status===401||status===403?'DENIED':'OTHER';
-function holdOf(headers){
- const read=name=>{try{const value=headers?.get(name);return typeof value==='string'?value.trim():'';}catch{return '';}};
- const text=read('retry-after');let ms=NaN;
- if(/^\d+$/.test(text))ms=Number(text)*1000;
- // A date counts from the date of the same answer. Without one it cannot be measured here and is not used.
- else if(/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(text))ms=Date.parse(text)-Date.parse(read('date'));
- return Number.isFinite(ms)?Math.min(LONGEST_MS,Math.max(HOLD_MS,Math.ceil(ms))):HOLD_MS;
+const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const headerOf=(headers,name)=>{try{const value=headers?.get(name);return typeof value==='string'?value.trim():'';}catch{return '';}};
+// The three forms of a date in HTTP (RFC 9110, 5.6.7). null: not a date.
+function httpDate(text){
+ const now=/^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(text),
+  old=now?null:/^[A-Za-z]{6,9}, (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(text),
+  c=now||old?null:/^[A-Za-z]{3} ([A-Za-z]{3}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(text);
+ const parts=now||old?(now||old).slice(1):c?[c[2],c[1],c[6],c[3],c[4],c[5]]:null;
+ if(!parts)return null;
+ const month=MONTHS.indexOf(parts[1]),[day,,year,h,m,s]=parts.map(Number);
+ if(month<0||h>23||m>59||s>60)return null;
+ const full=old?2000+year:year,at=Date.UTC(full,month,day,h,m,s);
+ return new Date(Date.UTC(full,month,day)).getUTCDate()===day?at:null;
 }
-function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_POLICY,onUnsettled=()=>{},leaving=()=>false}){
+// What the server says the time is, for one page. Each answer brings a date; between two answers the steady clock of the
+// page goes on. That clock can only fall behind, which makes a wait longer. The clock of the computer, which can be wrong,
+// is asked only while no answer ever had a date.
+function createServerClock({now,wall=()=>Date.now()}){
+ let seen=null;
+ return Object.freeze({
+  note(headers){const date=httpDate(headerOf(headers,'date'));if(date!==null){const at=now();if(Number.isFinite(at))seen={date,at};}},
+  read(){if(seen){const passed=now()-seen.at;if(passed>=0)return seen.date+passed;}return wall();}
+ });
+}
+function holdOf(headers,clock){
+ const text=headerOf(headers,'retry-after');let ms=NaN;
+ // The same header sent twice arrives as one list: the longest counts. More digits than a number can hold are still a long wait.
+ if(/^\d+(?:\s*,\s*\d+)*$/.test(text))ms=Math.max(...text.split(',').map(Number))*1000;
+ else{
+  const until=httpDate(text);
+  if(until!==null)ms=until-(httpDate(headerOf(headers,'date'))??clock.read());
+ }
+ return Number.isNaN(ms)?HOLD_MS:Math.min(LONGEST_MS,Math.max(HOLD_MS,Math.ceil(ms)));
+}
+function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_POLICY,onUnsettled=()=>{},leaving=()=>false,serverClock=createServerClock({now})}){
   const attempted=new Set(),waiting=new Map(),monitors=new Map(),unsettledBodies=new Set(),errorBodiesSettled=new Set();let dispatches=0,denied=0;
  async function hold(store,key,current,eligible,begun){if(!current()){if(begun)await store.unknown(key);else await store.noEmission?.({key});return false;}if(eligible())return true;return new Promise(resolve=>waiting.set(key,{store,current,eligible,committed:true,begun,resolve}));}
  async function reserve(store,key,current,eligible){if(attempted.has(key)){return false;}attempted.add(key);
@@ -102,18 +128,22 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
    invoked?.();
    // A request that the browser gave up has ended in this page. What the server did with it is not known.
    const raw=await Promise.resolve(pending).catch(e=>{throw Object.assign(Error('REQUEST_CUT',{cause:e}),{localBodySettled:true,cut:true});});
+   serverClock.note(raw?.headers);
+   // Kept in the page too: when the error can not be settled, the end of this page brings the same wait to the ledger.
+   const delay=raw.status>=200&&raw.status<300?null:holdOf(raw.headers,serverClock);
+   if(delay>HOLD_MS)effectBinding.noteWait?.(delay);
    if(!effectBinding.current()&&!canDrain?.()){
     const localBodySettled=await cancelBody(raw);
     if(!localBodySettled)unsettledBodies.add(epoch);
     throw Object.assign(Error('D_SOURCE_EFFECT_DENIED'),{localBodySettled});
    }
-   if(!(raw.status>=200&&raw.status<300)){
+   if(delay!==null){
     // Received to the end: the error itself is the answer to this operation. Else only the end in this page can be known.
     const whole=await drainBody(raw,responsePolicy,init.signal);
     if(!whole&&!await cancelBody(raw)){unsettledBodies.add(epoch);throw Object.assign(Error('ERROR_BODY_CANCELLATION_UNKNOWN'),{localBodySettled:false});}
     errorBodiesSettled.add(epoch);
     if(!whole)throw Object.assign(Error('ERROR_BODY_INCOMPLETE'),{localBodySettled:true,cut:true});
-    return {status:raw.status,failure:{kind:failureOf(raw.status),delay:holdOf(raw.headers)}};
+    return {status:raw.status,failure:{kind:failureOf(raw.status),delay}};
    }
    return {status:raw.status,async json(){try{const result=await readBoundedJSON(raw,responsePolicy,{signal:init.signal});return result.payload;}catch(e){
     if(e.localBodySettled!==true)unsettledBodies.add(epoch);else if(['BODY_ABORTED','BODY_CUT'].includes(e.code))e.cut=true;throw e;}}};
@@ -121,7 +151,7 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
    const captured=captureOperation();
    if(!captured?.store)throw Error('READ_TRANSPORT_UNAVAILABLE');
    const {store,portCurrent,current,eligible,send}=captured;
-   const effectBinding=Object.freeze({current,send});
+   const effectBinding=Object.freeze({current,send,noteWait:store.noteWait});
   if(!['/youtubei/v1/live_chat/get_live_chat?prettyPrint=false','/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false'].includes(url)||init?.method!=='POST'||init.credentials!=='omit'){throw Error('FIXED_READ_ONLY');}
   if(url!==(admittedMode==='replay'?'/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false':
     admittedMode==='live'?'/youtubei/v1/live_chat/get_live_chat?prettyPrint=false':null)){
@@ -235,4 +265,4 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
    return settled&&!unsettledBodies.has(epoch)&&![...waiting.keys()].some(k=>k.startsWith(epoch+':READ:'));
   },status:()=>Object.freeze({dispatches,denied,waiting:waiting.size,attempted:attempted.size})});
 }
-module.exports={createAccounting,holdOf,READ_REQUEST_POLICY};
+module.exports={createAccounting,createServerClock,holdOf,READ_REQUEST_POLICY};
