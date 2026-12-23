@@ -42,7 +42,7 @@ async function open({ store = {}, language = 'ja', page = 'OK', fail = {} } = {}
     const context = vm.createContext({ chrome, document, setInterval: run => { tick = run; }, console, structuredClone, queueMicrotask });
     context.globalThis = context;
     vm.runInContext(read('src/settings-core.js'), context);
-    vm.runInContext(read('popup/popup.js'), context);
+    vm.runInContext(fs.readFileSync(path.join(root, 'popup/popup.js'), 'utf8'), context);
     const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
     await settle();
     const get = id => document.getElementById(id);
