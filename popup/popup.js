@@ -5,31 +5,38 @@
         ['appearance-controls', 'fontSizeMode', 'fontSize', 'select'],
         ['appearance-controls', 'fontScalePercent', 'manualFontScale', 'range', [70, 150, 10]],
         ['appearance-controls', 'opacityPercent', 'opacity', 'range', [20, 100, 5]],
-        ['comments-controls', 'showImages', 'showImages', 'checkbox', null, 'images-description image-status'],
-        ['comments-controls', 'showAvatars', 'showAvatars', 'checkbox'],
+        ['comments-controls', 'showAvatars', 'showAvatars', 'checkbox', null, 'showAvatarsDescription'],
         ['comments-controls', 'showUsernames', 'showUsernames', 'checkbox'],
-        ['comments-controls', 'roleColorsEnabled', 'roleColorsEnabled', 'checkbox', null, 'role-colors-description'],
-        ['comments-controls', 'specialPresentationMode', 'specialPresentationMode', 'checkbox', null, 'special-cards-description'],
-        ['native-chat-controls', 'autoEnableLiveFlowWhenNativeChatClosed', 'chatClosedEnablesLiveFlow', 'checkbox'],
-        ['native-chat-controls', 'autoOpenNativeChatWhenLiveFlowDisabled', 'liveFlowOffOpensChat', 'checkbox']
+        ['comments-controls', 'roleColorsEnabled', 'roleColorsEnabled', 'checkbox', null, 'roleColorsDescription'],
+        ['comments-controls', 'specialPresentationMode', 'specialPresentationMode', 'checkbox', null, 'specialCardsDescription'],
+        ['other-controls', 'autoEnableLiveFlowWhenNativeChatClosed', 'chatClosedEnablesLiveFlow', 'checkbox'],
+        ['other-controls', 'autoOpenNativeChatWhenLiveFlowDisabled', 'liveFlowOffOpensChat', 'checkbox']
     ];
     let confirmed = core.normalizeSettings();
     let operationRevision = 0, pendingWrites = 0, settingsLoaded = false;
 
-    function message(key, fallback = '', value = undefined) {
+    function message(key, fallback = '') {
         try {
-            const text = value === undefined ? globalThis.chrome?.i18n?.getMessage?.(key) : globalThis.chrome?.i18n?.getMessage?.(key, [String(value)]);
+            const text = globalThis.chrome?.i18n?.getMessage?.(key);
             return typeof text === 'string' && text.trim() ? text : fallback;
         } catch {
             return fallback;
         }
     }
 
-    function createControl([containerId, key, labelKey, type, range, descriptionId]) {
+    function createControl([containerId, key, labelKey, type, range, descriptionKey]) {
         const label = document.createElement('label');
         label.className = 'setting';
         const text = document.createElement('span');
-        text.textContent = message(labelKey, labelKey);
+        text.className = 'words';
+        const name = message(labelKey, labelKey);
+        text.append(document.createTextNode(name));
+        if (descriptionKey) {
+            const description = document.createElement('small');
+            description.id = 'about-' + key;
+            description.textContent = message(descriptionKey);
+            text.append(description);
+        }
         const control = document.createElement(type === 'select' ? 'select' : 'input');
         control.id = 'setting-' + key;
         control.dataset.setting = key;
@@ -42,6 +49,7 @@
                 control.append(option);
             }
         } else control.type = type;
+        if (type === 'checkbox') control.setAttribute('role', 'switch');
 
         let valueDisplay = null;
         if (range) {
@@ -54,14 +62,11 @@
             valueDisplay.id = 'saved-' + key;
             control.setAttribute('aria-describedby', valueDisplay.id);
         }
-        control.setAttribute('aria-label', text.textContent);
-        const descriptions = (descriptionId ? descriptionId.split(' ') : []).map(id => document.getElementById(id));
-        if (descriptions.length) control.setAttribute('aria-describedby', descriptionId);
+        control.setAttribute('aria-label', name);
+        if (descriptionKey) control.setAttribute('aria-describedby', 'about-' + key);
         label.append(text, control);
         if (valueDisplay) label.append(valueDisplay);
-        const container = document.getElementById(containerId);
-        container.append(label);
-        container.append(...descriptions);
+        document.getElementById(containerId).append(label);
         return { key, type, label, control, valueDisplay };
     }
 
@@ -69,15 +74,14 @@
         const fallback = { settingsSaved: 'Saved', settingsReset: 'Settings reset',
             settingsSaveFailed: 'Not saved', settingsLoadFailed: 'Settings unavailable',
             settingsResetFailed: 'Settings were not reset' };
-        document.getElementById('save-status').textContent = message(key, fallback[key] || '');
+        const node = document.getElementById('save-status'), text = message(key, fallback[key] || '');
+        if (node.textContent !== text) node.textContent = text;
     }
 
-    // ---- Whether images can be loaded now. This reads the record of the shared budget and asks the page of the active tab. It writes nothing
-    // and never asks the Worker, so an open popup costs no request.
+    // ---- One sentence when images can not come for a longer time. This reads the record of the shared budget and asks the page of the
+    // active tab. It writes nothing and never asks the Worker, so an open popup costs no request. Ordinary waits are not told.
     const BUDGET_RECORD = 'cq44ImageBudget', PAGE_QUESTION = 'liveflow-image-state-v1';
-    // New icons end at the first number of requests or bytes of an hour. The words change back only when there is clear room again.
-    const FULL = [10260, 50266112], ROOM = [9720, 47185920];
-    let full = false, statusTurn = 0;
+    let statusTurn = 0;
 
     async function pageFails() {
         try {
@@ -88,33 +92,16 @@
             return false; // No page of ours in this tab.
         }
     }
-    function describeImages(record, fails) {
-        if (fails) return ['imagesBlocked'];
-        const at = Date.now(), minute = Math.floor(at / 60000);
-        if (record === undefined) return ['imagesOn'];
-        if (record?.v !== 1 || !Array.isArray(record.m)) return ['imagesBlocked'];
-        if (record.until > at) return ['imagesResting', Math.min(32, Math.ceil((record.until - at) / 60000))];
-        const rows = record.m.filter(row => row?.[0] >= minute - 60), sum = i => rows.reduce((n, row) => n + (Number(row[i]) || 0), 0);
-        const limit = full ? ROOM : FULL;
-        full = sum(1) >= limit[0] || sum(2) >= limit[1];
-        return [full ? 'imagesFull' : 'imagesOn'];
-    }
-    async function showImageStatus(loaded) {
+    const unavailable = record => record !== undefined && (record?.v !== 1 || !Array.isArray(record.m) || record.until > Date.now());
+    async function showImageStatus() {
         const turn = ++statusTurn;
-        let state;
-        if (!loaded) state = ['imagesUnavailable'];
-        else if (confirmed.showImages !== true) state = ['imagesOff'];
-        else {
-            try {
-                const got = await storageArea.get(BUDGET_RECORD);
-                state = describeImages(got?.[BUDGET_RECORD], await pageFails());
-            } catch {
-                state = ['imagesUnavailable'];
-            }
-        }
+        let away = false;
+        try {
+            const got = await storageArea.get(BUDGET_RECORD);
+            away = unavailable(got?.[BUDGET_RECORD]) || await pageFails();
+        } catch { /* The words about the settings already tell that the storage does not answer. */ }
         if (turn !== statusTurn) return;
-        const [name, value] = state, node = document.getElementById('image-status');
-        const text = message(name, name, value);
+        const node = document.getElementById('image-status'), text = away ? message('imagesUnavailable', 'Images are not available now.') : '';
         // Written only when it changes: the words are read out.
         if (node.textContent !== text) node.textContent = text;
     }
@@ -132,11 +119,10 @@
         const confirmResetButton = document.getElementById('confirm-reset');
 
         function render() {
-            void showImageStatus(settingsLoaded);
             for (const {key, type, label, control, valueDisplay} of controls) {
                 const manualHidden = key === 'fontScalePercent' && confirmed.fontSizeMode !== 'manual';
                 label.hidden = manualHidden;
-                control.disabled = manualHidden || core.CAPABILITIES[key] !== true || key === 'showImages' && !settingsLoaded;
+                control.disabled = manualHidden || core.CAPABILITIES[key] !== true || !settingsLoaded;
                 if (key === 'specialPresentationMode') control.checked = confirmed[key] === core.SPECIAL_PRESENTATION.CARD;
                 else if (type === 'checkbox') control.checked = confirmed[key] === true;
                 else control.value = String(confirmed[key]);
@@ -175,26 +161,28 @@
             resetConfirmation.hidden = !open;
             resetConfirmation.setAttribute('aria-hidden', String(!open));
             resetButton.setAttribute('aria-expanded', String(open));
-            if (open) cancelResetButton.focus();
+            if (open) { showStatus(''); cancelResetButton.focus(); }
             else resetButton.focus();
         }
 
         async function load() {
             const revision = operationRevision, loaded = await core.getStoredSettings(storageArea);
             if (revision !== operationRevision || pendingWrites) return;
+            const before = settingsLoaded;
             settingsLoaded = core.getSettingsOperationStatus(loaded).status === 'LOADED';
-            if (settingsLoaded) confirmed = loaded;
+            if (settingsLoaded) { confirmed = loaded; if (!before) showStatus(''); }
             else showStatus('settingsLoadFailed');
             render();
         }
         await load();
+        void showImageStatus();
         // Another window may change the same settings while this one is open.
         try {
             globalThis.chrome.storage.onChanged.addListener((changes, area) => {
-                if (area === 'local' && !pendingWrites && (changes[core.STORAGE_KEY] || changes[core.EARLIER_IMAGES_OFF_KEY])) void load();
+                if (area === 'local' && !pendingWrites && changes[core.STORAGE_KEY]) void load();
             });
         } catch { /* The values are then read when the popup opens. */ }
-        setInterval(() => void showImageStatus(settingsLoaded), 2000);
+        setInterval(() => { void showImageStatus(); if (!settingsLoaded && !pendingWrites) void load(); }, 2000);
         controls.forEach(({control}) => control.addEventListener('change', handleChange));
         resetButton.disabled = false;
         resetButton.addEventListener('click', () => setResetConfirmationOpen(true));

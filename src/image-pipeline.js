@@ -4,7 +4,7 @@ const { classifyImageUrl } = require('./image-url-gate.js');
 const { getImageCandidate } = require('./image-candidate.js');
 const { createImageHelper, limits } = require('./image-helper.js');
 const { createImagePermits } = require('./image-permit.js');
-const { STORAGE_KEY, EARLIER_IMAGES_OFF_KEY, imagesEnabled } = require('./settings-core.js');
+const { STORAGE_KEY, normalizeSettings } = require('./settings-core.js');
 
 // Only a form that the parser is known to select may be requested. The gate also knows forms without that evidence.
 const qualifiedForms = Object.freeze({
@@ -24,7 +24,7 @@ const retention = Object.freeze({ CUSTOM_EMOJI: Object.freeze({ resources: 700, 
 const bounds = Object.freeze({ ahead: 24, hold: 3000, waiting: 256, queue: 64, wait: 1200, waitIcon: 2400, next: 2, late: 1200, failed: 2000, tries: 3, again: Object.freeze([60000, 600000]), fade: 160 });
 const settingFor = { AVATAR: 'showAvatars', CUSTOM_EMOJI: 'emojiImages' };
 const qualified = (kind, url) => qualifiedForms[kind].includes(classifyImageUrl(kind, url));
-// One per Document. Images are on unless the user turned them off. Each request needs a comment of a current owner, every check of the
+// One per Document. Member emoji always come as pictures, icons unless the user turned them off. Each request needs a comment of a current owner, every check of the
 // modules before it, and a grant of the budget that all tabs share. `status` gets one fixed word when images rest or cannot come.
 function createImagePipeline({ realm, document, api, status = () => {}, target = () => null }) {
     const offers = new WeakMap();
@@ -43,10 +43,10 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     const decoded = { AVATAR: 0, CUSTOM_EMOJI: 0 };
     // Whether the main video plays now, as the renderer sees it. Only a candidate asks; it can stop a request, never allow one.
     let playing = () => false;
-    // IDLE: off, or the switch is not known yet. ARMED: on. CLOSED: the page is done.
+    // ARMED: images may be asked for. CLOSED: the page is done.
     let state = 'IDLE', helper = null;
-    // The user's switch, read from the extension storage. Unknown counts as off.
-    let off = true, offKnown = false;
+    // The user's switch for icons, read from the extension storage. Unknown counts as off: an icon the user does not want is never asked for.
+    let icons = false, iconsKnown = false;
     // How the renderer lists the waiting comments, from the last comment drawn.
     let head = null, headTimer = null;
     let scope = null, place = null, waiting = 0;
@@ -55,37 +55,33 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     const now = () => Math.floor(realm.performance.now());
     const later = (callback, delay) => realm.setTimeout(callback, delay);
     const cancel = timer => realm.clearTimeout(timer);
-    // ---- The switch. The answer is the user's: a stored choice, or the switch of an earlier version. Until it is read, images are off.
-    let stored, earlier;
-    function decide() {
-        off = !imagesEnabled(stored, earlier);
-        offKnown = true;
-        if (off) close(); else arm();
+    // ---- The switch for icons. Off takes back every icon that has not come yet; emoji and what is already drawn go on.
+    function decide(stored) {
+        icons = normalizeSettings(stored).showAvatars;
+        iconsKnown = true;
+        if (icons || !live()) return;
+        for (const image of [...store.values()]) {
+            if (image.kind !== AVATAR) continue;
+            if (image.state === 'QUEUED') unqueue(image, 'ENDED');
+            // A request on its way ends in the usual way: it is reported, and its charge stays.
+            else if (image.state === 'LOADING') image.handle?.invalidate();
+        }
     }
     function onStorage(changes, area) {
-        if (area !== 'local' || !changes) return;
-        const mine = Object.hasOwn(changes, STORAGE_KEY), old = Object.hasOwn(changes, EARLIER_IMAGES_OFF_KEY);
-        if (!mine && !old) return;
-        if (mine) stored = changes[STORAGE_KEY].newValue;
-        if (old) earlier = changes[EARLIER_IMAGES_OFF_KEY].newValue;
-        // A change that comes before the first read is part of what that read finds.
-        if (offKnown) decide(); else read();
+        if (area === 'local' && changes && Object.hasOwn(changes, STORAGE_KEY)) decide(changes[STORAGE_KEY].newValue);
     }
-    let reads = 0;
     function read() {
-        const turn = ++reads;
         try {
-            api.storage.local.get([STORAGE_KEY, EARLIER_IMAGES_OFF_KEY]).then(got => {
-                if (turn !== reads || offKnown || state === 'CLOSED') return;
-                stored = got?.[STORAGE_KEY]; earlier = got?.[EARLIER_IMAGES_OFF_KEY];
-                decide();
-            }, () => { /* Unknown stays off. */ });
+            // A change that came first is newer than this read.
+            api.storage.local.get([STORAGE_KEY]).then(got => { if (!iconsKnown && state !== 'CLOSED') decide(got?.[STORAGE_KEY]); }, () => { /* Unknown stays off. */ });
         } catch { /* Unknown stays off. */ }
     }
+    // Whether the settings want a picture of this kind now.
+    const allowed = (kind, settings) => settings?.[settingFor[kind]] === true && (kind !== AVATAR || icons);
     try { api.storage.onChanged.addListener(onStorage); } catch { /* A later change is then seen by the next page. */ }
-    // On. This alone asks for nothing.
+    // This alone asks for nothing.
     function arm() {
-        if (state !== 'IDLE' || !offKnown || off || realm.document !== document) return;
+        if (state !== 'IDLE' || realm.document !== document) return;
         state = 'ARMED';
         helper ??= createHelper();
         try { document.addEventListener?.('visibilitychange', onHidden); listening = true; } catch { /* Each use still checks the page. */ }
@@ -102,6 +98,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             sender?.id !== api.runtime.id || sender.tab || sender.url !== api.runtime.getURL('popup/popup.html')) return;
         answer({ state: live() && permits.failing() ? 'FAILING' : 'OK' });
     }
+    arm();
     read();
     try { api.runtime.onMessage.addListener(onAsk); } catch { /* The popup then shows the record alone. */ }
 
@@ -111,14 +108,6 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         try { document.removeEventListener?.('visibilitychange', onHidden); } catch { /* Already closed. */ }
     }
     const live = () => state === 'ARMED';
-    // The user's switch to off, or the end of the page. Spent budget does not come back by it.
-    function close() {
-        if (state !== 'ARMED') return;
-        state = 'IDLE';
-        lose();
-        unlisten();
-        permits.close();
-    }
     const rect = node => node.getBoundingClientRect();
     // Picture memory, from the arrival to the release of the image.
     function hold(image) {
@@ -141,12 +130,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             // A request on its way goes on. One that has not begun waits for playback.
             return state === 'ARMED' && realm.document === document && document.hidden !== true && slot.image?.scope === scope &&
                 place !== null && target() === place && (slot.image.state === 'LOADING' || now() <= slot.until && playsNow()) &&
-                slot.settings?.[settingFor[slot.kind]] === true && qualified(slot.kind, getImageCandidate(slot.source, slot.kind));
+                allowed(slot.kind, slot.settings) && qualified(slot.kind, getImageCandidate(slot.source, slot.kind));
         }
         const { comment, kind } = slot, facts = comment.facts();
         return state === 'ARMED' && !comment.ended && realm.document === document && document.hidden !== true &&
             comment.attempt.record === comment.record && comment.attempt.scope === scope && !!comment.attempt.association?.pendingOwner &&
-            facts.current === true && facts.active === true && facts.launchConfirmed === true && facts.settings?.[settingFor[kind]] === true &&
+            facts.current === true && facts.active === true && facts.launchConfirmed === true && allowed(kind, facts.settings) &&
             qualified(kind, getImageCandidate(slot.source, kind));
     }
     function inspect(image, kind) {
@@ -278,8 +267,8 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     function prefetch({ message, normalized, settings }, rank) {
         if (!message || !normalized || normalized.messageType) return;
         const wants = [];
-        if (settings?.emojiImages === true) for (const run of normalized.messageRuns ?? []) if (run?.isCustomEmoji === true) wants.push([EMOJI, run]);
-        if (settings?.showAvatars === true) wants.push([AVATAR, normalized]);
+        if (allowed(EMOJI, settings)) for (const run of normalized.messageRuns ?? []) if (run?.isCustomEmoji === true) wants.push([EMOJI, run]);
+        if (allowed(AVATAR, settings)) wants.push([AVATAR, normalized]);
         let mine = ahead.get(message);
         const seen = new Set();
         for (const [kind, source] of wants) {
@@ -539,7 +528,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             // Images of the video before are of no use here, but a place still gets its final structure.
             const here = place === null || target() === place;
             const fit = new Set(), framed = new Set();
-            for (const run of settings?.emojiImages === true ? normalized.messageRuns ?? [] : []) {
+            for (const run of allowed(EMOJI, settings) ? normalized.messageRuns ?? [] : []) {
                 const url = run?.isCustomEmoji === true ? getImageCandidate(run, EMOJI) : null;
                 if (url === null || !qualified(EMOJI, url)) continue;
                 framed.add(url);
@@ -549,7 +538,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
                 if (known === 'READY' || known === 'QUEUED' || known === 'LOADING' || !known && refusal(EMOJI, keyOf(EMOJI, url)) === '') fit.add(url);
             }
             let reason = here ? 'DENIED' : 'NOT_CURRENT';
-            const photo = here && settings?.showAvatars === true ? getImageCandidate(normalized, AVATAR) : null;
+            const photo = here && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
             if (photo !== null && qualified(AVATAR, photo)) reason = store.has(keyOf(AVATAR, photo)) ? '' : refusal(AVATAR, keyOf(AVATAR, photo));
             chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, compact: run => run.isCustomEmoji === true && fit.has(run.url),
                 framed: run => run.isCustomEmoji === true && framed.has(run.url) });
@@ -566,7 +555,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact });
         }
         const list = [...comment.slots];
-        if (message.authorPhoto && settings?.showAvatars === true) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
+        if (message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
         if (comment.avatar) comment.slots.push(comment.avatar);
         if (!list.length) return;
         const facing = target();

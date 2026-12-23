@@ -23,15 +23,6 @@
   "appearanceSection": {
     "message": "文字・外観"
   },
-  "nativeChatSection": {
-    "message": "YouTubeチャット欄"
-  },
-  "showImages": {
-    "message": "画像を表示"
-  },
-  "imagesDescription": {
-    "message": "コメントのアイコンと絵文字を画像で表示します。通信量を抑えるため、全タブ合計で1分240件・1時間10,800件・1時間48MBまでです。画像は保存しません。"
-  },
   "showAvatars": {
     "message": "アイコン表示"
   },
@@ -63,7 +54,7 @@
     "message": "キャンセル"
   },
   "confirmReset": {
-    "message": "リセット"
+    "message": "初期化する"
   },
   "settingsSaved": {
     "message": "保存しました"
@@ -81,13 +72,13 @@
     "message": "コメントの色分け"
   },
   "roleColorsDescription": {
-    "message": "メンバー・モデレーター・配信者を色分けします"
+    "message": "メンバー・モデレーター・配信者を色分けします。"
   },
   "specialPresentationMode": {
     "message": "スパチャのカード表示"
   },
   "specialCardsDescription": {
-    "message": "Super Chat・Super Stickerに適用します"
+    "message": "Super ChatとSuper Stickerに適用します。"
   },
   "manual": {
     "message": "手動"
@@ -152,28 +143,13 @@
   "reloadPage": {
     "message": "再読み込みする"
   },
-  "imagesOn": {
-    "message": "ON：画像を表示します。"
-  },
-  "imagesOff": {
-    "message": "OFF：画像は取得しません。"
-  },
-  "imagesFull": {
-    "message": "ON（通信上限）：1時間の上限に近いため、新しい画像を控えています。枠が空くと再開します。"
-  },
-  "imagesResting": {
-    "message": "ON（待機中）：配信元が応答しないため、画像を約$MINUTES$分休止しています。文字は流れます。",
-    "placeholders": {
-      "minutes": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
-  },
   "imagesUnavailable": {
-    "message": "利用不可：画像の状態を確認できません。"
+    "message": "現在、画像を取得できません。文字の弾幕は流れ続けます。"
   },
-  "imagesBlocked": {
-    "message": "ON（取得不可）：画像を取得できません。自動で再確認します。文字は流れます。"
+  "otherSection": {
+    "message": "その他"
+  },
+  "showAvatarsDescription": {
+    "message": "コメントに投稿者のアイコンを表示します。"
   }
 }

@@ -1,7 +1,5 @@
 (function (global) {
     const STORAGE_KEY = 'liveflowSettingsV1';
-    // The switch of an earlier version. It is only read: a stored OFF counts until the user chooses again.
-    const EARLIER_IMAGES_OFF_KEY = 'cq43ImagesOff';
     const SETTINGS_VERSION = 1;
     const SPECIAL_PRESENTATION = Object.freeze({ CARD: 'SPECIAL_CARD', NORMAL: 'NORMAL_APPEARANCE' });
     const DEFAULT_SETTINGS = Object.freeze({
@@ -15,7 +13,6 @@
         showSuperChat: true,
         showSuperSticker: true,
         showMembership: true,
-        showImages: true,
         showAvatars: true,
         showUsernames: false,
         roleColorsEnabled: true,
@@ -33,7 +30,6 @@
     });
     const CAPABILITIES = Object.freeze({
         displayEnabled: true,
-        showImages: true,
         showAvatars: true,
         showUsernames: true,
         roleColorsEnabled: true,
@@ -50,7 +46,7 @@
     ]);
     const BOOLEAN_KEYS = Object.freeze([
         'displayEnabled', 'showGuest', 'showMember', 'showModerator', 'showOwner', 'showYou',
-        'showSuperChat', 'showSuperSticker', 'showMembership', 'showImages', 'showAvatars',
+        'showSuperChat', 'showSuperSticker', 'showMembership', 'showAvatars',
         'showPinnedComments', 'emojiImages', 'adaptiveDensity', 'avoidSubtitles', 'showUsernames', 'roleColorsEnabled',
         'autoEnableLiveFlowWhenNativeChatClosed', 'autoOpenNativeChatWhenLiveFlowDisabled'
     ]);
@@ -91,7 +87,6 @@
         return Object.freeze({
             schemaVersion: SETTINGS_VERSION,
             displayEnabled: normalized.displayEnabled,
-            showImages: normalized.showImages,
             showAvatars: normalized.showAvatars,
             showUsernames: normalized.showUsernames,
             roleColorsEnabled: normalized.roleColorsEnabled,
@@ -105,12 +100,6 @@
             autoEnableLiveFlowWhenNativeChatClosed: normalized.autoEnableLiveFlowWhenNativeChatClosed,
             autoOpenNativeChatWhenLiveFlowDisabled: normalized.autoOpenNativeChatWhenLiveFlowDisabled
         });
-    }
-
-    // Whether images may be shown and asked for: the stored choice, else the switch of the earlier version, else on.
-    function imagesEnabled(stored, earlierOff) {
-        const choice = rawObject(stored).showImages;
-        return typeof choice === 'boolean' ? choice : earlierOff !== true;
     }
 
     // Keep persistence outcomes out of both storage and the runtime SettingsSnapshot.
@@ -132,22 +121,18 @@
         if (!storageArea || typeof storageArea.get !== 'function') return Promise.resolve({ ok: false, status: 'UNAVAILABLE' });
         return new Promise(resolve => {
             try {
-                storageArea.get([STORAGE_KEY, EARLIER_IMAGES_OFF_KEY], result => {
+                storageArea.get([STORAGE_KEY], result => {
                     try {
                         if (global.chrome?.runtime?.lastError) return resolve({ ok: false, status: 'READ_FAILED' });
-                        resolve({ ok: true, raw: rawObject(result?.[STORAGE_KEY]), earlierOff: result?.[EARLIER_IMAGES_OFF_KEY], status: 'LOADED' });
+                        resolve({ ok: true, raw: rawObject(result?.[STORAGE_KEY]), status: 'LOADED' });
                     } catch { resolve({ ok: false, status: 'READ_FAILED' }); }
                 });
             } catch { resolve({ ok: false, status: 'READ_FAILED' }); }
         });
     }
-    // The settings as the user sees them: without a stored choice the switch of the earlier version decides about images.
-    function effective({ raw, earlierOff }) {
-        return { ...normalizeSettings(raw), showImages: imagesEnabled(raw, earlierOff) };
-    }
     async function getStoredSettings(storageArea) {
         const result = await readRawSettings(storageArea);
-        return operationResult(effective(result), result.status);
+        return operationResult(normalizeSettings(result.raw), result.status);
     }
     function ownedPatch(value) {
         const source = rawObject(value), patch = {};
@@ -165,12 +150,10 @@
             // must not overwrite storage when its freshest value could not be read.
             const latest = reset ? { ok: true, raw: {} } : await readRawSettings(storageArea);
             if (!latest.ok) return operationResult(safe, latest.status);
-            const normalized = effective({ raw: { ...latest.raw, ...patch }, earlierOff: latest.earlierOff });
+            const normalized = normalizeSettings({ ...latest.raw, ...patch });
             const version = Number.isSafeInteger(latest.raw.version) && latest.raw.version > SETTINGS_VERSION
                 ? latest.raw.version : SETTINGS_VERSION;
             const stored = reset ? { ...DEFAULT_SETTINGS } : { ...latest.raw, ...normalized, version };
-            // Images are written only when they were chosen. Another setting must not hide the switch of the earlier version.
-            if (!reset && !Object.hasOwn(patch, 'showImages') && typeof latest.raw.showImages !== 'boolean') delete stored.showImages;
             return new Promise(resolve => {
                 try {
                     storageArea.set({ [STORAGE_KEY]: stored }, () => {
@@ -201,13 +184,11 @@
 
     const api = {
         STORAGE_KEY,
-        EARLIER_IMAGES_OFF_KEY,
         SETTINGS_VERSION,
         DEFAULT_SETTINGS,
         SPECIAL_PRESENTATION,
         CAPABILITIES,
         normalizeSettings,
-        imagesEnabled,
         createSettingsSnapshot,
         getStoredSettings,
         getSettingsOperationStatus,

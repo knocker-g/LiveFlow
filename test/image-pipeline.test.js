@@ -7,24 +7,39 @@ async function start(options) { const w = page(options); await settle(); return 
 // A Worker that has just started grants nothing for a second: it cannot know what was granted right before.
 async function warm(options) { const w = await start(options); const x = w.launch(parse([90])); await w.go(3000); x.end(); w.requests.length = 0; return w; }
 
-test('OFF, OFF of the earlier version, and an unreadable switch ask for nothing at all', async () => {
-    for (const options of [{ stored: { showImages: false } }, { earlierOff: true }, { stored: { showImages: false }, earlierOff: false }, { unreadable: true }]) {
-        const w = await start(options);
-        w.ahead([parse([3])]);
-        const x = w.launch(parse(['x ', 1], { author: av(1) }));
-        await w.go(5000);
-        assert.deepEqual([w.requests.length, w.claimPorts, w.timers.size, x.images(), x.avatar, x.compact], [0, 0, 0, 0, false, 0]);
-        assert.equal(x.read(), 'x :e1:');
+const kinds = w => w.requests.map(r => r.url.includes('yt4') ? 'icon' : 'emoji');
+
+test('emoji and icons come as pictures by default, and switches of earlier versions change nothing', async () => {
+    for (const stored of [undefined, { opacityPercent: 50 }, { showImages: false }, { showAvatars: true, showImages: false }]) {
+        const w = await warm({ stored }), x = w.launch(parse(['x ', 1], { author: av(1) }));
+        await w.go(500);
+        assert.equal(x.images(), 2);
+        assert.deepEqual(kinds(w).sort(), ['emoji', 'icon']);
     }
 });
 
-test('images are on by default; a choice of ON wins over OFF of the earlier version', async () => {
-    for (const options of [{}, { stored: { opacityPercent: 50 } }, { stored: { showImages: true }, earlierOff: true }]) {
-        const w = await warm(options), x = w.launch(parse(['x ', 1], { author: av(1) }));
-        await w.go(500);
-        assert.equal(x.images(), 2);
-        assert.equal(w.requests.length, 2);
-    }
+test('with icons off, emoji still come and an icon is neither asked for nor given a place', async () => {
+    const off = { showAvatars: false };
+    const w = await warm({ stored: off, settings: { showAvatars: false, emojiImages: true } });
+    w.ahead([parse([3], { author: av(3) })]); await w.go(500);
+    const x = w.launch(parse(['x ', 1], { author: av(1) }));
+    await w.go(3000);
+    assert.deepEqual([x.avatar, x.images(), x.node.childNodes.length], [false, 1, 1]);
+    assert.deepEqual(kinds(w), ['emoji', 'emoji']);
+});
+
+test('a switch that is not read, or not read yet, holds icons back and lets emoji come', async () => {
+    // The renderer falls back to its defaults then. The switch of the user still counts here.
+    const w = await warm({ unreadable: true }), x = w.launch(parse(['x ', 1], { author: av(1) }));
+    await w.go(3000);
+    assert.deepEqual([x.avatar, x.images()], [false, 1]);
+    assert.deepEqual(kinds(w), ['emoji']);
+    w.unreadable = false; w.icons(true);
+    const y = w.launch(parse(['y'], { author: av(2) })); await w.go(3000);
+    assert.equal(y.images(), 1);
+    const early = page({ direct: true, stored: { showAvatars: false } });
+    early.launch(parse(['x ', 1], { author: av(1) })); await settle();
+    assert.deepEqual(kinds(early), ['emoji']);
 });
 
 test('a request carries no credentials, no referrer, no redirect and only an exact known address', async () => {
@@ -42,39 +57,42 @@ test('a request carries no credentials, no referrer, no redirect and only an exa
     assert.equal(w.requests.length, before);
 });
 
-test('turning images off ends requests and pictures now; turning them on again gives no budget back', async () => {
+test('turning icons off takes back waiting icons and ends one on its way; emoji go on and no budget comes back', async () => {
     let open;
     const w = await warm(); w.hold = new Promise(resolve => { open = resolve; });
-    const x = w.launch(parse([1]));
+    const x = w.launch(parse([1], { author: av(1) }));
+    w.ahead([parse(['later'], { author: av(2) }), parse(['later'], { author: av(3) })]);
     await w.go(200);
-    assert.equal(w.requests.length, 1);
-    w.switch(false);
-    assert.equal(w.requests[0].init.signal.aborted, true);
-    open(); w.hold = null; await settle();
-    assert.equal(x.images(), 0);
-    w.launch(parse([2])); w.ahead([parse([3])]); await w.go(4000);
-    assert.equal(w.requests.length, 1);
-    const spent = () => w.ext.local.get('cq44ImageBudget').m.reduce((n, row) => n + row[1], 0);
-    await w.go(6000);
-    assert.ok(spent() >= 1);
-    w.switch(true); await settle();
-    const y = w.launch(parse([4])); await w.go(500);
-    assert.equal(y.images(), 1);
-    await w.go(6000);
-    assert.ok(spent() >= 2);
+    assert.deepEqual(kinds(w).sort(), ['emoji', 'icon']);
+    w.icons(false);
+    const by = kind => w.requests.filter((r, i) => kinds(w)[i] === kind);
+    assert.equal(by('icon')[0].init.signal.aborted, true);
+    assert.equal(by('emoji')[0].init.signal.aborted, false);
+    open(); w.hold = null; await settle(); await w.go(500);
+    assert.equal(x.images(), 1, 'the emoji of the same comment is there');
+    const y = w.launch(parse([4], { author: av(4) })); await w.go(8000);
+    assert.deepEqual([y.avatar, y.images()], [false, 1]);
+    assert.equal(by('icon').length, 1);
+    const spent = () => w.ext.local.get('cq44ImageBudget').m.reduce((n, row) => n + row[1], 0), before = spent();
+    assert.ok(before >= 4);
+    w.icons(true); await settle();
+    const z = w.launch(parse(['z'], { author: av(5) })); await w.go(8000);
+    assert.equal(z.images(), 1);
+    assert.equal(by('icon').length, 2, 'only comments from now on ask again');
+    assert.ok(spent() > before);
 });
 
-test('a change of another setting, or of the old switch once a choice is stored, does not touch running images', async () => {
-    const w = await start({ direct: true, stored: { showImages: true } }), x = w.launch(parse([1]));
-    await settle();
-    w.earlier(true);
-    assert.equal(x.images(), 1);
-    const v = await start({ direct: true }), y = v.launch(parse([1]));
-    await settle();
-    v.earlier(true);
-    v.launch(parse([2])); await settle();
-    assert.equal(v.requests.length, 1);
-    y.end();
+test('another setting does not touch running images, and the switch reaches every tab', async () => {
+    const w = page({ latency: 50 }), v = page({ ext: w.ext, latency: 50, tab: 2 }); await settle();
+    const both = async ms => { for (let t = 0; t < ms; t += 10) { await w.go(10); await v.go(10); } };
+    await both(1500);
+    const x = w.launch(parse([1], { author: av(1) })), y = v.launch(parse([2], { author: av(2) })); await both(1500);
+    assert.deepEqual([x.images(), y.images()], [2, 2]);
+    for (const one of [w, v]) one.icons(false);
+    assert.deepEqual([x.images(), y.images()], [2, 2], 'what is drawn stays');
+    w.requests.length = v.requests.length = 0;
+    w.launch(parse([3], { author: av(3) })); v.launch(parse([4], { author: av(4) })); await both(1500);
+    assert.deepEqual([kinds(w), kinds(v)], [['emoji'], ['emoji']]);
 });
 
 test('one request serves every use of the same image, and its address is released once', async () => {

@@ -3,7 +3,7 @@
 // the Worker, on a model of storage.local, of the extension lock and of the ports.
 const a=require('node:assert/strict'),{png,jpeg}=require('./images.js');
 const {installImageBudget}=require('../../src/image-budget.js');
-const PORT='liveflow-image-budget-v1',SETTINGS='liveflowSettingsV1',EARLIER='cq43ImagesOff';
+const PORT='liveflow-image-budget-v1',SETTINGS='liveflowSettingsV1';
 // The extension: one storage.local and one lock, shared by every page and Worker made from it. A new Worker keeps the storage.
 // The Worker lives on the clock and the timers of the page that made it.
 function extension({clock,later,cancel,skew=()=>0}){
@@ -53,8 +53,8 @@ function page(o={}){
    connect(o){if(o?.name!==PORT)throw Error('unexpected port');w.claimPorts++;if(w.noWorker)throw Error('none');
     // `direct`: every ask is granted in the same step, without the budget. For the checks of the engine alone.
     if(w.direct){let on=null,n=0;return {onMessage:{addListener:f=>{on=f}},onDisconnect:{addListener(){}},disconnect(){},postMessage(m){(w.told??=[]).push(m);if(m.kind==='ASK')on({kind:'GRANT',id:m.id,lease:++n,at:1e12+now,until:1e12+now+300,hour:0,bytes:0})}}}const [page,worker]=portPair();if(!w.dropClaim)ext.connect(worker);return page}},
-  storage:{local:{get:async k=>{if(w.unreadable)throw Error('x');const o={};if(w.earlierOff!==undefined)o[EARLIER]=w.earlierOff;if(w.stored!==undefined)o[SETTINGS]=w.stored;return o},set:async()=>{throw Error('the page writes nothing')}},onChanged:{addListener:f=>changes.add(f),removeListener:f=>changes.delete(f)}}};
- w.switch=on=>{w.stored={...w.stored,showImages:on};for(const f of [...changes])f({[SETTINGS]:{newValue:w.stored}},'local')};w.earlier=off=>{w.earlierOff=off;for(const f of [...changes])f({[EARLIER]:{newValue:off}},'local')};w.changeListeners=()=>changes.size;
+  storage:{local:{get:async k=>{if(w.unreadable)throw Error('x');const o={};if(w.stored!==undefined)o[SETTINGS]=w.stored;return o},set:async()=>{throw Error('the page writes nothing')}},onChanged:{addListener:f=>changes.add(f),removeListener:f=>changes.delete(f)}}};
+ w.icons=on=>{w.settings={...w.settings,showAvatars:on};w.stored={...w.stored,showAvatars:on};for(const f of [...changes])f({[SETTINGS]:{newValue:w.stored}},'local')};w.changeListeners=()=>changes.size;
  class U{static createObjectURL(b){const u='blob:'+(w.blobs.size+1);if(w.noUrl)throw Error('private');w.blobs.set(u,b.file);w.types.push(b.type);return u}static revokeObjectURL(u){a(!w.revoked.includes(u),'released twice');w.revoked.push(u)}}
  const realm={document:doc,crypto:globalThis.crypto,Date:{now:()=>1e12+now+(w.skew?.()??0)},performance:{now:()=>now+.4},AbortController,Blob:class extends Blob{constructor(p,o){super(p,o);this.file=Buffer.from(p[0])}},URL:U,getComputedStyle:()=>({display:'inline',visibility:'visible',opacity:'1',...w.style}),
   setTimeout:(f,d)=>{w.timers.set(++n,{f,at:now+d});return n},clearTimeout:i=>w.timers.delete(i),
@@ -64,7 +64,8 @@ function page(o={}){
  Object.assign(w,{doc,realm,images,now:()=>now,urls:()=>w.requests.map(r=>r.url),shown:()=>doc.root.all('img').length,
   send:m=>{let out;for(const f of w.listeners)f(m,{id:'x',url:'chrome-extension://x/popup/popup.html'},v=>{out=v});return out},
   move(ms){const end=now+ms;for(;;){const next=[...w.timers].filter(([,t])=>t.at<=end).sort((x,y)=>x[1].at-y[1].at||x[0]-y[0])[0];if(!next)break;w.timers.delete(next[0]);now=Math.max(now,next[1].at);next[1].f()}now=end},
-  async go(ms){const end=now+ms;for(;;){const next=[...w.timers].filter(([,t])=>t.at<=end).sort((x,y)=>x[1].at-y[1].at||x[0]-y[0])[0];if(!next)break;w.timers.delete(next[0]);now=Math.max(now,next[1].at);next[1].f();await settle(2)}now=end;await settle()},
+  // In small steps: an answer that is on its way arrives before the clock goes on.
+  async go(ms){const end=now+ms;for(;;){const next=[...w.timers].filter(([,t])=>t.at<=end).sort((x,y)=>x[1].at-y[1].at||x[0]-y[0])[0];const near=Math.min(end,now+100);if((next?.[1].at??Infinity)>near){if(near===end)break;now=near;await settle(3);continue}w.timers.delete(next[0]);now=Math.max(now,next[1].at);next[1].f();await settle(2)}now=end;await settle()},
   // The head of Pending, as the renderer hands it over: read only when the check runs.
   ahead(list,settings=w.settings){w.aheadReads=(w.aheadReads??0);images.ahead(()=>{w.aheadReads++;return list.map(m=>({message:m,normalized:overlay.normalizeDanmakuMessage(m),settings}))},()=>w.playing!==false)},
   // The same steps as the renderer: measure, draw with the same plan, offer, confirm.
