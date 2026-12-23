@@ -60,6 +60,45 @@ test('restarting never shows the circular arrow in the centre', async () => {
     assert.doesNotMatch(source.match(/const VIEW=[^]*?\}\);/)[0], /[⟳↻]/);
 });
 
+test('the sign for more is there exactly while there is something to open, and it does not change the words', async () => {
+    const v = await open(), words = v.state.childNodes[0], sign = v.state.childNodes[1];
+    const look = () => [v.bar.dataset.state, v.bar.dataset.opens, v.state.disabled];
+    assert.equal(sign.getAttribute('aria-hidden'), 'true');
+    assert.deepEqual(look(), ['wait', 'false', true]);
+    v.control.moving();
+    assert.deepEqual(look(), ['flow', 'false', true]);
+    v.reset.fire('click');
+    assert.deepEqual(look(), ['reset', 'false', true]);
+    v.timers.shift()();
+    for (const [key, state, opens] of [['ad', 'ad', true], ['pause', 'pause', false], ['media', 'wait', false], ['movingUnknown', 'unknown', true], ['movingStop', 'stop', true]]) {
+        v.ui.notice('video-a', key); await v.settle();
+        assert.deepEqual(look(), [state, String(opens), !opens], key);
+        assert.equal(v.state.textContent, words.textContent, 'the sign adds no text');
+        assert.equal(sign.childNodes.length, 0);
+    }
+    const css = v.document.getElementById('liveflow-management-bar-style').textContent;
+    assert.match(css, /\.liveflow-info \{ display: none; \}/);
+    assert.match(css, /\[data-opens="true"\] \.liveflow-info/);
+});
+
+test('the details open and close for the viewer alone, and tell assistive technology', async () => {
+    const v = await open();
+    v.ui.notice('video-a', 'ad'); await v.settle();
+    const detail = v.document.getElementById(v.state.getAttribute('aria-controls'));
+    assert.equal(detail.getAttribute('role'), 'status');
+    assert.equal(detail.textContent, v.text('movingAd'));
+    assert.equal(v.state.getAttribute('aria-expanded'), 'false');
+    v.state.fire('click', { isTrusted: false });
+    assert.equal(v.bar.dataset.detail, 'false');
+    v.state.fire('click');
+    assert.deepEqual([v.bar.dataset.detail, v.state.getAttribute('aria-expanded')], ['true', 'true']);
+    v.state.fire('click');
+    assert.deepEqual([v.bar.dataset.detail, v.state.getAttribute('aria-expanded')], ['false', 'false']);
+    v.state.fire('click');
+    v.ui.notice('video-a', 'media'); await v.settle();
+    assert.deepEqual([v.bar.dataset.detail, v.state.disabled], ['false', true], 'the end of the ad closes them');
+});
+
 test('every state has its own words, and events of the page itself cannot restart', async () => {
     const v = await open();
     for (const [key, shown] of [['ad', 'AD'], ['pause', 'Ⅱ'], ['media', '⋯ ' + v.text('shortWait')], ['movingUnknown', '―']]) {
@@ -120,5 +159,5 @@ test('OFF needs a click of the viewer, hides the state, keeps the choice and tou
     assert.equal(v.reset.disabled, true);
     assert.deepEqual(v.calls.display, [false]);
     assert.equal(v.store[settings.STORAGE_KEY].displayEnabled, false);
-    assert.equal(Object.hasOwn(v.store[settings.STORAGE_KEY], 'showImages'), false);
+    assert.equal(v.store[settings.STORAGE_KEY].showAvatars, true);
 });
