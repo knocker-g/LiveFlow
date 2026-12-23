@@ -3,7 +3,7 @@
 必要なものは Git と Node.js 24.12.0 だけです。`npm install` は不要です。
 
 ```
-git clone --branch integration/cq-45 <repository>
+git clone --branch integration/cq-45d-46a <repository>
 node tools/build-production.mjs <まだないフォルダー> inventory.json
 node tools/ci.mjs --integration
 ```
