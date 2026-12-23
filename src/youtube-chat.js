@@ -2356,7 +2356,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); }
     }
 
-    function handlePageHide() {
+    function handlePageHide(event) {
+        // The browser may keep the page and bring it back: then only what is on the screen goes.
+        if (event?.persisted === true) { setReadIndicatorState('idle'); cleanupOverlay(); return; }
         privateBridge.retire();
         clearNativeChatOpenAttempt();
         disconnectNativeChatObserver();

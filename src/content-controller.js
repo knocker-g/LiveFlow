@@ -228,8 +228,17 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
  for(const event of ['yt-navigate-start','yt-navigate-finish','yt-page-data-updated'])listen(realm,event,()=>{navigation.hint(event);sourceWake(event);});
  for(const type of ['loadeddata','canplay','playing','pause','seeking','seeked','ratechange','ended'])
    listen(document,type,event=>sourceWake(type,event));
- listen(realm,'visibilitychange',()=>sourceWake('visibilitychange'));
- realm.addEventListener('pagehide',dispose,{once:true});
+ // The browser may keep the page in memory and bring it back. Its connections do not come back, so they are lost like any
+ // other. That is said before the page counts as visible again: a tab that lost its connection while hidden can go on.
+ let kept=false;
+ listen(realm,'pagehide',event=>{if(event?.persisted===true)kept=true;else dispose();});
+ const back=()=>{
+  if(!kept)return;
+  kept=false;
+  for(const lost of new Set([current?.readChannel,channel]))lost?.closedWhileKept();
+ };
+ listen(realm,'visibilitychange',()=>{if(!document.hidden)back();sourceWake('visibilitychange');});
+ listen(realm,'pageshow',event=>{if(event?.persisted!==true)return;back();sourceWake('pageshow');});
  try{observer=new realm.MutationObserver(sourceWake);observer.observe(document.documentElement||document,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});}catch{}
  managementUI.schedule();
  const client=Object.freeze({wake,dispose,localState:()=>Object.freeze({stopped,mounted:!!current?.coordinator})});installations.set(document,client);wake();return client;
