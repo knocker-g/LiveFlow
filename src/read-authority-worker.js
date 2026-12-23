@@ -63,7 +63,9 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
 // ledger alone decides when a READ may start, and nothing here makes one start earlier or lets two run.
 // The tab in front that waited longest goes first. A tab whose turn it is gets a moment to answer; one that is paused,
 // closed or no longer due does not, and the next one goes. A hidden tab lets each waiting tab in front go once.
-const TURN_MS=250;
+// The ledger lets a tab read once before the shared delay is over, and then the delay starts again for everyone. While
+// another tab in front waits, that is left out unless it costs the others little.
+const TURN_MS=250,EARLY_COST_MS=5000;
 function createReadTurns(store,host,wakeAll) {
     const waiting=new Map();
     let asked=null,timer=null;
@@ -82,11 +84,13 @@ function createReadTurns(store,host,wakeAll) {
     }
     return {
         // True: another tab goes first and this one waits.
-        async yields(port,hidden) {
+        async yields(port,hidden,early) {
             if(!host)return false;
             const now=host.now(),own=waiting.get(port)??{since:now,hidden,passed:new WeakSet()};
             own.hidden=hidden;
-            if(!before(port,own)||await store.nextWakeDelay()!==0)return false;
+            if(!before(port,own))return false;
+            const left=await store.nextWakeDelay();
+            if(left!==0)return early&&left>0&&!(await store.delayAge()<=EARLY_COST_MS)&&!!before(port,own);
             for(let next;(next=before(port,own));) {
                 if(asked?.port!==next.port) {
                     asked={port:next.port,at:host.now()};
@@ -541,7 +545,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
       const retainedSettle=track&&exact&&recovery.invoking&&request.action==='SETTLE'&&request.retainTerminal===true;
       if(!retainedSettle||!recovery.settlement){
        const claim=request.action==='CLAIM',hidden=request.background===true;
-       yielded=claim&&await turns.yields(port,hidden);
+       yielded=claim&&await turns.yields(port,hidden,hasPredecessor);
        const completion=yielded?'NO_DEBIT':methods[request.action]();
        // Register before yielding so an adjacent READBACK sees this exact SETTLE.
        if(retainedSettle)recovery.settlement=completion;
@@ -773,4 +777,4 @@ function installPersistentDataWorker(api,{indexedDB,workerGlobal=globalThis}){
  })().catch(()=>{});
  return installDataWorker(api,async request=>{await known;return store.data(request);},store,{now,set:workerGlobal.setTimeout.bind(workerGlobal),clear:workerGlobal.clearTimeout.bind(workerGlobal)});
 }
-module.exports=Object.freeze({inspectSender, installPersistentDataWorker});
+module.exports=Object.freeze({inspectSender, createReadTurns, installPersistentDataWorker});
