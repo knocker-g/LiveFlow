@@ -1,6 +1,7 @@
 'use strict';
 // A made-up page, extension port, page-script answer and database for the read authority. Nothing here is recorded from a real service.
 const EXTENSION = 'abcdefghijklmnopabcdefghijklmnop';
+globalThis.IDBKeyRange ??= { bound: (from, to) => ({ from, to }) };
 const op = n => (0xa0000000 + n).toString(16).padStart(32, '5');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 // Signatures are made on other threads, so a condition is awaited rather than a number of turns.
@@ -32,15 +33,21 @@ function database() {
     } } };
     function begin(mode, options) {
         const asked = [], written = new Map(), tx = { durability: options?.durability, aborted: false, abort() { tx.aborted = true; },
-            objectStore: () => ({ get(key) { const r = { key }; asked.push(r); return r; }, put(value, key) { written.set(key, structuredClone(value)); } }) };
+            objectStore: () => ({ get(key) { const r = { key }; asked.push(r); return r; }, put(value, key) { written.set(key, structuredClone(value)); }, delete(key) { written.set(key, undefined); },
+                getAll(range) { const r = { range }; asked.push(r); return r; } }) };
         line.push(() => {
             while (asked.length && !tx.aborted) {
                 const r = asked.shift();
-                r.result = structuredClone(written.has(r.key) ? written.get(r.key) : disk.rows.get(r.key));
+                const now = new Map([...disk.rows, ...written]);
+                r.result = structuredClone(r.range ? [...now].filter(([key, value]) => value !== undefined && key >= r.range.from && key <= r.range.to).map(([, value]) => value) : now.get(r.key));
                 r.onsuccess?.();
             }
             if (tx.aborted) { tx.onabort?.(); return; }
-            for (const [key, value] of written) disk.rows.set(key, value);
+            if (db.broken?.(written)) { tx.onabort?.(); return; }
+            for (const [key, value] of written) {
+                const gone = typeof key === 'string' ? [key] : [...disk.rows.keys()].filter(k => k >= key.from && k <= key.to);
+                if (value === undefined) for (const k of gone) disk.rows.delete(k); else disk.rows.set(key, value);
+            }
             tx.oncomplete?.();
         });
         if (!busy) { busy = true; queueMicrotask(function next() { line.shift()(); if (line.length) queueMicrotask(next); else busy = false; }); }
@@ -50,7 +57,7 @@ function database() {
 }
 
 function world() {
-    const w = { now: 1000, timers: [], db: database(), scripts: 0, sent: [], ports: [], installs: [] };
+    const w = { now: 1000, timers: [], db: database(), scripts: 0, session: {}, sent: [], ports: [], installs: [] };
     let serial = 0, connect;
     const clock = { performance: { now: () => w.now }, setTimeout: (f, ms) => { w.timers.push({ id: ++serial, at: w.now + ms, f }); return serial; },
         clearTimeout: id => { w.timers = w.timers.filter(t => t.id !== id); } };
@@ -89,7 +96,8 @@ function world() {
     // A Worker start. The database stays; the memory and the time of the former one are gone.
     w.start = () => {
         const { installPersistentDataWorker } = require('../../src/read-authority-worker.js');
-        const api = { runtime: { id: EXTENSION, onConnect: { addListener: f => { connect = f; } } },
+        const area = { get: async key => structuredClone({ [key]: w.session[key] }), set: async change => { Object.assign(w.session, structuredClone(change)); } };
+        const api = { runtime: { id: EXTENSION, onConnect: { addListener: f => { connect = f; } } }, storage: { session: area },
             scripting: { async executeScript(request) { w.scripts++; return [{ frameId: 0, documentId: request.target.documentIds[0], result: w.answer(w.target) }]; } } };
         return installPersistentDataWorker(api, { indexedDB: w.db.indexedDB, workerGlobal: { ...clock, crypto: globalThis.crypto } });
     };
