@@ -4,6 +4,7 @@
         : global.LiveFlowSchedulerFoundations;
 
     const SEMANTIC_CLASSES = Object.freeze({ SPECIAL: 'SPECIAL', NORMAL: 'NORMAL' });
+    const privateQueues = new WeakMap();
 
     function clonePendingOwner(value) {
         if (!value || typeof value.document !== 'string' || value.document.length < 1 || value.document.length > 128 ||
@@ -26,7 +27,7 @@
             : SEMANTIC_CLASSES.NORMAL;
     }
 
-    function createPendingItem({ id, enqueuedAt, rendererType, payload, footprint } = {}) {
+    function createPendingItem({ id, enqueuedAt, rendererType, payload, footprint, releaseAt } = {}) {
         if ((typeof id !== 'string' && typeof id !== 'number') || !Number.isFinite(enqueuedAt) ||
             !footprint || typeof footprint !== 'object') return null;
         return Object.freeze({
@@ -36,6 +37,7 @@
             semanticClass: classifySemanticClass({ rendererType }),
             payload,
             pendingOwner: clonePendingOwner(payload?.pendingOwner),
+            ...(Number.isFinite(releaseAt) && releaseAt > enqueuedAt ? { releaseAt } : {}),
             footprint: Object.freeze({ ...footprint })
         });
     }
@@ -58,33 +60,44 @@
         });
     }
 
-    function createPendingQueue() {
+    function createPendingQueue(privateOptions = undefined) {
+        const itemObserver = privateQueues.get(privateOptions);
         const items = [];
         let successfulLaunchSequence = 0;
         let scanRotationCursor = 0;
         let selectionNonce = 0;
 
         function enqueue(item) {
+            if (itemObserver) itemObserver.assertMutable();
             if (!item || !Number.isFinite(item.enqueuedAt) || !SEMANTIC_CLASSES[item.semanticClass]) return false;
             items.push(item);
             return true;
         }
 
         function pruneStale(now, maxPendingAge) {
+            if (itemObserver) itemObserver.assertMutable();
             if (!Number.isFinite(now) || !Number.isFinite(maxPendingAge) || maxPendingAge < 0) return Object.freeze([]);
             const dropped = [];
-            while (items.length && now - items[0].enqueuedAt > maxPendingAge) dropped.push(items.shift());
+            while (items.length && now - items[0].enqueuedAt > maxPendingAge) {
+                dropped.push(items.shift());
+                if (itemObserver) itemObserver.deliverItem(dropped[dropped.length - 1], 'ITEM_REMOVED', 'PRUNE_STALE');
+            }
             return Object.freeze(dropped);
         }
 
         function enforceHardCount(maxPendingCount) {
+            if (itemObserver) itemObserver.assertMutable();
             if (!Number.isInteger(maxPendingCount) || maxPendingCount < 0) return Object.freeze([]);
             const dropped = [];
-            while (items.length > maxPendingCount) dropped.push(items.shift());
+            while (items.length > maxPendingCount) {
+                dropped.push(items.shift());
+                if (itemObserver) itemObserver.deliverItem(dropped[dropped.length - 1], 'ITEM_REMOVED', 'HARD_COUNT');
+            }
             return Object.freeze(dropped);
         }
 
         function relieveSaturation(maxDrops = 1) {
+            if (itemObserver) itemObserver.assertMutable();
             if (!Number.isInteger(maxDrops) || maxDrops <= 0) return Object.freeze([]);
             const dropped = [];
             while (dropped.length < maxDrops) {
@@ -94,18 +107,21 @@
                 if (index < 0) index = items.findIndex((item) => item.semanticClass === SEMANTIC_CLASSES.NORMAL);
                 if (index < 0) break;
                 dropped.push(items.splice(index, 1)[0]);
+                if (itemObserver) itemObserver.deliverItem(dropped[dropped.length - 1], 'ITEM_REMOVED', 'SATURATION');
             }
             return Object.freeze(dropped);
         }
 
-        function evaluate({ scanDepth, cohortMaximumItems, cohortMaximumSpan, isSafe, policy, onDiscard } = {}) {
+        function evaluate({ scanDepth, cohortMaximumItems, cohortMaximumSpan, isSafe, policy, onDiscard, now } = {}) {
+            if (itemObserver) itemObserver.assertMutable();
+            const due = items.some(item => item.releaseAt > now) ? items.filter(item => !(item.releaseAt > now)) : items;
             if (!Number.isInteger(scanDepth) || scanDepth <= 0 ||
                 !Number.isInteger(cohortMaximumItems) || cohortMaximumItems <= 0 ||
                 !Number.isFinite(cohortMaximumSpan) || cohortMaximumSpan < 0 ||
-                typeof isSafe !== 'function' || !policy || typeof policy.select !== 'function' || items.length === 0) return null;
+                typeof isSafe !== 'function' || !policy || typeof policy.select !== 'function' || due.length === 0) return null;
 
-            const traversed = foundations.rotatingModularStride(items.length, Math.min(scanDepth, 5), successfulLaunchSequence + scanRotationCursor);
-            const cohortIndexes = new Set(foundations.temporalCohort(items, {
+            const traversed = foundations.rotatingModularStride(due.length, Math.min(scanDepth, 5), successfulLaunchSequence + scanRotationCursor);
+            const cohortIndexes = new Set(foundations.temporalCohort(due, {
                 maximumItems: cohortMaximumItems,
                 maximumSpan: cohortMaximumSpan
             }).map(({ index }) => index));
@@ -114,7 +130,7 @@
             const inspected = new Set();
             function examine(index) {
                 inspected.add(index);
-                const item = items[index];
+                const item = due[index];
                 const verdict = isSafe(item);
                 if (verdict === true) safeCandidates.push(Object.freeze({ index, item, inTemporalCohort: cohortIndexes.has(index) }));
                 else if (verdict?.discard === true) structurallyDiscarded.push({ item,
@@ -128,7 +144,7 @@
                 // Queue removals remain deferred until both passes have finished.
                 for (const index of cohortIndexes) {
                     if (supplementaryCount >= 5 || inspected.size >= 10) break;
-                    if (inspected.has(index) || items[index].semanticClass !== SEMANTIC_CLASSES.SPECIAL) continue;
+                    if (inspected.has(index) || due[index].semanticClass !== SEMANTIC_CLASSES.SPECIAL) continue;
                     supplementaryCount += 1;
                     examine(index);
                     if (safeCandidates.some((candidate) => candidate.index === index)) break;
@@ -138,7 +154,10 @@
                 const reasons = new Map();
                 for (const { item, reason } of structurallyDiscarded) {
                     const index = items.indexOf(item);
-                    if (index >= 0) { items.splice(index, 1); reasons.set(reason, (reasons.get(reason) || 0) + 1); }
+                    if (index >= 0) {
+                        items.splice(index, 1); reasons.set(reason, (reasons.get(reason) || 0) + 1);
+                        if (itemObserver) itemObserver.deliverItem(item, 'ITEM_REMOVED', 'STRUCTURAL', null, reason);
+                    }
                 }
                 // Publish actual terminal removals only after queue ownership has changed.
                 if (typeof onDiscard === 'function') for (const [reason, count] of reasons) {
@@ -162,16 +181,19 @@
         }
 
         function confirmSuccessfulLaunch(token) {
+            if (itemObserver) itemObserver.assertMutable();
             if (!token || token.sequence !== successfulLaunchSequence || token.nonce !== selectionNonce) return false;
             const index = items.indexOf(token.item);
             if (index < 0) return false;
-            items.splice(index, 1);
+            const removed = items.splice(index, 1);
             successfulLaunchSequence += 1;
             scanRotationCursor = 0;
+            if (itemObserver) itemObserver.deliverItem(removed[0], 'ITEM_REMOVED', 'CONFIRMED_LAUNCH', token);
             return true;
         }
 
         function removePendingOwner(binding) {
+            if (itemObserver) itemObserver.assertMutable();
             const owner = clonePendingOwner(binding);
             if (!owner || items.some(item => !item.pendingOwner)) {
                 return Object.freeze({ status: 'NOT_APPLIED_UNKNOWN', removed: Object.freeze([]) });
@@ -184,6 +206,7 @@
                 // Invalidate every outstanding selection; survivor order and launch credit remain unchanged.
                 selectionNonce += 1;
             }
+            if (itemObserver) for (const item of removed) itemObserver.deliverItem(item, 'ITEM_REMOVED', 'PENDING_OWNER');
             return Object.freeze({ status: removed.length ? 'APPLIED' : 'STALE_OR_NOT_FOUND',
                 removed: Object.freeze(removed) });
         }
@@ -211,6 +234,11 @@
         createFifoPolicy,
         createPendingQueue
     };
-    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    function createPrivatePendingQueue(observer) {
+        const options = {};
+        privateQueues.set(options, observer);
+        return createPendingQueue(options);
+    }
+    if (typeof module !== 'undefined' && module.exports) module.exports = { ...api, createPrivatePendingQueue };
     global.LiveFlowPendingSelection = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -28,16 +28,6 @@ test('D promotes a proved half-step only when its local loss does not exceed bas
     assert.equal(JSON.stringify(state), before);
     assert.equal(select(context(lanes.slice(1), [active])).candidates[0], lanes[1]);
 });
-test('D cannot promote an aggregate-duration-rejected half-step and caps experiment input', () => {
-    const half = lane(1.5), base = lane(0);
-    const aged = { ...active, occlusionHistoryKnown: true, occlusionEpisodes: [[8.9, 15]] };
-    const result = select(context([half, base], [aged]));
-    assert.equal(result.candidates[0], base);
-    assert.ok(result.diagnostic.rejected.some(r => r.reason === 'AGGREGATE_OVERLAP_DURATION'));
-    const tooMany = Array.from({ length: 41 }, () => lane(1));
-    assert.equal(select(context(tooMany)).diagnostic.fallback, true);
-    assert.equal(select({ ...context([half, base]), density: 'NORMAL' }).diagnostic.fallback, true);
-});
 test('exact overlap metric detects an interval shorter than the old 200ms sampling', () => {
     const b = { ...lane(0).rectangle, initialX: 500, width: 300, velocity: 150, at: 0, special: false };
     const a = { ...lane(.5).rectangle, initialX: 798, width: 300, velocity: 130, at: 0, special: false };

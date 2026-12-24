@@ -15,8 +15,6 @@ const requiredKeys = [
     'liveFlowOff',
     'commentsSection',
     'appearanceSection',
-    'adaptiveSection',
-    'nativeChatSection',
     'otherSection',
     'chatClosedEnablesLiveFlow',
     'liveFlowOffOpensChat',
@@ -25,7 +23,8 @@ const requiredKeys = [
     'cancel',
     'confirmReset',
     'settingsSaved',
-    'settingsReset'
+    'settingsReset', 'showAvatars', 'showAvatarsDescription', 'settingsLoadFailed',
+    'imagesUnavailable', 'restartMoving', 'movingStop', 'reloadPage'
 ];
 
 test('Japanese and English locale catalogs have the same complete key set', () => {

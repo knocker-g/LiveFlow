@@ -1,11 +1,13 @@
 {
     "manifest_version": 3,
     "name": "__MSG_extensionName__",
-    "version": "0.1.0",
+    "version": "0.9.0",
+    "minimum_chrome_version": "123",
     "description": "__MSG_extensionDescription__",
     "default_locale": "ja",
     "permissions": [
-        "storage"
+        "storage",
+        "scripting"
     ],
     "icons": {
         "16": "icons/icon16.png",
@@ -27,51 +29,17 @@
                 "https://youtube.com/*"
             ],
             "js": [
-                "src/schema-diagnostics-core.js",
-                "src/replay-control-plane-core.js",
-                "src/chat-read-core.js",
-                "src/diagnostic-scope-core.js",
-                "src/page-state-main.js"
-            ],
-            "world": "MAIN",
-            "run_at": "document_idle"
-        },
-        {
-            "matches": [
-                "https://www.youtube.com/*",
-                "https://youtube.com/*"
-            ],
-            "js": [
-                "src/chat-frame-role-core.js",
-                "src/chat-frame-role-main.js",
-                "src/replay-schema-probe-core.js",
-                "src/replay-schema-probe.js"
-            ],
-            "world": "MAIN",
-            "all_frames": true,
-            "run_at": "document_start"
-        },
-        {
-            "matches": [
-                "https://www.youtube.com/*",
-                "https://youtube.com/*"
-            ],
-            "js": [
-                "src/settings-core.js",
-                "src/chat-read-core.js",
-                "src/overlay-core.js",
-                "src/scheduler-foundations.js",
-                "src/normal-overlap-policy.js",
-                "src/pending-selection.js",
-                "src/scheduler-state-machine.js",
-                "src/geometry-adapter.js",
-                "src/scheduler-runtime.js",
-                "src/phase5-tuning.js",
-                "src/opportunity-aware-density.js",
-                "src/youtube-chat.js"
+                "dist/content.js"
             ],
             "world": "ISOLATED",
             "run_at": "document_idle"
         }
-    ]
+    ],
+    "host_permissions": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*"
+    ],
+    "background": {
+        "service_worker": "dist/worker.js"
+    }
 }

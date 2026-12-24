@@ -210,11 +210,20 @@
         });
     }
 
-    function createSubtitleGeometryAdapter({ authority, readGeometry } = {}) {
+    // With a clock, a place that was read longer ago than maxAge is read again. Without one it is kept until a signal, as before.
+    function createSubtitleGeometryAdapter({ authority, readGeometry, clock, maxAge = 500 } = {}) {
         if (!authority || typeof authority.update !== 'function' || typeof authority.snapshot !== 'function' || typeof readGeometry !== 'function') return null;
         let dirty = true;
         let lastDirtySignal = null;
         let forceRevision = false;
+        let readAt = null;
+        function instant() {
+            try { const now = clock?.(); return Number.isFinite(now) ? now : null; } catch { return null; }
+        }
+        function expired() {
+            const now = readAt === null ? null : instant();
+            return now !== null && (now < readAt || now - readAt >= maxAge);
+        }
         function markDirty(signal) {
             if (!Object.values(DIRTY_SIGNALS).includes(signal)) return false;
             dirty = true;
@@ -223,7 +232,8 @@
             return true;
         }
         function refresh() {
-            if (!dirty) return Object.freeze({ refreshed: false, changed: false, ...authority.snapshot() });
+            if (!dirty && !expired()) return Object.freeze({ refreshed: false, changed: false, ...authority.snapshot() });
+            readAt = instant();
             const next = readGeometry();
             let changed = authority.update(next);
             if (forceRevision && !changed && typeof authority.advanceRevision === 'function') {
