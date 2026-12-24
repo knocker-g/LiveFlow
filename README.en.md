@@ -25,7 +25,7 @@ Install from the ZIP of a release, or from a folder you built yourself.
 
 **To update**, replace the contents of the same folder, press the reload button (↻) of LiveFlow in the list of extensions, and reload the YouTube tabs. From another folder the browser takes it for another extension, and the settings start from their defaults. Do not keep an old version turned on beside it.
 
-**To remove it**, remove the extension. Everything it kept on your device goes with it.
+**To remove it**, press "Remove" of LiveFlow in the list of extensions. Everything it kept on your device goes with it. The unpacked folder stays: delete it when you do not need it any more.
 
 ## Settings
 
@@ -52,7 +52,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 
 ## Good to know
 
-- After a seek or an ad there can be about 20 seconds without comments, because YouTube sets the time of the next read.
+- After a seek or an ad, and when you go from a past stream to the next video in the same tab, there can be about 20 seconds without comments, because the next read has to wait.
 - Only a visible tab reads comments. A tab behind another one gets no new comments.
 - After more than eight videos in a short time, the comments of the next one start late.
 - With LiveFlow in two or more tabs, the reads take turns, so each tab has times without comments. Four tabs are read about every 20 seconds each.
