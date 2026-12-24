@@ -29,7 +29,8 @@ test('any other permission, host, entry or key stops the build and the start of 
     const changes = [m => m.permissions.push('tabs'), m => m.permissions.push('cookies'), m => m.permissions.pop(), m => m.host_permissions.push('https://*/*'),
         m => { m.content_scripts[0].world = 'MAIN'; }, m => { m.content_scripts[0].all_frames = true; }, m => m.content_scripts.push(m.content_scripts[0]),
         m => { m.externally_connectable = { matches: ['https://www.youtube.com/*'] }; }, m => { m.web_accessible_resources = [{ resources: ['*'], matches: ['<all_urls>'] }]; },
-        m => { m.background.type = 'module'; }, m => { m.optional_permissions = ['tabs']; }, m => { m.content_security_policy = {}; }];
+        m => { m.background.type = 'module'; }, m => { m.optional_permissions = ['tabs']; }, m => { m.content_security_policy = {}; },
+        m => { delete m.minimum_chrome_version; }, m => { m.minimum_chrome_version = '116'; }, m => { m.minimum_chrome_version = 123; }];
     for (const change of changes) { const m = manifest(); change(m); assert.throws(() => checkManifest(m), change.toString()); }
     for (const change of changes.slice(0, 10)) { const m = manifest(); change(m); assert.equal(exactManifest(m), false, change.toString()); }
 });

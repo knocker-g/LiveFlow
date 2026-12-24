@@ -11,19 +11,21 @@ const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const text = name => fs.readFileSync(path.join(root, name), 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
 
 export const PERMISSIONS = Object.freeze(['storage', 'scripting']);
+export const MINIMUM_CHROME = '123';
 export const HOSTS = Object.freeze(['https://www.youtube.com/*', 'https://youtube.com/*']);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Every key is known. A new permission, host, entry or key stops the build.
 export function checkManifest(manifest) {
     const keys = ['manifest_version', 'name', 'version', 'description', 'default_locale', 'permissions', 'icons', 'action',
-        'content_scripts', 'host_permissions', 'background'];
+        'content_scripts', 'host_permissions', 'background', 'minimum_chrome_version'];
     if (!same(Object.keys(manifest).sort(), [...keys].sort())) throw Error('Unapproved manifest key');
     if (manifest.manifest_version !== 3 || !same(manifest.permissions, PERMISSIONS) || !same(manifest.host_permissions, HOSTS) ||
         !same(manifest.background, { service_worker: 'dist/worker.js' }) ||
         !same(manifest.content_scripts, [{ matches: HOSTS, js: ['dist/content.js'], world: 'ISOLATED', run_at: 'document_idle' }]) ||
         !same(Object.keys(manifest.action).sort(), ['default_icon', 'default_popup'])) throw Error('Manifest privilege drift');
-    if (!/^\d+\.\d+\.\d+$/.test(manifest.version) || manifest.name !== '__MSG_extensionName__') throw Error('Invalid product identity');
+    if (!/^\d+\.\d+\.\d+$/.test(manifest.version) || manifest.name !== '__MSG_extensionName__' ||
+        manifest.minimum_chrome_version !== MINIMUM_CHROME) throw Error('Invalid product identity');
 }
 
 export function bundle(entry, read = text) {
