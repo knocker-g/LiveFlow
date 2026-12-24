@@ -645,7 +645,7 @@ function dataReceiptTime(channel,result,operation,route){
     (result.mode!=='replay'||receipt.replayReady===true&&receipt.used!==true)&&
     Number.isFinite(receipt.receivedAt)&&receipt.receivedAt>=0 ? receipt.receivedAt : null;
 }
-function connectDataChannel(api,document,readOnly=false,openSignal){
+function connectDataChannel(api,document,readOnly=false,openSignal,explain){
  if(openSignal?.aborted)return Promise.resolve(null);
  if(!readOnly&&contentChannels.has(document))return contentChannels.get(document);
  let promise;
@@ -721,6 +721,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal){
   port.onDisconnect.addListener(()=>finishClose(true));
   port.onMessage.addListener(packet=>{
    if(closed)return;
+   if(packet?.kind==='D_NOTE'){if(route)try{explain?.(packet.word);}catch{}return;}
    if(packet?.kind==='D_BUDGET_WAKE'){if(route)for(const f of wakeListeners)try{f(packet.budget);}catch{}return;}
    if(readOnly&&route&&(packet?.kind==='D_R6_CHALLENGE'||packet?.kind==='D_R6_COMMIT')){
     channelControls.get(channel)?.replacementPacket?.(packet);

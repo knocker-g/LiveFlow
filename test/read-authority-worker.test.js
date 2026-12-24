@@ -186,3 +186,18 @@ test('a connection the browser closed while it kept the page is lost for the pag
     assert.equal(await open, 'UNKNOWN_DENY');
     assert.equal(await v.ledger.claim({ key: v.read(1) }), 'UNKNOWN_DENY');
 });
+
+test('why a start was denied is told in one listed word before the answer, and changes nothing about the answer', async () => {
+    const error = code => () => ({ status: 'ERROR', code });
+    for (const [answer, word] of [[error('IS_MODE_MISSING'), 'IS_MODE_MISSING'], [error('ACCESSOR_FORBIDDEN'), 'ACCESSOR_FORBIDDEN'], [error('https://www.youtube.com/watch?v=x'), 'RESULT_INVALID'],
+        [() => { throw Error('secret'); }, 'INJECTION_FAILED'], [() => ({ ...world().answer('video-two') }), 'TARGET_DIFFERS'], [null, null]]) {
+        const w = world(); if (answer) w.answer = answer;
+        const pair = w.port(DATA, w.sender(1));
+        pair.page.postMessage({ kind: 'D_DATA', operationId: op(1), sourceId: op(1), targetId: w.target });
+        await until(() => pair.toPage.some(m => m.kind === 'D_RESULT'), 'an answer');
+        assert.deepEqual(pair.toPage.filter(m => m.kind === 'D_NOTE'), word ? [{ kind: 'D_NOTE', word }] : []);
+        assert.equal(pair.toPage.at(-1).kind, 'D_RESULT');
+        assert.equal(JSON.stringify(pair.toPage).includes('secret') || JSON.stringify(pair.toPage).includes('watch?v'), false);
+        assert.equal(w.scripts, 1);
+    }
+});
