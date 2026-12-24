@@ -186,7 +186,11 @@ function extractBootstrap(nativeMode) {
         own(broadcast, 'isLiveNow')?.value !== true) throw 'IS_MODE_MISSING';
     const upcoming = optional(details, 'isUpcoming', false);
     const dvr = optional(details, 'isPostLiveDvr', false);
-    const liveContent = optional(details, 'isLiveContent', true);
+    // It tells a stream (true) from an uploaded video (false), not whether something is on air. A premiere is an uploaded video that is
+    // on air: false is accepted here, only together with both positive facts above. Anything but a plain Boolean is still refused.
+    const content = own(details, 'isLiveContent');
+    if (content && content.value !== true && content.value !== false) throw 'IS_MODE_MISSING';
+    const liveContent = content?.value;
 
     // The existing root.data lookup can use the one permitted inherited
     // getter. Compare an own descriptor when available, without calling that
