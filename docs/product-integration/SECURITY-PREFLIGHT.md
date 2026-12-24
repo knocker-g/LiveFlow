@@ -8,7 +8,8 @@
 |---|---|
 | `permissions` | `storage`、`scripting` |
 | `host_permissions` | `https://www.youtube.com/*`、`https://youtube.com/*` |
-| 検証版・未公開の製品作業版との差 | なし。名前とバージョンだけが違う |
+| 検証版・未公開の製品作業版との差 | 権限の差はない。名前とバージョン、最低のブラウザの版だけが違う |
+| `minimum_chrome_version` | `123`。権限ではなく、古いブラウザに入れないための指定。値が違うとBuildが止まる |
 | **公開済みの既定ブランチ（0.1.0）との差** | **`scripting`、`host_permissions`、Service Workerが増える。** 方式を変えた時点の差で、今回増やしたものではない。公開時の説明が必要 |
 | `externally_connectable`・`web_accessible_resources`・`optional_permissions` | なし。足すとBuildが止まり、ページ側の処理も起動しない |
 | Content Script | 1本、`ISOLATED`、最上位フレームだけ |
