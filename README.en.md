@@ -66,13 +66,14 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 | What you see | What to do |
 |---|---|
 | No comments | See whether the bar below the video is on and no ad or pause is running, and wait about a minute. If they do not come back, reload the page |
+| "⋯ Starting" stays | Wait about a minute. After a page was closed or reloaded in the middle of a read, and after a connection error, it rests for about a minute and then starts by itself. If it does not, reload the page |
 | "⚠ Reload" | LiveFlow stopped reading to be safe. Press it to see why, and reload after a confirmation. It never reloads by itself |
 | "Chat status unknown" | No chat was found. That is fine for a video without one. Otherwise reload the page |
 | The comments look wrong | Press the restart button on the bar. It does not change the reading |
 | No comments in any tab after an update | Reload or close every YouTube tab that was open before the update |
 | No bar | See whether the extension is on and the page is a video on `www.youtube.com`, and reload. It does not run on the phone site `m.youtube.com` |
 
-Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/issues), with the version of the browser, what you did and what the bar said. Everyone can read them: leave out account details, the address of the video and the text of comments.
+Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/issues), with the version of the browser, what you did and what the bar said. Everyone can read them: leave out account details, the address of the video and the text of comments. Do not write a security problem there: see [SECURITY.md](SECURITY.md).
 
 ## Browsers
 
@@ -80,10 +81,12 @@ Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/
 |---|---|
 | Google Chrome on a computer | Yes. Version 123 or later is required |
 | Microsoft Edge on a computer | Yes, the same |
+| Quetta on Android, on the desktop site | Yes. Checked on one device: a live stream, a pause, coming back from another app, and the next video. It was used together with Mobile Desktop Profile Switcher |
 | Vivaldi on Android, on the desktop site | Works on the one device it was checked on |
-| Quetta on Android, on the desktop site | Planned for 0.9.0. The cause that stopped it while Quetta's own ad and tracker blocker is on is fixed, but not yet checked on a device |
 | Other browsers on Android | Not checked |
 | Firefox, others | No |
+
+On Android, turn on "Desktop site" in the browser and open `www.youtube.com`. It does not run on the phone site `m.youtube.com`.
 
 ## Permissions
 
