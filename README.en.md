@@ -78,9 +78,10 @@ Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/
 
 | Browser | Support |
 |---|---|
-| Google Chrome on a computer | Yes. Version 123 or later is recommended |
+| Google Chrome on a computer | Yes. Version 123 or later is required |
 | Microsoft Edge on a computer | Yes, the same |
-| Android, Firefox, others | No, not checked |
+| Android (a browser that takes extensions, on the desktop site) | Not checked yet, so not promised |
+| Firefox, others | No |
 
 ## Permissions
 
@@ -100,6 +101,6 @@ Nothing is sent to the developer or to third parties, and no cookies or logins a
 
 How to build and test, and a map of the code: [docs/MAINTAINING.md](docs/MAINTAINING.md). What changed: [CHANGELOG.md](CHANGELOG.md). There are no outside libraries.
 
-The license will be stated in a `LICENSE` file before the release. Until then no permission to use or redistribute is given.
+LiveFlow is under the [MIT License](LICENSE), icons included. Pictures and comments shown from YouTube belong to their owners and are not covered by it.
 
 LiveFlow is a personal project and is not connected with YouTube or Google.

@@ -9,7 +9,7 @@ Use it with the 0.9.0 part of `CHANGELOG.md`. Fill in @@…@@ at the release.
 
 - 広告、シーク、動画の移動、「戻る」、通信の切断のあとも自動で再開します。
 - アイコン、メンバー絵文字、Super Chatのカードを表示します。
-- パソコン版のChromeとEdgeに対応しています。
+- パソコン版のChromeとEdge（バージョン123以上）に対応しています。
 
 **更新する人へ**：権限が増えたため、ブラウザが確認を求めることがあります。更新のあと、開いているYouTubeのタブを再読み込みしてください。
 
@@ -21,7 +21,7 @@ Shows the comments of YouTube over the video, with the chat panel closed: live s
 
 - Goes on by itself after ads, seeks, other videos, "Back" and broken connections.
 - Shows avatars, member emoji and Super Chat cards.
-- For Chrome and Edge on a computer.
+- For Chrome and Edge on a computer, version 123 or later.
 
 **When you update**: there are new permissions, and the browser may ask you to confirm them. Reload the open YouTube tabs afterwards.
 
