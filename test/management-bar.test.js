@@ -130,6 +130,37 @@ test('a safe stop reloads only after a second, real confirmation, and once', asy
     assert.equal(v.calls.reload, 1);
 });
 
+test('a chat that could not be read offers the same reload, never by itself and never through the restart button', async () => {
+    for (const language of ['ja', 'en']) {
+        const v = await open(language);
+        v.ui.notice('video-a', 'movingUnknown'); await v.settle();
+        assert.equal(v.bar.dataset.state, 'unknown');
+        v.state.fire('click', { isTrusted: false }); v.confirm.fire('click');
+        assert.deepEqual([v.bar.dataset.reload, v.calls.reload], ['false', 0]);
+        v.state.fire('click');
+        assert.equal(v.bar.dataset.reload, 'true');
+        assert.match(v.document.getElementById(v.state.getAttribute('aria-controls')).textContent, language === 'ja' ? /再読み込みしてください$/ : /reload the page\.$/);
+        v.confirm.fire('click', { isTrusted: false });
+        assert.equal(v.calls.reload, 0);
+        v.confirm.fire('click'); v.confirm.fire('click'); v.state.fire('click'); v.state.fire('click'); v.confirm.fire('click');
+        assert.deepEqual([v.calls.reload, v.calls.restart], [1, 0]);
+    }
+    for (const change of [v => v.ui.notice('video-a', 'movingStop'), v => v.ui.notice('video-a', 'movingNone'), v => { v.page.target = 'video-b'; }, v => v.ui.navigation('yt-navigate-start')]) {
+        const v = await open();
+        v.ui.notice('video-a', 'movingUnknown'); await v.settle();
+        v.state.fire('click'); change(v); await v.settle(); v.confirm.fire('click');
+        assert.equal(v.calls.reload, 0, 'an offer ends with its state');
+    }
+});
+
+test('a bar without an owner keeps the restart button off', async () => {
+    const v = await open();
+    v.page.current = false; v.ui.notice('video-a', 'movingUnknown'); v.ui.schedule(); await v.settle();
+    assert.equal(v.reset.disabled, true);
+    v.reset.fire('click');
+    assert.equal(v.calls.restart, 0);
+});
+
 test('a confirmation can be cancelled and dies with a change of the state', async () => {
     const v = await open();
     await v.stop();
