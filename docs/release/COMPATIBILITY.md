@@ -8,14 +8,16 @@
 | Edge（パソコン） | 実測 | 対応。利用者の環境での通常の利用と、隔離環境での取得・表示・2タブ・「戻る」・通信エラーのあとの復帰を確かめた。必要な版はChromeと同じ |
 | Firefox（パソコン） | 静的 | **このままでは動かない**。Firefoxは `background.service_worker` に対応せず、`background.scripts` が必要（[MDN](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background)）。`documentId` はMDNに項目があるが、Portの送信元と注入の結果に入る版の確認が要る（[MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Work_with_documentId)）。ない版では、Workerの送信元確認がすべて拒否する |
 | Vivaldi（Android） | 実測 | 対応。利用者の端末1台で、ライブ、バーの操作、設定画面、別アプリからの復帰、アーカイブとシークを確かめた。パソコン向け画面で使う |
-| Quetta（Android） | 実測 | **0.9.0の必須対応。今は動かない**。拡張は入り、バーも出るが、「チャットの状態を判定できません」のままで弾幕が流れない。Vivaldiで流れた同じ動画でも起き、チャット欄の開閉は関係しない。原因は調査中で、直るまで公開候補を固定しない |
+| Quetta（Android） | 隔離環境 | **0.9.0の必須対応。修正済み、端末での確認待ち**。前の候補は「チャットの状態を判定できません」のままだった。原因は下 |
 | そのほかのAndroid版Chromium系 | 静的 | 未確認。対象は `www.youtube.com` のパソコン向け画面だけで、`m.youtube.com` では起動しない |
 | Firefox（Android） | 静的 | パソコン版と同じ理由で動かない。`m.youtube.com` も対象外 |
 | Chrome（Android） | 静的 | 拡張機能に対応していない |
 
 幅を狭めたパソコンのChromeでは表示を確かめました。これはAndroidでの合格ではありません。
 
-Quettaのバーが「判定できません」になるのは、拡張の本体との接続ができたあとです。そこから先は、記録の許可、ページ内での抽出の実行、結果の確認、チャット情報の読取り、結果の採用の順に進みます。どこで止まるかは端末での診断で決めます。Quettaだけ確認を省くことはしません。
+Quettaで動かなかった原因は、端末での診断で決まりました。ページの `window.ytcfg` が、通常の値ではなくGetterになっています。その下のデータは通常の値です。前の候補はページのGetterを原則として断るので、チャットの最初の位置を読めませんでした。`window.ytcfg` だけを条件つきで読むように直しました（[条件](../product-integration/SECURITY-PREFLIGHT.md)）。ブラウザ名では判断しません。Getterに置き換えているのが何かは確かめていません。
+
+同じ形にした作り物のページを使い、隔離したChrome・Edge・Vivaldi（どれもパソコン版）で、弾幕が動き始めることを確かめました。これはQuettaでの合格ではありません。
 
 ## 最低の版：123
 
