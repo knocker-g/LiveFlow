@@ -42,6 +42,8 @@ function observe(realm,route,snapshot,replay=false){
     }
     snapshot.watchRef=watch;
    }
+   // Whether the page has made the place of its chat yet. It comes with the same data as the first position. A closed chat has it too.
+   if(snapshot)snapshot.chatPlace=n.length(n.query(watch,'ytd-live-chat-frame'))===0?'ZERO':'PRESENT';
    const player=one(watch,'#movie_player, .html5-video-player'),video=one(player,'video.html5-main-video, video');
    for(const [x,parent]of [[watch,d],[player,watch],[video,player]]){
     if(n.connected(x)!==true){reason='OWNERSHIP';throw Error('OWNERSHIP');}

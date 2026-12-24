@@ -1392,7 +1392,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(['ad','pause','ended','wait','media'].includes(key)){media=key;if(key!=='media')flowing=false;}
         else message=key;
         if(previous!==message||previousMedia!==media){
-            if(message!=='movingStop')reloadOffer=null;
+            if(!reloads())reloadOffer=null;
             schedule();
         }
     }
@@ -1440,17 +1440,19 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(!owner||owner.admitted?.()!==true)return 'prepare';
         return flowing?'flow':'wait';
     }
+    // Both are the end for this page. A new page is a new start, and only the viewer can ask for it.
+    const RELOADS=new Set(['stop','unknown']), reloads=()=>RELOADS.has(displayState());
     function toggleDetail(event){
         if(event.isTrusted!==true||disposed||!mounted||mounted.state!==event.currentTarget||!OPENS.has(mounted.bar.dataset.state))return;
         const name=mounted.bar.dataset.state;
         reloadOffer=null;
         detailKey=detailKey?'':name;
-        if(detailKey==='stop'&&canReload())reloadOffer={target:noticeTarget,owner,revision};
+        if(RELOADS.has(detailKey)&&canReload())reloadOffer={target:noticeTarget,owner,revision};
         paint();
     }
     function canReload(){
         const next=placement();
-        return !disposed&&!reloadUsed&&!navigating&&displayState()==='stop'&&!recovering()&&
+        return !disposed&&!reloadUsed&&!navigating&&reloads()&&!recovering()&&
             !!noticeTarget&&noticeTarget===target()&&!!next&&!!mounted?.bar.isConnected&&
             mounted.bar.parentNode===next.parent&&mounted.bar.nextSibling===next.before;
     }
@@ -1464,7 +1466,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(event.isTrusted!==true)return;
         const offer=reloadOffer;
         reloadOffer=null;
-        if(!offer||!canReload()||detailKey!=='stop'||offer.target!==target()||offer.owner!==owner||offer.revision!==revision||
+        if(!offer||!canReload()||detailKey!==displayState()||offer.target!==target()||offer.owner!==owner||offer.revision!==revision||
            mounted.confirm!==event.currentTarget||mounted.confirm.parentNode!==mounted.actions||
            mounted.actions.parentNode!==mounted.bar){
             paint();return;
@@ -1485,7 +1487,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         movingReset:"Restarting danmaku…",
         movingAd:"Waiting for ad to end",
         movingAuto:"Recovering…",
-        movingUnknown:"Chat status unknown",
+        movingUnknown:"Chat status unknown. If this video has a chat, reload the page.",
         movingNone:"Chat unavailable",
         movingStop:"Danmaku stopped. Reload the page.",
         movingPrepare:"Preparing danmaku",
@@ -1760,7 +1762,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(noticeTarget!==currentTarget){clearNotice();noticeTarget=currentTarget;}
         const name=displayState(), [glyph,short,full]=VIEW[name], important=NOTIFY.has(name), opens=OPENS.has(name);
         if(detailKey&&detailKey!==name)detailKey='';
-        if(reloadOffer&&(detailKey!=='stop'||reloadOffer.owner!==owner||!!recovering()))reloadOffer=null;
+        if(reloadOffer&&(!RELOADS.has(detailKey)||reloadOffer.owner!==owner||!!recovering()))reloadOffer=null;
         const set=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value);};
         const shown=short?glyph+' '+getUiMessage(short):glyph, described=full?getUiMessage(full):'';
         if(bar.dataset.state!==name)bar.dataset.state=name;

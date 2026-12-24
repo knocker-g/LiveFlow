@@ -187,21 +187,26 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  }
  // One wait for each navigation, before its first DATA. It ends with the page update of the same navigation, never with time alone,
  // except for the cap. A clock or a timer that fails ends it at once, as if there were no gate.
- const pageGate={near:500,nearCap:5000,settle:1000,floor:2000,cap:10000};let gate=null;
+ // While the page has no place for a chat, its data is likely not whole: the video can play before that, and the one request would be
+ // spent on nothing. So the update alone does not end the wait then. The place opens nothing by itself, and a video without a chat
+ // only waits up to the cap. again: the wait before the one second request that a page without any data is allowed.
+ const pageGate={near:500,nearCap:5000,settle:1000,floor:2000,cap:10000,bareCap:30000};let gate=null;
+ const bare=()=>lastSnapshot?.chatPlace==='ZERO';
  function clearGate(){
   const row=gate;gate=null;
   if(row?.timer!=null)try{realm.clearTimeout(row.timer);}catch{}
  }
- function pageWait(nav,covered){
+ function pageWait(nav,covered,again=false){
   const now=recoveryClock();
   if(gate&&gate.nav!==nav)clearGate();
   if(now===null||gate&&now<gate.checkedAt){clearGate();return false;}
   const row=gate??={nav,startedAt:now,updatedAt:null,checkedAt:now,timer:null,open:false,capped:false};
   row.checkedAt=now;
   if(row.open)return false;
-  if(nav.pageDataUpdated&&row.updatedAt===null)row.updatedAt=now;
-  const cap=row.startedAt+(covered?pageGate.nearCap:pageGate.cap);
-  const due=row.updatedAt===null?cap:covered?Math.min(cap,row.updatedAt+pageGate.near):Math.min(cap,Math.max(row.updatedAt+pageGate.settle,row.startedAt+pageGate.floor));
+  const empty=bare();
+  if((again?!empty:nav.pageDataUpdated)&&row.updatedAt===null)row.updatedAt=now;
+  const cap=row.startedAt+(covered?pageGate.nearCap:empty&&!again&&row.updatedAt===null?pageGate.bareCap:pageGate.cap);
+  const due=row.updatedAt===null||empty?cap:covered?Math.min(cap,row.updatedAt+pageGate.near):Math.min(cap,Math.max(row.updatedAt+pageGate.settle,row.startedAt+pageGate.floor));
   if(row.timer!==null){try{realm.clearTimeout(row.timer);}catch{}row.timer=null;}
   if(now>=due){row.open=true;row.capped=row.updatedAt===null;return false;}
   try{row.timer=realm.setTimeout(()=>{
@@ -376,9 +381,17 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    const paired=navigationState.navigationFinished&&navigationState.pageDataUpdated;
    const media=firstMediaCue?.nav===navigationState&&firstMediaCue.target.deref()===observed.value.video&&!observed.value.seeking;
    // From the home page too, a missing hint delays the first opportunity up to the cap of the page wait, and no longer.
-   if(!paired&&!media&&(afterWait?deferOnce(navigationState):pageWait(navigationState,false))){
+   if(afterWait){
+    if(!paired&&!media&&deferOnce(navigationState))return {state:'WAIT_SOURCE'};
+   }
+   // The video can play before the data of its page is there. Without the update it only makes the wait shorter.
+   else if((bare()||!paired&&!(media&&navigationState.pageDataUpdated))&&pageWait(navigationState,media&&!bare())){
     return {state:'WAIT_SOURCE'};
    }
+  }
+  // A page opened directly gives no hints of its own. Only a missing place for the chat makes it wait.
+  if(navigationState&&!navigationState.pending&&!active&&!attempt&&bare()&&pageWait(navigationState,true)){
+   return {state:'WAIT_SOURCE'};
   }
   // A route-scoped hint or observed media recovery only opens the
   // existing one-shot verification. MAIN hydration is verified by DATA.
@@ -502,13 +515,17 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
         notice?.(identity.targetId,active&&activeBinding?.targetId===identity.targetId?'movingStop':'movingUnknown');
     return {state:'ATTEMPT_SPENT_DENY'};
    }
-   if(sourceOpportunity()===candidateAttempt.after&&!(candidateAttempt.lag&&candidateAttempt.pageWaited&&candidateAttempt.recoveryWait?.elapsed))return {state:'WAIT_SOURCE'};
+   // The one second request is not spent on the next small change of the page either.
+   const plain=!candidateAttempt.cleanFrom&&!candidateAttempt.lag&&!candidateAttempt.discoveryChild&&!candidateAttempt.postChild;
+   if(plain&&pageWait(navigationState,false,true))return {state:'WAIT_SOURCE'};
+   if(!plain&&sourceOpportunity()===candidateAttempt.after&&!(candidateAttempt.lag&&candidateAttempt.pageWaited&&candidateAttempt.recoveryWait?.elapsed))return {state:'WAIT_SOURCE'};
    if(candidateAttempt.lag||candidateAttempt.discoveryChild||candidateAttempt.postChild){
     const wait=candidateAttempt.recoveryWait;
     if(!wait)return {state:'ATTEMPT_SPENT_DENY'};
     if(!wait.elapsed)return {state:'WAIT_SOURCE'};
     dropRecoveryWait(candidateAttempt);
    }
+   if(plain)clearGate();
    candidateAttempt.operationId=nextId();
    candidateAttempt.stage='RECOVERY';
    candidateAttempt.finished=false;
