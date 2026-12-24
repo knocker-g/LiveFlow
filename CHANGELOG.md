@@ -18,6 +18,8 @@
 - 複数のタブでは、長く待っているタブから順に読みます。
 - YouTubeのエラーや通信の切断のあと、1分以上（YouTubeの指定が長ければその時間）休んで自動で再開します。
 - ページの中に常に置いていたコードをなくしました。
+- ChromeとEdgeのバージョン123以上が必要になりました。
+- ライセンスをMIT Licenseにしました。
 
 **権限**
 
@@ -39,6 +41,8 @@
 - With several tabs, the one that waited longest reads first.
 - After an error of YouTube or a broken connection it rests for a minute or more, as long as YouTube asks for, and goes on by itself.
 - No code of LiveFlow stays inside the page any more.
+- Version 123 or later of Chrome or Edge is required.
+- LiveFlow is now under the MIT License.
 
 **Permissions**
 
