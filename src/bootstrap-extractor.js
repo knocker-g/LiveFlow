@@ -101,13 +101,54 @@ function extractBootstrap(nativeMode) {
         context.client = client;
         return context;
     }
+    // Some browsers put an accessor of their own in the place of window.ytcfg. That one property of window itself, no other and none that
+    // is inherited, may be read through its getter: at most once in a run, and only when the first source is not there. It is page code, so
+    // it runs before anything of the video is read. What it returns is checked like the plain value; all below it must still be plain data.
+    let config = null;
+    function readConfigAccessor() {
+        let d;
+        try {
+            if (lookup(window, 'INNERTUBE_CONTEXT', 2, false, true).state === 'FOUND') return;
+            d = Object.getOwnPropertyDescriptor(window, 'ytcfg');
+        } catch { return; /* selectContext meets the same and says why. */ }
+        if (!d || typeof d.get !== 'function') return;
+        config = { get: d.get, returned: false, value: undefined };
+        try { config.value = d.get.call(window); config.returned = true; } catch { /* Refused in selectContext. */ }
+    }
+    function lookupConfig() {
+        if (!config) return lookup(window, 'ytcfg');
+        if (Object.getOwnPropertyDescriptor(window, 'ytcfg')?.get !== config.get) stop('ACCESSOR_FORBIDDEN');
+        if (!config.returned) stop('EXTRACTION_EXCEPTION');
+        return { present: true, value: config.value };
+    }
+    // The same browsers can put an accessor in the place of ytcfg.data_ too. That one is never run. In this one case the page's own settings are
+    // taken from window.yt.config_ instead, and only if every step there is an own plain value: a getter on that way is refused like the first.
+    // The whole context must be there, and it is checked field by field like the others. No other refusal leads here.
+    function contextBeside(owner) {
+        const guard = Object.getOwnPropertyDescriptor(owner, 'data_');
+        if (!guard || typeof guard.get !== 'function') return null;
+        const plain = (receiver, key) => {
+            const d = object(receiver) ? Object.getOwnPropertyDescriptor(receiver, key) : undefined;
+            if (!d || !Object.prototype.hasOwnProperty.call(d, 'value')) stop('ACCESSOR_FORBIDDEN');
+            return d.value;
+        };
+        const find = () => plain(plain(plain(window, 'yt'), 'config_'), 'INNERTUBE_CONTEXT');
+        const found = find();
+        if (!object(found) || !object(plain(found, 'client'))) stop('INVALID_CONTEXT');
+        const context = project(found);
+        if (!('clientName' in context.client) || !('clientVersion' in context.client)) stop('INVALID_CONTEXT');
+        if (find() !== found || Object.getOwnPropertyDescriptor(owner, 'data_')?.get !== guard.get) stop('ACCESSOR_FORBIDDEN');
+        return { source: 'C4', context };
+    }
     function selectContext() {
         const c1 = lookup(window, 'INNERTUBE_CONTEXT', 2, false, true);
         if (c1.state === 'FOUND') return { source: 'C1', context: project(c1.value) };
         if (c1.state !== 'ABSENT' && c1.state !== 'C1_BOUNDED_UNRESOLVED') stop('IS_CONTEXT_SELECTION_STATE');
-        const ytcfg = lookup(window, 'ytcfg');
+        const ytcfg = lookupConfig();
         if (!ytcfg.present) stop('ABSENT_CONTEXT');
         if (!object(ytcfg.value)) stop('IS_YTCFG_NOT_OBJECT');
+        const beside = contextBeside(ytcfg.value);
+        if (beside) return beside;
         const data = lookup(ytcfg.value, 'data_');
         if (!data.present) stop('ABSENT_CONTEXT');
         if (!object(data.value)) stop('IS_YTCFG_DATA_NOT_OBJECT');
@@ -160,6 +201,7 @@ function extractBootstrap(nativeMode) {
         if (!root) rejectAtSite('IS_WATCH_ROOT_ABSENT');
         if (root.ownerDocument !== currentDocument) stop('IS_WATCH_ROOT_WRONG_DOCUMENT');
         if (!root.isConnected) stop('IS_WATCH_ROOT_DISCONNECTED');
+        readConfigAccessor();
         const snapshot = lookup(root, 'data', 1, true, false, 'WATCH_ROOT');
         if (!snapshot.present) rejectAtSite('IS_WATCH_DATA_MISSING');
         const watch = snapshot.value;

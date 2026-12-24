@@ -9,11 +9,11 @@ Use it with the 0.9.0 part of `CHANGELOG.md`. Fill in @@…@@ at the release.
 
 - 広告、シーク、動画の移動、「戻る」、通信の切断のあとも自動で再開します。
 - アイコン、メンバー絵文字、Super Chatのカードを表示します。
-- パソコン版のChromeとEdge（バージョン123以上）に対応しています。
+- パソコン版のChromeとEdge（バージョン123以上）と、AndroidのQuetta（PC版サイト）に対応しています。AndroidのVivaldiでも1台で動作を確かめました。Firefoxには対応していません。
 
-**更新する人へ**：権限が増えたため、ブラウザが確認を求めることがあります。更新のあと、開いているYouTubeのタブを再読み込みしてください。
+**0.1.0から更新する人へ**：`scripting` と、`www.youtube.com`・`youtube.com` へのアクセスが増えたため、ブラウザが確認を求めることがあります。理由は [README](../../README.md#権限) にあります。更新のあと、開いているYouTubeのタブを再読み込みしてください。
 
-**知っておいてほしいこと**：YouTubeのエラーや通信の切断のあとは、1分以上休みます。複数のタブで見ると、それぞれに流れない時間ができます。YouTube側の変更で動かなくなることがあります。詳しくは [README](../../README.md) を見てください。
+**知っておいてほしいこと**：画像は `yt3.ggpht.com` と `yt4.ggpht.com` からCookieなしで取得し、端末には保存しません。コメントを二重に読まないための記録は、端末のデータベースに残ります。YouTubeのエラーや通信の切断のあとは、1分以上休みます。複数のタブで見ると、それぞれに流れない時間ができます。YouTube側の変更で動かなくなることがあります。詳しくは [README](../../README.md) を見てください。
 
 ---
 
@@ -21,10 +21,10 @@ Shows the comments of YouTube over the video, with the chat panel closed: live s
 
 - Goes on by itself after ads, seeks, other videos, "Back" and broken connections.
 - Shows avatars, member emoji and Super Chat cards.
-- For Chrome and Edge on a computer, version 123 or later.
+- For Chrome and Edge on a computer, version 123 or later, and for Quetta on Android, on the desktop site. It was also seen to work in Vivaldi on one Android device. Firefox is not supported.
 
-**When you update**: there are new permissions, and the browser may ask you to confirm them. Reload the open YouTube tabs afterwards.
+**When you update from 0.1.0**: `scripting` and the access to `www.youtube.com` and `youtube.com` are new, and the browser may ask you to confirm them. The reasons are in the [README](../../README.en.md#permissions). Reload the open YouTube tabs afterwards.
 
-**Good to know**: after an error of YouTube or a broken connection it rests for a minute or more. With several tabs, each one has times without comments. A change on the side of YouTube can stop it from working. See the [README](../../README.en.md).
+**Good to know**: pictures come from `yt3.ggpht.com` and `yt4.ggpht.com` without cookies and are not kept on the device. A record that keeps a read from being made twice stays in a database on the device. After an error of YouTube or a broken connection it rests for a minute or more. With several tabs, each one has times without comments. A change on the side of YouTube can stop it from working. See the [README](../../README.en.md).
 
 ZIP: `liveflow-0.9.0-product.zip` / SHA-256: @@SHA256@@ / Commit: @@COMMIT@@

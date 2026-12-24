@@ -81,7 +81,7 @@ function contextProjection(value) {
 function success(value) {
     exact(value, ['status', 'source', 'targetId', 'mode', 'continuation', 'context']);
     const status = data(value, 'status'), source = data(value, 'source'), mode = data(value, 'mode');
-    if (status !== 'OK' || !['C1', 'C2', 'C3'].includes(source) || !['live', 'replay'].includes(mode)) fail('INVALID_RESULT');
+    if (status !== 'OK' || !['C1', 'C2', 'C3', 'C4'].includes(source) || !['live', 'replay'].includes(mode)) fail('INVALID_RESULT');
     return { status: 'OK', source,
         targetId: string(data(value, 'targetId'), LIMITS.targetId, true), mode,
         continuation: string(data(value, 'continuation'), LIMITS.continuation, true),

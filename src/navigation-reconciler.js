@@ -375,7 +375,8 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   if(afterWait||!active&&!attempt&&navigationState?.priorObserved?.home&&!navigationState.previousWatch){
    const paired=navigationState.navigationFinished&&navigationState.pageDataUpdated;
    const media=firstMediaCue?.nav===navigationState&&firstMediaCue.target.deref()===observed.value.video&&!observed.value.seeking;
-   if(!paired&&!media&&(!afterWait||deferOnce(navigationState))){
+   // From the home page too, a missing hint delays the first opportunity up to the cap of the page wait, and no longer.
+   if(!paired&&!media&&(afterWait?deferOnce(navigationState):pageWait(navigationState,false))){
     return {state:'WAIT_SOURCE'};
    }
   }
