@@ -81,7 +81,7 @@ Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/
 | Google Chrome on a computer | Yes. Version 123 or later is required |
 | Microsoft Edge on a computer | Yes, the same |
 | Vivaldi on Android, on the desktop site | Works on the one device it was checked on |
-| Quetta on Android, on the desktop site | Planned for 0.9.0. For now no comments flow while Quetta's own ad and tracker blocker is on. The cause is being looked into |
+| Quetta on Android, on the desktop site | Planned for 0.9.0. The cause that stopped it while Quetta's own ad and tracker blocker is on is fixed, but not yet checked on a device |
 | Other browsers on Android | Not checked |
 | Firefox, others | No |
 
