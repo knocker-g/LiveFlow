@@ -121,6 +121,25 @@ function extractBootstrap(nativeMode) {
         if (!config.returned) stop('EXTRACTION_EXCEPTION');
         return { present: true, value: config.value };
     }
+    // The same browsers can put an accessor in the place of ytcfg.data_ too. That one is never run. In this one case the page's own settings are
+    // taken from window.yt.config_ instead, and only if every step there is an own plain value: a getter on that way is refused like the first.
+    // The whole context must be there, and it is checked field by field like the others. No other refusal leads here.
+    function contextBeside(owner) {
+        const guard = Object.getOwnPropertyDescriptor(owner, 'data_');
+        if (!guard || typeof guard.get !== 'function') return null;
+        const plain = (receiver, key) => {
+            const d = object(receiver) ? Object.getOwnPropertyDescriptor(receiver, key) : undefined;
+            if (!d || !Object.prototype.hasOwnProperty.call(d, 'value')) stop('ACCESSOR_FORBIDDEN');
+            return d.value;
+        };
+        const find = () => plain(plain(plain(window, 'yt'), 'config_'), 'INNERTUBE_CONTEXT');
+        const found = find();
+        if (!object(found) || !object(plain(found, 'client'))) stop('INVALID_CONTEXT');
+        const context = project(found);
+        if (!('clientName' in context.client) || !('clientVersion' in context.client)) stop('INVALID_CONTEXT');
+        if (find() !== found || Object.getOwnPropertyDescriptor(owner, 'data_')?.get !== guard.get) stop('ACCESSOR_FORBIDDEN');
+        return { source: 'C4', context };
+    }
     function selectContext() {
         const c1 = lookup(window, 'INNERTUBE_CONTEXT', 2, false, true);
         if (c1.state === 'FOUND') return { source: 'C1', context: project(c1.value) };
@@ -128,6 +147,8 @@ function extractBootstrap(nativeMode) {
         const ytcfg = lookupConfig();
         if (!ytcfg.present) stop('ABSENT_CONTEXT');
         if (!object(ytcfg.value)) stop('IS_YTCFG_NOT_OBJECT');
+        const beside = contextBeside(ytcfg.value);
+        if (beside) return beside;
         const data = lookup(ytcfg.value, 'data_');
         if (!data.present) stop('ABSENT_CONTEXT');
         if (!object(data.value)) stop('IS_YTCFG_DATA_NOT_OBJECT');
