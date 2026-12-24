@@ -4,9 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createReconciler, createNavigationReadiness } = require('../src/navigation-reconciler.js');
 
-function fromHome() {
+function fromHome(opened = null, answer = 'POLICY_DENIED') {
     const document = {}, video = {}, connection = { closed: false }, asked = [], timers = new Map();
-    let now = 0, target = null, state = 'READY', serial = 0;
+    let now = 0, target = opened, state = 'READY', serial = 0, chat, changes = 0;
     const realm = {
         document,
         performance: { now: () => now },
@@ -15,24 +15,26 @@ function fromHome() {
         clearTimeout(id) { timers.delete(id); }
     };
     const authority = {
-        observeTarget(_, initial) { if (initial) initial.home = true; return target; },
+        observeTarget(_, initial) { if (initial && !opened) initial.home = true; return target; },
         observe(_, route, snapshot) {
-            if (snapshot) snapshot.target = target;
+            if (snapshot) { snapshot.target = target; snapshot.chatPlace = chat; }
             return { state, value: { document, watch: document, player: document, video, targetId: target, visible: true, ready: true } };
         }
     };
     const navigation = createNavigationReadiness(authority, realm);
     let wakes = 0;
     const reconciler = createReconciler({
-        authority, realm, navigation, wake() { wakes++; }, sourceOpportunity: () => 0, dataOpportunity: () => null,
+        authority, realm, navigation, wake() { wakes++; }, sourceOpportunity: () => changes, dataOpportunity: () => null,
         dataChannel: {
             route: { tabId: 1, frameId: 0, documentId: 'd' }, connection: () => connection, available: () => true, cancelData() {},
-            async request(operation) { asked.push({ operation, at: now }); return { kind: 'POLICY_DENIED' }; }
+            async request(operation) { asked.push({ operation, at: now }); return { kind: answer }; }
         }
     });
     return {
         asked, video, reconciler,
         open(next) { target = next; },
+        chat(place) { chat = place; },
+        change() { changes++; },
         waiting(on) { state = on ? 'WAIT' : 'READY'; },
         hint: type => navigation.hint(type),
         step: () => reconciler.step(),
@@ -92,13 +94,84 @@ test('from the home page without any hint, the video that became ready is enough
     assert.equal(page.asked.length, 1);
 });
 
-test('from the home page, the video that starts after the navigation ended needs no wait', async () => {
+// The video of a page can play before the rest of the page is there. The data asked for at that moment is not whole, and it is asked for once.
+test('from the home page, a video that plays before the update of the page only makes the wait shorter', async () => {
     const page = fromHome();
     page.open('AAAAAAAAAAA'); page.hint('yt-navigate-finish');
     await page.step();
     page.reconciler.modeHint('playing', page.video);
     await page.step();
-    assert.deepEqual(page.asked.map(row => row.at), [0]);
+    await page.until(1200);
+    assert.deepEqual(page.asked, []);
+    page.hint('yt-page-data-updated'); await page.step();
+    assert.deepEqual(page.asked.map(row => row.at), [1200]);
+    const other = fromHome();
+    other.open('AAAAAAAAAAA'); other.hint('yt-navigate-finish');
+    other.reconciler.modeHint('playing', other.video);
+    await other.step(); await other.until(4999);
+    assert.deepEqual(other.asked, []);
+    await other.until(60000);
+    assert.deepEqual(other.asked.map(row => row.at), [5000]);
+});
+
+test('from the home page, both hints and a playing video are not enough while the page has no place for its chat', async () => {
+    const page = fromHome();
+    page.chat('ZERO');
+    page.open('AAAAAAAAAAA'); page.hint('yt-navigate-finish'); page.hint('yt-page-data-updated');
+    page.reconciler.modeHint('playing', page.video);
+    assert.equal((await page.step()).state, 'WAIT_SOURCE');
+    await page.until(4000);
+    assert.deepEqual(page.asked, []);
+    page.chat('PRESENT'); await page.step();
+    assert.deepEqual(page.asked.map(row => row.at), [4000]);
+    await page.until(60000); await page.step();
+    assert.equal(page.asked.length, 1);
+});
+
+for (const [name, hints, at] of [['after the update', ['yt-navigate-finish', 'yt-page-data-updated'], 10000], ['without the update', ['yt-navigate-finish'], 30000]])
+    test(`from the home page, a chat place that never comes ends the wait ${name} at ${at} ms, with one request`, async () => {
+        const page = fromHome();
+        page.chat('ZERO');
+        page.open('AAAAAAAAAAA'); for (const hint of hints) page.hint(hint);
+        await page.step(); await page.until(at - 1);
+        assert.deepEqual(page.asked, []);
+        await page.until(120000); await page.step();
+        assert.deepEqual(page.asked.map(row => row.at), [at]);
+    });
+
+test('a page opened directly waits for the place of its chat, at most 5 seconds, and not at all when it is there', async () => {
+    for (const [comes, at] of [[0, 0], [1500, 1500], [null, 5000]]) {
+        const page = fromHome('AAAAAAAAAAA');
+        if (comes !== 0) page.chat('ZERO');
+        await page.step();
+        if (comes) { await page.until(comes); page.chat('PRESENT'); await page.step(); }
+        await page.until(60000); await page.step();
+        assert.deepEqual(page.asked.map(row => row.at), [at]);
+    }
+});
+
+test('the one second request after a page without data waits for the page, and there is no third one', async () => {
+    for (const [comes, at] of [[0, 2000], [4000, 5000], [null, 10000]]) {
+        const page = fromHome('AAAAAAAAAAA', 'WAIT_SOURCE');
+        await page.step();
+        assert.deepEqual(page.asked.map(row => row.at), [0]);
+        if (comes !== 0) page.chat('ZERO');
+        for (let i = 0; i < 5; i++) { page.change(); await page.step(); }
+        assert.equal(page.asked.length, 1, 'small changes of the page do not spend it');
+        if (comes) { await page.until(comes); page.chat('PRESENT'); page.change(); await page.step(); }
+        await page.until(60000); page.change(); await page.step(); await page.until(120000);
+        assert.deepEqual(page.asked.map(row => row.at), [0, at]);
+        assert.notEqual(page.asked[0].operation, page.asked[1].operation);
+    }
+});
+
+test('an answer that refuses the page is not asked again, whatever the page does later', async () => {
+    const page = fromHome('AAAAAAAAAAA');
+    await page.step();
+    for (let i = 0; i < 5; i++) { page.change(); page.hint('yt-page-data-updated'); await page.step(); }
+    await page.until(120000);
+    assert.equal(page.asked.length, 1);
+    assert.equal((await page.step()).state, 'ATTEMPT_SPENT_DENY');
 });
 
 test('another video during the wait starts a wait of its own, and the first one is never asked for', async () => {
