@@ -48,6 +48,8 @@ test('workflow is valid JSON/YAML subset with bounded read-only pinned jobs and 
     for (const step of job.steps.filter(s => s.uses)) assert.match(step.uses, /^actions\/[a-z-]+@[0-9a-f]{40}$/);
     const command = job.steps.at(-1);
     assert.ok(command.env.BASE_SHA);
+    // Pull requests and the default branch always get every test, not a selection.
+    assert.match(command.env.INTEGRATION, /inputs\.integration \|\| github\.event_name == 'pull_request' \|\| github\.ref_name == github\.event\.repository\.default_branch/);
     assert.doesNotMatch(command.run, /\$\{\{|npm|npx|playwright|curl|eval/);
     assert.match(command.run, /node tools\/ci.mjs --base "\$BASE_SHA"/);
     assert.match(command.run, /node tools\/ci.mjs --integration/);
