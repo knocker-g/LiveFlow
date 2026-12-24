@@ -80,7 +80,9 @@ Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/
 |---|---|
 | Google Chrome on a computer | Yes. Version 123 or later is required |
 | Microsoft Edge on a computer | Yes, the same |
-| Android (a browser that takes extensions, on the desktop site) | Not checked yet, so not promised |
+| Vivaldi on Android, on the desktop site | Works on the one device it was checked on |
+| Quetta on Android, on the desktop site | Planned for 0.9.0. **It does not work yet** (the bar says "Chat status unknown"). The cause is being looked for |
+| Other browsers on Android | Not checked |
 | Firefox, others | No |
 
 ## Permissions
