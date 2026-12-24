@@ -9,6 +9,15 @@ const {validResponsePolicy}=require('./response-body.js');
 const {createImagePipeline}=require('./image-pipeline.js');
 const statusLog=require('./status-log.js');
 const installations=new WeakMap();
+const {fixedChatURL}=require('./read-transport.js');
+function sendChatRead(realm,url,init,enter){
+ // Resolve against the allowed document origin, never the page's base URI.
+ const target=fixedChatURL(realm.location.origin,url);
+ if(init?.method!=='POST'||init.credentials!=='omit')throw Error('FIXED_READ_ONLY');
+ const options={...init,mode:'same-origin',redirect:'error',referrerPolicy:'no-referrer'};
+ enter?.();
+ return realm.fetch(target,options);
+}
 function startLiveFlow({api,realm,startContent,createManagementUI,createBridge}){
  const log=statusLog.create(realm);
  // Why the last request for the video's data led to no reader. For the log alone.
@@ -201,7 +210,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
     const eligible=()=>current()&&authority.observation(candidate,ownerChannel,true,record.ownerPort?.interruptedRead)==='READY'&&
        (info.mode!=='live'||read===ownerChannel||authority.replayReplacementReadiness(candidate,true,false,true)==='READY');
     return {store:read===ownerChannel?originalStore:read.bound(key),originalTransport:read===ownerChannel,portCurrent,current,eligible,
-     send(url,init,enter){if(!eligible())throw Error('D_SOURCE_EFFECT_DENIED');enter?.();return realm.fetch(url,init);}};
+     send(url,init,enter){if(!eligible())throw Error('D_SOURCE_EFFECT_DENIED');return sendChatRead(realm,url,init,enter);}};
    }});
   const session={observation,transport,prepareTransport:current=>authority.prepareTransport(ownerChannel,candidate,record.ownerPort,current),confirmAdmission:()=>authority.confirmAdmission(ownerChannel,candidate,record.ownerPort),dispose:()=>record.shell?.dispose(),bind(bridge,coordinator,ownerPort){
     if(!coordinator||record.coordinator||ownerPort.readLifetime().document!==document)throw Error('D_L1_BINDING');
@@ -254,4 +263,4 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
  managementUI.schedule();
  const client=Object.freeze({wake,dispose,localState:()=>Object.freeze({stopped,mounted:!!current?.coordinator})});installations.set(document,client);wake();return client;
 }
-module.exports=Object.freeze({startLiveFlow});
+module.exports=Object.freeze({startLiveFlow,sendChatRead});
