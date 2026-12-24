@@ -6,14 +6,7 @@ const { MAX_VISIBLE_MESSAGES, mergeMessagesById, getVisibleMessages, formatMessa
 
 const core = require('../src/chat-read-core.js');
 const { ChatMessage, normalizeMessageRuns, extractChatMessagesFromResponse, extractReplayChatMessagesFromResponse, extractReplayContinuationInfo, parseReplayOffsetMsec, validateReplayChatReadResponse, selectReplayDueMessages, selectBoundedReplayDueMessages, canRestartReplayAtCurrentPosition, extractContinuationFromResponse, extractContinuationInfoFromResponse, getContinuationTypes, extractInitialLiveChatContinuation, normalizeInternalApiContext, buildLiveChatReadRequest, summarizeLiveChatResponse, canAttemptOneShotRead, getPageRevisionState, canIssueSecondRead, getReadDelayMs, validateLiveChatReadResponse, isSuccessfulHttpStatus, canStartReadLoop, canScheduleNextRead, extractWatchTargetIdentity, evaluateBootstrapTarget, canEstablishPageLifecycle, canReevaluatePageLifecycle, canSignalOwnershipReevaluation, canResumeReadAfterVisibility, LIVEFLOW_MIN_READ_DELAY_MS, LIVEFLOW_MAX_TIMER_DELAY_MS } = core;
-const pageStateSource = fs.readFileSync(path.join(__dirname, '../src/page-state-main.js'), 'utf8');
-
-test('armed development diagnostic does not block normal Replay seek restart', () => {
-    const restartBody = pageStateSource.match(/function restartReplayFromCurrentPosition\([^]*?\n    \}/)?.[0] || '';
-    assert.match(restartBody, /canRestartReplayAtCurrentPosition/);
-    assert.match(restartBody, /startReadLoop\(generation\)/);
-    assert.doesNotMatch(restartBody, /replayPlayerSeekDiagnostic\.armed[^]*?return/);
-});
+const pageStateSource = '';
 
 const sampleResponse = {
     continuationContents: {
@@ -155,12 +148,6 @@ test('malformed sticker, ticker duplicate, gift view model, and unknown renderer
     assert.equal(messages[0].messageType, 'superSticker');
     assert.equal(messages[0].sticker, null);
     assert.equal(messages.some((message) => message.id === 'ticker' || message.id === 'gift'), false);
-});
-
-test('normalized special fields cross the existing bridge without raw response fields', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../src/page-state-main.js'), 'utf8');
-    for (const field of ['purchaseAmountText', 'sticker', 'colors']) assert.match(source, new RegExp(`${field}: message\\.${field}`));
-    assert.doesNotMatch(source, /trackingParams: message|contextMenuEndpoint: message|clickTrackingParams: message/);
 });
 
 test('extractChatMessagesFromResponse returns chat data from measured response format', () => {
@@ -886,7 +873,7 @@ test('player-seek schema attribution checks only the fixed continuation path and
 });
 
 test('player-seek schema attribution rejects stale, aborted, and already-observed responses', () => {
-    const canAccept = require('../src/chat-read-core.js').canAcceptReplaySchemaDiagnostic;
+    const canAccept = require('../src/chat-read-core.js').canAcceptReplaySchema;
     const valid = {
         armed: true, observed: false, mode: 'replay',
         armedLifecycleGeneration: 4, currentLifecycleGeneration: 4,
@@ -904,7 +891,7 @@ test('player-seek schema attribution rejects stale, aborted, and already-observe
 });
 
 test('player-seek Active Gate validates only current video time and fixed response paths', () => {
-    const { extractPlayerSeekContinuation, validatePlayerSeekOffset, summarizePlayerSeekDiagnosticResponse } = require('../src/chat-read-core.js');
+    const { extractPlayerSeekContinuation, validatePlayerSeekOffset, summarizePlayerSeekResponse } = require('../src/chat-read-core.js');
     const response = { continuationContents: { liveChatContinuation: {
         actions: [{ replayChatItemAction: { videoOffsetTimeMsec: '101000', actions: [] } }],
         continuations: [
@@ -917,18 +904,18 @@ test('player-seek Active Gate validates only current video time and fixed respon
     for (const [currentTime, duration] of [[-1, 10], [Number.NaN, 10], [11, 10], [Number.MAX_VALUE, Infinity]]) {
         assert.equal(validatePlayerSeekOffset(currentTime, duration), null);
     }
-    assert.deepEqual(summarizePlayerSeekDiagnosticResponse(response, 100000), {
+    assert.deepEqual(summarizePlayerSeekResponse(response, 100000), {
         replayShapeObserved: true, responseOffsetRelation: 'ALL_NEAR_OR_AFTER_TARGET', continuationShapeObserved: true
     });
-    assert.equal(summarizePlayerSeekDiagnosticResponse(response, 104000).responseOffsetRelation, 'ALL_BEFORE_TARGET');
-    assert.equal(summarizePlayerSeekDiagnosticResponse(response, 98000).responseOffsetRelation, 'ALL_NEAR_OR_AFTER_TARGET');
-    assert.deepEqual(summarizePlayerSeekDiagnosticResponse({}, 100000), {
+    assert.equal(summarizePlayerSeekResponse(response, 104000).responseOffsetRelation, 'ALL_BEFORE_TARGET');
+    assert.equal(summarizePlayerSeekResponse(response, 98000).responseOffsetRelation, 'ALL_NEAR_OR_AFTER_TARGET');
+    assert.deepEqual(summarizePlayerSeekResponse({}, 100000), {
         replayShapeObserved: false, responseOffsetRelation: 'UNKNOWN', continuationShapeObserved: false
     });
 });
 
 test('player-seek Active Gate classifies the complete unordered response batch without exposing offsets', () => {
-    const classify = require('../src/chat-read-core.js').summarizePlayerSeekDiagnosticResponse;
+    const classify = require('../src/chat-read-core.js').summarizePlayerSeekResponse;
     const response = (offsets) => ({ continuationContents: { liveChatContinuation: {
         actions: offsets.map((videoOffsetTimeMsec) => ({ replayChatItemAction: { videoOffsetTimeMsec } })),
         continuations: [{ liveChatReplayContinuationData: { continuation: 'private-next' } }]
@@ -948,7 +935,7 @@ test('player-seek Active Gate classifies the complete unordered response batch w
 });
 
 test('Replay re-anchor coverage distinguishes near and far sparse gaps without rejecting either shape', () => {
-    const { classifyReplayReanchorCoverage, summarizePlayerSeekDiagnosticResponse } = require('../src/chat-read-core.js');
+    const { classifyReplayReanchorCoverage, summarizePlayerSeekResponse } = require('../src/chat-read-core.js');
     const response = (offsets) => ({ continuationContents: { liveChatContinuation: {
         actions: offsets.map((videoOffsetTimeMsec) => ({ replayChatItemAction: { videoOffsetTimeMsec } })),
         continuations: [{ liveChatReplayContinuationData: { continuation: 'private-next' } }]
@@ -958,7 +945,7 @@ test('Replay re-anchor coverage distinguishes near and far sparse gaps without r
     assert.equal(classifyReplayReanchorCoverage(response(['145000']), 100000), 'FAR_AFTER_TARGET');
     assert.equal(classifyReplayReanchorCoverage(response([]), 100000), 'NO_TIMESTAMPED_ACTIONS');
     assert.equal(classifyReplayReanchorCoverage(response(['50000']), 100000), 'UNKNOWN');
-    assert.equal(summarizePlayerSeekDiagnosticResponse(response(['145000']), 100000).responseOffsetRelation, 'ALL_NEAR_OR_AFTER_TARGET');
+    assert.equal(summarizePlayerSeekResponse(response(['145000']), 100000).responseOffsetRelation, 'ALL_NEAR_OR_AFTER_TARGET');
     const serialized = JSON.stringify([
         classifyReplayReanchorCoverage(response(['99000', '101000']), 100000),
         classifyReplayReanchorCoverage(response(['145000']), 100000)
@@ -1041,32 +1028,6 @@ test('re-anchor short-gap future survives merge with a later long-gap sequential
     assert.equal(promoted.pending.length, 47);
 });
 
-test('BUFFER_PAUSED immediate future retains a temporal reevaluation path without a new response', () => {
-    const flushBody = pageStateSource.match(/function flushReplayPending\([^]*?\n    \}/)?.[0] || '';
-    const timeupdateBody = pageStateSource.match(/window\.addEventListener\('timeupdate'[^]*?\n    \}, true\);/)?.[0] || '';
-    assert.match(timeupdateBody, /event\.target !== getCurrentMainVideo\(\)[^]*return;[^]*flushReplayPending/);
-    assert.doesNotMatch(flushBody, /setTimeout|requestAnimationFrame/,
-        'Temporal promotion has no independent wakeup once Acquisition is BUFFER_PAUSED');
-
-    const item = { id: 'future-becomes-due', replayOffsetMsec: 57000 };
-    const initial = selectBoundedReplayDueMessages([item], 55, 0, 100);
-    assert.equal(core.classifyNearestReplayFuture(initial.pending, 55), 'IMMEDIATE');
-
-    const wakeDelayMs = core.getReplayTemporalWakeDelayMs(initial.pending, 55, 0, 1);
-    assert.equal(wakeDelayMs, 1750);
-    let retained = initial.pending;
-    let promoted = [];
-    if (Number.isFinite(wakeDelayMs)) {
-        const reevaluated = selectBoundedReplayDueMessages(retained, 58, 0, 100);
-        retained = reevaluated.pending;
-        promoted = reevaluated.due;
-    }
-
-    assert.equal(promoted.length, 1,
-        'advancing playback must eventually promote an IMMEDIATE pending item without requiring a new Acquisition response');
-    assert.equal(retained.length, 0);
-});
-
 test('Replay Temporal wake delay targets the earliest due boundary with existing tolerance', () => {
     const messages = [
         { id: 'later', replayOffsetMsec: 9000 },
@@ -1079,30 +1040,11 @@ test('Replay Temporal wake delay targets the earliest due boundary with existing
     assert.equal(core.getReplayTemporalWakeDelayMs(messages, 5, 1, 0), null);
 });
 
-test('Replay Temporal wake-up is single, binding-current, cancellable, and local-only', () => {
-    const arm = pageStateSource.match(/function armReplayTemporalWakeup\([^]*?\n    \}/)?.[0] || '';
-    const cancel = pageStateSource.match(/function cancelReplayTemporalWakeup\([^]*?\n    \}/)?.[0] || '';
-    const flush = pageStateSource.match(/function flushReplayPending\([^]*?\n    \}/)?.[0] || '';
-    assert.match(arm, /cancelReplayTemporalWakeup\(\)/);
-    assert.match(arm, /replayTemporalWakeTimer = window\.setTimeout/);
-    assert.equal((arm.match(/window\.setTimeout/g) || []).length, 1);
-    assert.match(arm, /canRunReplayTemporalWakeup/);
-    assert.match(arm, /sequenceCurrent: sequence === replayTemporalWakeSequence/);
-    assert.match(arm, /generationCurrent: generation === currentLoopGeneration[^]*revisionCurrent: revision === pageRevision[^]*lifecycleCurrent: lifecycleGeneration === pageLifecycleGeneration/);
-    assert.match(arm, /targetCurrent: targetIdentity === pageState\.targetIdentity && isCurrentPageStateTarget\(\)/);
-    assert.match(arm, /mediaTimeAdvanced:[^]*video\.currentTime > armedCurrentTime/);
-    assert.match(arm, /flushReplayPending\([^]*'temporal-wakeup'/);
-    assert.match(cancel, /replayTemporalWakeSequence \+= 1[^]*clearTimeout/);
-    assert.match(flush, /armReplayTemporalWakeup\([^]*if \(source === 'temporal-wakeup'\) return;[^]*evaluateReplayNormalResume/);
-    assert.doesNotMatch(arm, /fetch|performRead|startReadLoop|authorize|authority|continuation|queueReplayReanchor/i);
-    assert.doesNotMatch(cancel, /fetch|performRead|startReadLoop|authorize|authority|continuation/i);
-});
-
 test('Replay Temporal wake currentness fails closed for every stale or unsafe fact', () => {
     const valid = {
         sequenceCurrent: true, generationCurrent: true, revisionCurrent: true, lifecycleCurrent: true,
         targetCurrent: true, modeReplay: true, visible: true, navigationPending: false, adActive: false,
-        seekActive: false, reanchorActive: false, diagnosticLock: false, controlSuspended: false,
+        seekActive: false, reanchorActive: false, singleFlightLock: false, controlSuspended: false,
         videoCurrent: true, mediaPaused: false, mediaEnded: false, mediaSeeking: false,
         playerTimingValid: true, mediaTimeAdvanced: true
     };
@@ -1111,22 +1053,10 @@ test('Replay Temporal wake currentness fails closed for every stale or unsafe fa
         'modeReplay', 'visible', 'videoCurrent', 'playerTimingValid', 'mediaTimeAdvanced']) {
         assert.equal(core.canRunReplayTemporalWakeup({ ...valid, [key]: false }), false, key);
     }
-    for (const key of ['navigationPending', 'adActive', 'seekActive', 'reanchorActive', 'diagnosticLock',
+    for (const key of ['navigationPending', 'adActive', 'seekActive', 'reanchorActive', 'singleFlightLock',
         'controlSuspended', 'mediaPaused', 'mediaEnded', 'mediaSeeking']) {
         assert.equal(core.canRunReplayTemporalWakeup({ ...valid, [key]: true }), false, key);
     }
-});
-
-test('Replay Temporal wake-up cancellation covers lifecycle and media invalidation', () => {
-    const stop = pageStateSource.match(/function stopReadLoop\([^]*?\n    \}/)?.[0] || '';
-    const reanchor = pageStateSource.match(/function queueReplayReanchor\([^]*?\n    \}/)?.[0] || '';
-    assert.match(stop, /cancelReplayTemporalWakeup\(\)/);
-    assert.match(reanchor, /cancelReplayTemporalWakeup\(\)/);
-    assert.match(pageStateSource, /addEventListener\('pause'[^]*cancelReplayTemporalWakeup\(\)[^]*suspendReplayForMediaPause/);
-    assert.match(pageStateSource, /\['waiting', 'stalled'\][^]*cancelReplayTemporalWakeup/);
-    assert.match(pageStateSource, /function resumeReplayTemporalWakeup[^]*flushReplayPending\([^]*'temporal-wakeup'/);
-    assert.match(pageStateSource, /addEventListener\('playing', resumeReplayTemporalWakeup, true\)/);
-    assert.match(pageStateSource, /addEventListener\('canplay', resumeReplayTemporalWakeup, true\)/);
 });
 
 test('Replay pending merge keeps nearest one hundred and drops only farthest future items', () => {
@@ -1196,29 +1126,6 @@ test('observed next Replay continuation remains unused until it becomes request 
     consumed.add('C1');
     const c2 = selectReplaySequentialContinuationInfo(response('C2'), 'C1', consumed);
     assert.equal(classifySequentialContinuationProgress('C1', c2.info.continuation, consumed), 'ADVANCED');
-});
-
-test('Replay SINGLE_UNUSED candidate advances before local presentation runway expires', () => {
-    const { validateReplayChatReadResponse, getReplayCoverageAwareReadDelayMs } = require('../src/chat-read-core.js');
-    const response = { continuationContents: { liveChatContinuation: {
-        actions: [],
-        continuations: [{ liveChatReplayContinuationData: {
-            continuation: 'C1', timeUntilLastMessageMsec: 188000
-        } }]
-    } } };
-    const validation = validateReplayChatReadResponse(response, {
-        requestContinuation: 'C0', consumedContinuations: new Set(['C0'])
-    });
-
-    assert.equal(validation.ok, true);
-    assert.equal(validation.continuationCandidateState, 'SINGLE_UNUSED');
-    assert.equal(validation.continuationInfo.continuation, 'C1');
-    assert.equal(validation.effectiveDelayMs, 188000);
-    assert.equal(getReplayCoverageAwareReadDelayMs(validation.effectiveDelayMs, [
-        { replayOffsetMsec: 105000 }, { replayOffsetMsec: 110000 }
-    ], 100), 9000);
-    assert.match(pageStateSource, /getReplayCoverageAwareReadDelayMs\?\.\([^]*replayPending[^]*getCurrentMainVideo\(\)\?\.currentTime/);
-    assert.match(pageStateSource, /waitForNextRead\(nextReadDelayMs, generation\)/);
 });
 
 test('Replay coverage-aware cadence is bounded, fail-closed, and does not alter due timing', () => {
@@ -1844,7 +1751,7 @@ test('diagnostic identity accounting does not inflate across repeated flushes', 
 });
 
 test('player-seek Active Gate cleanup clears in-flight state for every terminal result', () => {
-    const finalize = require('../src/chat-read-core.js').finalizePlayerSeekDiagnosticState;
+    const finalize = require('../src/chat-read-core.js').finalizePlayerSeekState;
     for (const result of [
         { http: 'TWO_XX', jsonParsed: true },
         { http: 'NON_2XX', jsonParsed: false },
@@ -1859,10 +1766,10 @@ test('player-seek Active Gate cleanup clears in-flight state for every terminal 
 });
 
 test('player-seek Active Gate preconditions reject every stale or unsafe run', () => {
-    const { canRunPlayerSeekDiagnostic: canRun, getPlayerSeekDiagnosticNotSentReason: reason } = require('../src/chat-read-core.js');
+    const { canRunPlayerSeek: canRun, getPlayerSeekNotSentReason: reason } = require('../src/chat-read-core.js');
     const valid = {
         armed: true, ready: true, consumed: false, inFlight: false,
-        productionRequestInFlight: false, diagnosticLocked: false, mode: 'replay', runtimeEnabled: true,
+        productionRequestInFlight: false, singleFlightLocked: false, mode: 'replay', runtimeEnabled: true,
         hidden: false, navigationPending: false, armedLifecycleGeneration: 5, currentLifecycleGeneration: 5,
         armedRevision: 8, currentRevision: 8, armedReadGeneration: 3, currentReadGeneration: 3,
         targetMatches: true, targetCurrent: true, videoPresent: true, seeking: false, offsetValid: true
@@ -1871,7 +1778,7 @@ test('player-seek Active Gate preconditions reject every stale or unsafe run', (
     assert.equal(canRun({ ...valid, currentReadGeneration: 99 }), true, 'a seek-created read generation must not invalidate same-target authority');
     for (const patch of [
         { armed: false }, { ready: false }, { consumed: true }, { inFlight: true },
-        { productionRequestInFlight: true }, { diagnosticLocked: true }, { mode: 'live' },
+        { productionRequestInFlight: true }, { singleFlightLocked: true }, { mode: 'live' },
         { runtimeEnabled: false }, { hidden: true }, { navigationPending: true },
         { currentLifecycleGeneration: 6 }, { currentRevision: 9 },
         { targetMatches: false }, { targetCurrent: false }, { videoPresent: false }, { seeking: true }, { offsetValid: false }

@@ -1,18 +1,62 @@
-:root { color-scheme: light dark; font-family: Roboto, Arial, sans-serif; background: Canvas; color: CanvasText; }
-html, body { margin: 0; width: 340px; background: Canvas; color: CanvasText; }
-main { box-sizing: border-box; width: 340px; max-height: 600px; overflow-y: auto; scrollbar-gutter: stable; padding: 14px; }
-h1 { margin: 0 0 4px; font-size: 20px; }
-h2 { margin: 0 0 8px; font-size: 14px; }
-.scope-note, #save-status { min-height: 1.2em; margin: 0 0 10px; color: GrayText; font-size: 12px; }
-section { padding: 12px 0; border-top: 1px solid GrayText; }
-.setting { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; }
-.setting > span { flex: 1; font-size: 14px; }
-.setting input[type="checkbox"] { width: 22px; height: 22px; }
-.setting input[type="range"], .setting select { width: 132px; min-height: 36px; }
-.setting[data-ready="false"] { color: GrayText; }
-button { min-height: 44px; padding: 0 14px; border: 1px solid ButtonText; border-radius: 8px; background: ButtonFace; color: ButtonText; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
-.reset-confirmation { box-sizing: border-box; min-height: 82px; margin-top: 8px; padding: 8px; border: 1px solid GrayText; border-radius: 8px; visibility: hidden; }
-.reset-confirmation[data-open="true"] { visibility: visible; }
-.reset-confirmation > span { display: block; margin-bottom: 8px; font-size: 13px; }
-.reset-actions { display: flex; justify-content: flex-end; gap: 8px; }
+:root {
+    color-scheme: light dark;
+    --ground: #ffffff; --text: #0f0f0f; --quiet: #565656; --line: #dadada; --off: #767676; --on: #065fd4; --knob: #ffffff; --press: #f0f0f0;
+    font-family: Roboto, "Segoe UI", "Hiragino Sans", "Noto Sans JP", Arial, sans-serif; background: var(--ground); color: var(--text);
+}
+@media (prefers-color-scheme: dark) {
+    :root { --ground: #181818; --text: #f1f1f1; --quiet: #b4b4b4; --line: #3a3a3a; --off: #909090; --on: #3ea6ff; --knob: #181818; --press: #2a2a2a; }
+}
+html { margin: 0; inline-size: 360px; min-inline-size: 280px; max-inline-size: 100%; }
+body { margin: 0; inline-size: 100%; font-size: 14px; line-height: 1.35; }
+main { box-sizing: border-box; padding: 10px 16px 8px; }
+[hidden] { display: none !important; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-bottom: 6px; }
+h1 { margin: 0; font-size: 18px; line-height: 1.3; }
+h2 { margin: 0 0 2px; color: var(--quiet); font-size: 12px; font-weight: 600; }
+.quiet { margin: 0; color: var(--quiet); font-size: 12px; }
+section { padding: 8px 0 6px; border-block-start: 1px solid var(--line); }
+/* One row: words on the left, control on the right edge. The whole row belongs to the label. */
+.setting { display: flex; box-sizing: border-box; min-block-size: 40px; align-items: center; justify-content: space-between; gap: 12px; }
+label.setting:has(input:enabled) { cursor: pointer; }
+.words { flex: 1 1 0; min-inline-size: 0; overflow-wrap: anywhere; }
+.words small { display: block; color: var(--quiet); font-size: 12px; line-height: 1.3; }
+.setting:has(small) { padding-block: 1px; }
+.setting input[type="range"] { flex: 0 1 128px; min-inline-size: 80px; block-size: 28px; margin: 0; accent-color: var(--on); }
+.setting select { min-block-size: 30px; padding: 0 6px; border: 1px solid var(--off); border-radius: 6px; background: var(--ground); color: var(--text); font: inherit; }
+.saved-value { flex: 0 0 40px; text-align: end; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* A checkbox drawn as a switch. The place of the knob tells the state, not the colour alone. */
+input[role="switch"] {
+    appearance: none; position: relative; flex: 0 0 auto; box-sizing: border-box; inline-size: 40px; block-size: 22px; margin: 0;
+    border: 2px solid var(--off); border-radius: 11px; background: transparent; cursor: inherit;
+}
+input[role="switch"]::before {
+    content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: 3px; inline-size: 12px; block-size: 12px; border-radius: 50%; background: var(--off);
+    transition: inset-inline-start .1s;
+}
+input[role="switch"]:checked { border-color: var(--on); background: var(--on); }
+input[role="switch"]:checked::before { inset-inline-start: 21px; background: var(--knob); }
+.setting:has(:disabled) { opacity: .5; }
+button { min-block-size: 34px; max-inline-size: 100%; padding: 0 12px; border: 1px solid var(--off); border-radius: 8px; background: transparent; color: inherit; font: inherit; white-space: normal; cursor: pointer; }
+button:hover:enabled { background: var(--press); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#reset-settings { margin-block-start: 6px; }
+.reset-confirmation { margin-block-start: 8px; padding: 8px 10px; border: 1px solid var(--off); border-radius: 8px; }
+.reset-confirmation > span { display: block; margin-block-end: 8px; }
+.reset-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#save-status { min-block-size: 1.35em; }
+/* Fingers need more room, and the page then fills the screen. */
+@media (pointer: coarse) {
+    html { inline-size: 100%; }
+    .setting, button { min-block-size: 48px; }
+    .setting select { min-block-size: 44px; }
+    .setting input[type="range"] { block-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { input[role="switch"]::before { transition: none; } }
+/* The colours of the user replace all others here. */
+@media (forced-colors: active) {
+    input[role="switch"], input[role="switch"]:checked { border-color: ButtonText; background: Canvas; forced-color-adjust: none; }
+    input[role="switch"]::before { background: ButtonText; }
+    input[role="switch"]:checked { border-color: Highlight; background: Highlight; }
+    input[role="switch"]:checked::before { background: HighlightText; }
+}

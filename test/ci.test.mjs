@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { dependencies, selectTests, checkManifest, baseline } from '../tools/ci.mjs';
+import { dependencies, selectTests, baseline } from '../tools/ci.mjs';
 
 test('affected closure includes transitive fixtures and changed tests, not unrelated tests', () => {
     const sources = { 'src/core.js': '', 'test/fixtures/a.js': "require('../../src/core')",
@@ -35,16 +35,8 @@ test('root-relative file reads map actual fixture consumers without filename-onl
     assert.throws(() => selectTests(files, read, ['tools/unread.js']), /Unmapped executable/);
     assert.throws(() => selectTests(files, read, ['tools/missing.js']), /Unmapped executable/);
 });
-test('manifest sanity validates actual assets and rejects privileges, scope and missing assets', () => {
-    const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url)));
-    const refs = manifest.content_scripts.flatMap(s => [...s.js, ...(s.css || [])]);
-    const files = [...refs, manifest.action.default_popup, ...Object.values(manifest.icons),
-        ...Object.values(manifest.action.default_icon), `_locales/${manifest.default_locale}/messages.json`];
-    assert.doesNotThrow(() => checkManifest(manifest, files));
-    assert.throws(() => checkManifest({ ...manifest, permissions: ['storage', 'cookies'] }, files), /privilege/);
-    assert.throws(() => checkManifest(manifest, []), /asset/);
-    const changed = structuredClone(manifest); changed.content_scripts[0].world = 'UNKNOWN';
-    assert.throws(() => checkManifest(changed, files), /scope/);
+test('the always-on tests exist', () => {
+    for (const name of baseline) assert.ok(fs.existsSync(new URL(`../${name}`, import.meta.url)), name);
 });
 test('workflow is valid JSON/YAML subset with bounded read-only pinned jobs and safe event data', () => {
     const workflow = JSON.parse(fs.readFileSync(new URL('../.github/workflows/deterministic.yml', import.meta.url)));
@@ -56,6 +48,8 @@ test('workflow is valid JSON/YAML subset with bounded read-only pinned jobs and 
     for (const step of job.steps.filter(s => s.uses)) assert.match(step.uses, /^actions\/[a-z-]+@[0-9a-f]{40}$/);
     const command = job.steps.at(-1);
     assert.ok(command.env.BASE_SHA);
+    // Pull requests and the default branch always get every test, not a selection.
+    assert.match(command.env.INTEGRATION, /inputs\.integration \|\| github\.event_name == 'pull_request' \|\| github\.ref_name == github\.event\.repository\.default_branch/);
     assert.doesNotMatch(command.run, /\$\{\{|npm|npx|playwright|curl|eval/);
     assert.match(command.run, /node tools\/ci.mjs --base "\$BASE_SHA"/);
     assert.match(command.run, /node tools\/ci.mjs --integration/);

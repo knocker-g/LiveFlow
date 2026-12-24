@@ -1,48 +1,155 @@
 {
-    "extensionName": {
-        "message": "LiveFlow"
-    },
-    "extensionDescription": {
-        "message": "A read-only extension that displays YouTube Live Chat as a comment overlay"
-    },
-    "managementBarLabel": {
-        "message": "LiveFlow controls"
-    },
-    "liveFlowOn": {
-        "message": "LiveFlow ON"
-    },
-    "liveFlowOff": {
-        "message": "LiveFlow OFF"
-    },
-    "globalSettingsNote": { "message": "Applies across YouTube" },
-    "commentsSection": { "message": "Comments" },
-    "appearanceSection": { "message": "Appearance" },
-    "adaptiveSection": { "message": "Adaptive" },
-    "nativeChatSection": { "message": "Native Chat" },
-    "otherSection": { "message": "Other" },
-    "guestComments": { "message": "Guest" },
-    "memberComments": { "message": "Member" },
-    "moderatorComments": { "message": "Moderator" },
-    "ownerComments": { "message": "Owner" },
-    "yourComments": { "message": "You" },
-    "superChatComments": { "message": "Super Chat" },
-    "superStickerComments": { "message": "Super Sticker" },
-    "membershipComments": { "message": "Membership" },
-    "showAvatars": { "message": "Show avatars" },
-    "showPinnedComments": { "message": "Show pinned comments" },
-    "fontSize": { "message": "Font size" },
-    "commentSpeed": { "message": "Comment speed" },
-    "opacity": { "message": "Opacity" },
-    "emojiImages": { "message": "Emoji images" },
-    "adaptiveDensity": { "message": "Adaptive density" },
-    "avoidSubtitles": { "message": "Avoid subtitles" },
-    "chatClosedEnablesLiveFlow": { "message": "Turn LiveFlow on when Chat closes" },
-    "liveFlowOffOpensChat": { "message": "Open Chat when LiveFlow turns off" },
-    "automatic": { "message": "Auto" },
-    "resetSettings": { "message": "Reset settings" },
-    "resetConfirmation": { "message": "Reset all settings to their defaults?" },
-    "cancel": { "message": "Cancel" },
-    "confirmReset": { "message": "Reset" },
-    "settingsSaved": { "message": "Saved" },
-    "settingsReset": { "message": "Settings reset" }
+  "extensionName": {
+    "message": "LiveFlow"
+  },
+  "extensionDescription": {
+    "message": "A read-only extension that displays YouTube Live Chat as a comment overlay"
+  },
+  "managementBarLabel": {
+    "message": "LiveFlow controls"
+  },
+  "liveFlowOn": {
+    "message": "LiveFlow ON"
+  },
+  "liveFlowOff": {
+    "message": "LiveFlow OFF"
+  },
+  "globalSettingsNote": {
+    "message": "Applies across YouTube"
+  },
+  "commentsSection": {
+    "message": "Display elements"
+  },
+  "appearanceSection": {
+    "message": "Text and appearance"
+  },
+  "showAvatars": {
+    "message": "Show avatars"
+  },
+  "fontSize": {
+    "message": "Font size"
+  },
+  "opacity": {
+    "message": "Opacity"
+  },
+  "emojiImages": {
+    "message": "Emoji images"
+  },
+  "chatClosedEnablesLiveFlow": {
+    "message": "Turn LiveFlow on when Chat closes"
+  },
+  "liveFlowOffOpensChat": {
+    "message": "Open Chat when LiveFlow turns off"
+  },
+  "automatic": {
+    "message": "Auto"
+  },
+  "resetSettings": {
+    "message": "Reset settings"
+  },
+  "resetConfirmation": {
+    "message": "Reset all settings to their defaults?"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "confirmReset": {
+    "message": "Reset"
+  },
+  "settingsSaved": {
+    "message": "Saved"
+  },
+  "settingsReset": {
+    "message": "Settings reset"
+  },
+  "settingsLanguage": {
+    "message": "en"
+  },
+  "showUsernames": {
+    "message": "Show usernames"
+  },
+  "roleColorsEnabled": {
+    "message": "Role colors"
+  },
+  "roleColorsDescription": {
+    "message": "Colors members, moderators, and channel owners."
+  },
+  "specialPresentationMode": {
+    "message": "Super Chat cards"
+  },
+  "specialCardsDescription": {
+    "message": "Applies to Super Chats and Super Stickers."
+  },
+  "manual": {
+    "message": "Manual"
+  },
+  "manualFontScale": {
+    "message": "Text size scale"
+  },
+  "settingsSaveFailed": {
+    "message": "Settings could not be saved"
+  },
+  "settingsLoadFailed": {
+    "message": "Settings could not be loaded"
+  },
+  "settingsResetFailed": {
+    "message": "Settings could not be reset"
+  },
+  "restartMoving": {
+    "message": "Restart danmaku"
+  },
+  "movingReset": {
+    "message": "Restarting danmaku…"
+  },
+  "movingAd": {
+    "message": "Waiting for ad to end"
+  },
+  "movingAuto": {
+    "message": "Recovering…"
+  },
+  "movingUnknown": {
+    "message": "Chat status unknown"
+  },
+  "movingNone": {
+    "message": "Chat unavailable"
+  },
+  "movingStop": {
+    "message": "Danmaku stopped. Reload the page."
+  },
+  "movingPrepare": {
+    "message": "Preparing danmaku"
+  },
+  "movingWait": {
+    "message": "Waiting for new comments"
+  },
+  "movingPause": {
+    "message": "Playback is paused"
+  },
+  "movingFlow": {
+    "message": "Danmaku is moving"
+  },
+  "shortPrepare": {
+    "message": "Starting"
+  },
+  "shortWait": {
+    "message": "Waiting"
+  },
+  "shortAuto": {
+    "message": "Resuming"
+  },
+  "shortStop": {
+    "message": "Reload"
+  },
+  "reloadPage": {
+    "message": "Reload page"
+  },
+  "imagesUnavailable": {
+    "message": "Images are not available right now. Text comments keep flowing."
+  },
+  "otherSection": {
+    "message": "Other"
+  },
+  "showAvatarsDescription": {
+    "message": "Shows the author's avatar next to a comment."
+  }
 }

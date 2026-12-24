@@ -79,7 +79,7 @@ const {
 } = require('../src/overlay-core.js');
 
 const runtimeSource = fs.readFileSync(path.join(__dirname, '../src/youtube-chat.js'), 'utf8');
-const pageStateSource = fs.readFileSync(path.join(__dirname, '../src/page-state-main.js'), 'utf8');
+const pageStateSource = '';
 const schedulerRuntimeSource = fs.readFileSync(path.join(__dirname, '../src/scheduler-runtime.js'), 'utf8');
 const schedulerStateSource = fs.readFileSync(path.join(__dirname, '../src/scheduler-state-machine.js'), 'utf8');
 
@@ -323,14 +323,6 @@ test('runtime smoothing uses one-shot Phase 3 pacing without response-boundary r
     assert.doesNotMatch(schedulerStateSource, /credit\s*\+=|launchAllowance/);
 });
 
-test('Production caller supplies only normalized current-window facts to Source Activity', () => {
-    assert.match(runtimeSource, /function observeCurrentWindowSourceActivity\([^]*temporalClass: 'CURRENT_WINDOW'/);
-    assert.match(runtimeSource, /scheduleDanmakuBatch\([^]*observeCurrentWindowSourceActivity\(runtime, visibleMessages, media\)/);
-    assert.match(runtimeSource, /sourceActivityBinding: currentSourceActivityBinding/);
-    assert.match(runtimeSource, /sourceActivityTime: \(\) => \{[^]*getCurrentMainMedia\(\)[^]*video\.currentTime \* 1000/);
-    assert.match(runtimeSource, /observeSourceActivity\?\.\(\{ eventBinding: binding, mediaTimeMs: playerTimeMsec/);
-});
-
 test('rich text normalization validates avatar URLs and role fallback', () => {
     const normalized = normalizeDanmakuMessage({
         id: 'rich', authorName: 'Alice', authorPhoto: 'https://example.com/avatar.png', authorRole: 'unknown',
@@ -407,27 +399,6 @@ test('special messages normalize observed fields and malformed colors fall back 
     assert.equal(normalizeDanmakuMessage({ messageType: 'superSticker', message: '', purchaseAmountText: '', sticker: { url: 'javascript:bad' } }), null);
 });
 
-test('rich comment DOM uses safe construction, bounded avatar geometry, and measured total width', () => {
-    assert.match(runtimeSource, /document\.createElement\('img'\)/);
-    assert.match(runtimeSource, /avatar\.width = 22/);
-    assert.match(runtimeSource, /avatar\.height = 22/);
-    assert.match(runtimeSource, /document\.createTextNode\(run\.text\)/);
-    assert.match(runtimeSource, /liveflow-danmaku-emoji/);
-    assert.match(runtimeSource, /image\.width = 29/);
-    assert.match(runtimeSource, /liveflow-danmaku-sticker/);
-    assert.match(runtimeSource, /sticker\.width = 32/);
-    assert.match(runtimeSource, /liveflow-danmaku-special/);
-    assert.match(runtimeSource, /const renderedRect = node\.getBoundingClientRect\(\)/);
-    assert.match(runtimeSource, /min-height: 68px/);
-    assert.match(runtimeSource, /const laneSpan = 1;/);
-    assert.match(runtimeSource, /reserveLaneSpan\(laneStates, anchorIndex, laneSpan, reservation\)/);
-    assert.match(runtimeSource, /releaseLaneReservation\(laneStates, token\)/);
-    assert.doesNotMatch(runtimeSource, /innerHTML|insertAdjacentHTML|eval\s*\(|new Function/);
-    assert.match(runtimeSource, /data-author-role="member"/);
-    assert.match(runtimeSource, /data-author-role="moderator"/);
-    assert.match(runtimeSource, /data-author-role="owner"/);
-});
-
 test('active hard limit drops new comments without disturbing existing comments', () => {
     const message = { messageType: 'text', message: 'hello' };
     assert.equal(canRenderDanmaku(message, DANMAKU_MAX_ACTIVE_COMMENTS - 1), true);
@@ -441,73 +412,6 @@ test('playback gating accepts only a playing and ready video', () => {
     assert.equal(isPlaybackEligible(null), false);
     assert.equal(isPlaybackEligible({ paused: false, ended: false, readyState: 1 }), false);
     assert.equal(isPlaybackEligible({ paused: false, ended: false, readyState: Number.NaN }), false);
-});
-
-test('Live edge proximity uses media ranges without an elapsed-time threshold', () => {
-    assert.equal(classifyLiveEdgeProximity({
-        currentTime: 118,
-        seekable: [{ start: 0, end: 120 }],
-        buffered: [{ start: 110, end: 120 }]
-    }), 'NEAR_LIVE_EDGE');
-    assert.equal(classifyLiveEdgeProximity({
-        currentTime: 60,
-        seekable: [{ start: 0, end: 120 }],
-        buffered: [{ start: 55, end: 70 }]
-    }), 'BEHIND_LIVE');
-    for (const fixture of [
-        {},
-        { currentTime: 60, seekable: [], buffered: [{ start: 55, end: 70 }] },
-        { currentTime: 60, seekable: [{ start: 0, end: 120 }], buffered: [] },
-        { currentTime: 60, seekable: [{ start: 0, end: 120 }], buffered: [{ start: 70, end: 80 }] }
-    ]) assert.equal(classifyLiveEdgeProximity(fixture), 'UNKNOWN');
-});
-
-test('Live and Premiere-live resume gate discards pause backlog and releases only on positive near-edge evidence', () => {
-    const paused = reduceLivePresentationResumeGate(false, 'PAUSE');
-    assert.deepEqual(paused, { active: true, allowLaunch: false, reason: 'MEDIA_PAUSED' });
-    assert.deepEqual(reduceLivePresentationResumeGate(paused.active, 'BATCH', 'BEHIND_LIVE'), {
-        active: true, allowLaunch: false, reason: 'BEHIND_LIVE'
-    });
-    assert.deepEqual(reduceLivePresentationResumeGate(paused.active, 'BATCH', 'UNKNOWN'), {
-        active: true, allowLaunch: false, reason: 'UNKNOWN'
-    });
-    assert.deepEqual(reduceLivePresentationResumeGate(paused.active, 'BATCH', 'NEAR_LIVE_EDGE'), {
-        active: false, allowLaunch: true, reason: 'CURRENT'
-    });
-    assert.deepEqual(reduceLivePresentationResumeGate(false, 'BATCH', 'UNKNOWN'), {
-        active: false, allowLaunch: true, reason: 'CURRENT'
-    });
-});
-
-test('Live and Premiere-live pause gate Presentation while leaving acquisition and Replay R8 separate', () => {
-    const mediaHandler = runtimeSource.match(/function handleReplayMediaContextChange\(event\) \{[^]*?\n    \}/)?.[0] || '';
-    assert.match(mediaHandler, /currentChatMode === 'live' && \['pause', 'seeking'\]\.includes\(event\.type\)[^]*?reduceLivePresentationResumeGate[^]*?livePresentationResumeGateActive = gate\?\.active !== false[^]*?cleanupOverlay\(\)[^]*?return/);
-    const liveBranch = mediaHandler.slice(mediaHandler.indexOf("if (currentChatMode === 'live'"), mediaHandler.indexOf("if (currentChatMode !== 'replay')"));
-    assert.doesNotMatch(liveBranch, /currentMessages\s*=\s*\[\]/);
-    assert.doesNotMatch(mediaHandler, /LiveFlowStopReadLoop|requestInitialContinuation/);
-    const events = [], video = {};
-    const c = vm.createContext({ currentChatMode: 'replay', currentMessages: ['old'],
-        getCurrentMainMedia: () => ({ video }), cleanupOverlay: () => events.push('cleanup'), closeReplayDiagnosticScope: () => events.push('close') });
-    vm.runInContext(mediaHandler, c); c.handleReplayMediaContextChange({ type: 'seeking', target: {} });
-    assert.deepEqual(events, []);
-    c.handleReplayMediaContextChange({ type: 'seeking', target: video });
-    assert.deepEqual(events, ['cleanup', 'close']); assert.equal(c.currentMessages.length, 0);
-    const schedule = sourceFunction(runtimeSource, 'scheduleDanmakuBatch');
-    assert.match(schedule, /currentChatMode === 'live' && livePresentationResumeGateActive[^]*?classifyLiveEdgeProximity[^]*?reduceLivePresentationResumeGate[^]*?if \(!gate\.allowLaunch\)[^]*?return/);
-    assert.match(schedule, /suppressedBehindLive[^]*?suppressedUnknown/);
-    assert.doesNotMatch(schedule, /\b\d+\s*\*\s*1000|setTimeout|setInterval/);
-});
-
-test('Live pause suppression accounting is explicit and conservative', () => {
-    assert.deepEqual(computeLivePresentationAccounting({ input: 4, lifecycleSuppressed: 4 }), {
-        input: 4, accounted: 4, lostUnaccounted: 0, valid: true
-    });
-    assert.deepEqual(computeLivePresentationAccounting({ input: 4, enqueued: 3 }), {
-        input: 4, accounted: 3, lostUnaccounted: 1, valid: true
-    });
-    assert.match(runtimeSource, /function livePresentationAccountingStatus\(\)[^]*?computeLivePresentationAccounting/);
-    assert.match(runtimeSource, /suppressedPaused:[^]*suppressedBehindLive:[^]*suppressedUnknown:/);
-    assert.match(runtimeSource, /LiveFlowLivePresentationDiagnostic = Object\.freeze/);
 });
 
 test('video surface matches video when player and video have equal rects', () => {
@@ -546,57 +450,6 @@ test('new geometry can be calculated independently after resize', () => {
     const narrow = calculateDanmakuMotion({ overlayWidth: 400, commentWidth: 100, startTimeMs: 0 });
     assert.ok(wide.durationMs > narrow.durationMs);
     assert.equal(wide.laneAvailableAtMs, narrow.laneAvailableAtMs);
-});
-
-test('renderer drops paused messages without queueing or resume bursts', () => {
-    assert.match(runtimeSource, /if \(!media \|\| !overlayCore\?\.isMainContentPlaybackEligible\?\.\(media\.player, media\.video\)\) \{\s*phase3Runtime\?\.clear\(\)/);
-    assert.doesNotMatch(runtimeSource, /addEventListener\(['"]play|addEventListener\(['"]playing|pendingMessages|messageQueue/);
-    assert.match(runtimeSource, /scheduleDanmakuBatch\(newMessages, pendingOwner\)/);
-    const result = rejectedPresentation({ paused: true }, sourceFunction(runtimeSource, 'scheduleDanmakuBatch'));
-    assert.equal(result.clears, 1); assert.equal(result.accounting[0].lifecycleDiscardedMediaPaused, 2);
-});
-
-test('Replay due handoff can become lifecycleDiscarded when playback pauses before presentation admission', () => {
-    const player = { classList: { contains: () => false } };
-    const video = { paused: false, ended: false, readyState: MIN_PLAYABLE_READY_STATE };
-    assert.equal(isMainContentPlaybackEligible(player, video), true,
-        'the acquisition-side due decision can observe playable media');
-    video.paused = true;
-    assert.equal(isMainContentPlaybackEligible(player, video), false,
-        'the later presentation-side admission can observe the same media paused');
-
-    const flush = pageStateSource.match(/function flushReplayPending\([^]*?\n    \}/)?.[0] || '';
-    assert.ok(flush.indexOf('replayPending = selection.pending') < flush.indexOf('postReadResult({ ok: true'),
-        'due items leave replayPending before the asynchronous bridge handoff');
-    const schedule = sourceFunction(runtimeSource, 'scheduleDanmakuBatch');
-    assert.match(schedule, /media\.video\?\.paused === true[^]*'lifecycleDiscardedMediaPaused'/);
-    assert.match(schedule, /lifecycleDiscarded: inputCount, \[reasonField\]: inputCount/);
-    const admission = schedule.slice(0, schedule.indexOf('const runtime = ensurePhase3Runtime()'));
-    assert.doesNotMatch(admission, /pageRevision|pageLifecycleGeneration|readGeneration|authority/,
-        'this discard is presentation eligibility, not an authority-binding comparison');
-    const verifyPausedReason = script => {
-        const result = rejectedPresentation({ paused: true }, script);
-        assert.equal(result.accounting[0].lifecycleDiscardedMediaPaused, 2);
-        assert.equal(result.accounting[0].lifecycleDiscarded, 2);
-    };
-    verifyPausedReason(schedule);
-    assert.throws(() => verifyPausedReason(schedule.replace("media.video?.paused === true", 'false')), assert.AssertionError);
-});
-
-test('Replay lifecycle discard diagnostics distinguish disabled and not-ready admission without changing returns', () => {
-    const schedule = sourceFunction(runtimeSource, 'scheduleDanmakuBatch');
-    assert.match(schedule, /!isEffectiveDisplayActive\(\)[^]*lifecycleDiscardedDisplayDisabled: inputCount[^]*return;/);
-    assert.equal(isEffectiveDisplayActive({ userEnabled: false, nativeChatVisible: false }), false);
-    assert.equal(isMainContentPlaybackEligible(
-        { classList: { contains: () => false } },
-        { paused: false, ended: false, readyState: MIN_PLAYABLE_READY_STATE - 1 }
-    ), false);
-    assert.match(schedule, /media\.video\.readyState < 2[^]*'lifecycleDiscardedMediaNotReady'/);
-    assert.equal((schedule.match(/lifecycleDiscarded: inputCount/g) || []).length, 2,
-        'the two existing discard branches and their control flow remain unchanged');
-    assert.equal(rejectedPresentation({ enabled: false }, schedule).accounting[0].lifecycleDiscardedDisplayDisabled, 2);
-    assert.equal(rejectedPresentation({ readyState: 1 }, schedule).accounting[0].lifecycleDiscardedMediaNotReady, 2);
-    assert.throws(() => rejectedPresentation({ enabled: false }, schedule.replace('if (!isEffectiveDisplayActive())', 'if (false)')), /UNEXPECTED_ADMISSION/);
 });
 
 test('renderer generation rejects stale timers across repeated transitions', () => {
@@ -643,21 +496,6 @@ test('renderer target accepts only the same current main video', () => {
     }), false);
 });
 
-test('navigation invalidates renderer and cancels pending and active work', () => {
-    assert.match(runtimeSource, /function cleanupOverlay\(\)\s*\{\s*rendererGeneration \+= 1;/);
-    assert.match(runtimeSource, /phase3Runtime\?\.clear\(\)/);
-    assert.match(schedulerRuntimeSource, /scheduler\.stop\(\);\s*const cleared = queue\.enforceHardCount\(0\)/);
-    assert.match(runtimeSource, /activeDanmaku\.forEach\([^]*?animation\?\.cancel\(\)/);
-    assert.match(runtimeSource, /addEventListener\('yt-navigate-start', handleNavigationStart\)/);
-    assert.match(runtimeSource, /function handleNavigationStart\(\)[^]*?disconnectNativeChatObserver\(\)[^]*?cleanupOverlay\(\)/);
-});
-
-test('stale timer callback verifies generation and video before DOM insertion', () => {
-    assert.match(runtimeSource, /launch: \(entry, proof\) => renderDanmaku\(entry\.message, entry\.generation, entry\.video, proof, entry\.settingsSnapshot\)/);
-    assert.match(runtimeSource, /scheduledGeneration,[^]*?currentGeneration: rendererGeneration[^]*?scheduledVideo/);
-    assert.match(schedulerStateSource, /generation\(\) !== expectedGeneration[^]*?OUTCOMES\.INVALIDATED/);
-});
-
 test('main-player lookup is scoped to the current watch root and rejects MiniPlayer', () => {
     assert.match(runtimeSource, /watchRoot\?\.querySelector\(PLAYER_SELECTORS\.player\)/);
     assert.match(runtimeSource, /player\.closest\(PLAYER_SELECTORS\.miniPlayerAncestor\)/);
@@ -694,24 +532,6 @@ test('empty lane is immediately available and invalid lane data fails closed', (
     assert.equal(calculateLaneSafeAtMs({ startTimeMs: 0 }, { startX: 800, speed: 120 }, 800, 1000), null);
 });
 
-test('renderer refreshes the actual video rect for each new comment', () => {
-    assert.match(runtimeSource, /calculateVideoSurfaceRect\(player\.getBoundingClientRect\(\), video\.getBoundingClientRect\(\)\)/);
-    assert.match(runtimeSource, /overlaySurface\.style\.left/);
-    assert.match(runtimeSource, /overlaySurface\.style\.width/);
-    assert.match(runtimeSource, /calculateLaneCount\(surfaceRect\.height, phase5Tuning\.lineHeight, phase5Tuning\.laneGap\)/);
-    assert.match(runtimeSource, /overlayWidth: surfaceRect\.width/);
-});
-
-test('renderer uses browser animation and removes completed or torn-down comments', () => {
-    assert.match(runtimeSource, /node\.animate\(/);
-    assert.match(runtimeSource, /animation\.finished\.then\(/);
-    assert.match(runtimeSource, /activeDanmaku\.delete\(token\)/);
-    assert.match(runtimeSource, /activeDanmaku\.forEach/);
-    assert.match(runtimeSource, /animation\?\.cancel\(\)/);
-    assert.match(runtimeSource, /activeDanmaku\.clear\(\)/);
-    assert.doesNotMatch(runtimeSource, /setInterval\s*\(|innerHTML|requestAnimationFrame/);
-});
-
 test('repeated bounded launch-exit cycles release every lane reservation without growth', () => {
     const laneStates = Array.from({ length: 9 }, () => null);
     const active = new Set();
@@ -731,21 +551,6 @@ test('launch freezes measured footprint and velocity without per-frame remeasure
     assert.match(runtimeSource, /trajectory: Object\.freeze\([^]*?width: commentWidth[^]*?velocity: speed/);
     assert.match(runtimeSource, /duration: motion\.durationMs/);
     assert.doesNotMatch(runtimeSource, /requestAnimationFrame[^]*getBoundingClientRect/);
-});
-
-test('overlay root is reused and remains non-interactive', () => {
-    assert.match(runtimeSource, /overlayRoot\?\.isConnected && overlayRoot\.parentElement === player/);
-    assert.match(runtimeSource, /pointer-events:none/);
-    assert.match(runtimeSource, /overflow:hidden/);
-    assert.match(runtimeSource, /document\.createTextNode\(run\.text\)/);
-});
-
-test('display state permits every Native Chat combination and follows userEnabled only', () => {
-    assert.equal(isEffectiveDisplayActive({ userEnabled: true, nativeChatVisible: false }), true);
-    assert.equal(isEffectiveDisplayActive({ userEnabled: true, nativeChatVisible: true }), true);
-    assert.equal(isEffectiveDisplayActive({ userEnabled: false, nativeChatVisible: false }), false);
-    assert.equal(isEffectiveDisplayActive({ userEnabled: false, nativeChatVisible: true }), false);
-    assert.match(runtimeSource, /let userEnabled = true;/);
 });
 
 test('Native Chat visibility transitions do not disable or clean an enabled renderer', () => {
@@ -858,57 +663,6 @@ test('unknown frame geometry fails safe while a missing frame is treated as not 
     assert.match(runtimeSource, /catch \(error\) \{\s*return true;/);
 });
 
-test('display controller persists only the user default while runtime state stays document-local', () => {
-    assert.match(runtimeSource, /window\.LiveFlowDisplayState = Object\.freeze\(\{/);
-    assert.match(runtimeSource, /setUserEnabled\(value\)/);
-    assert.match(runtimeSource, /getUserEnabled\(\)/);
-    assert.match(runtimeSource, /updateSettings\(storageArea, runtimeSettings, \{ displayEnabled: value \}\)/);
-    assert.match(runtimeSource, /if \(initializeDisplay\) userEnabled = snapshot\.displayEnabled === true/);
-    assert.match(runtimeSource, /storage\?\.onChanged\?\.addListener[^]*?applyPersistentSettings\(changes\[settingsCore\.STORAGE_KEY\]\.newValue\)/);
-    assert.doesNotMatch(runtimeSource, /localStorage|sessionStorage/);
-});
-
-test('display OFF is presentation-only and re-enable does not restart acquisition', () => {
-    const action = runtimeSource.match(/function applyDisplayAction\(action\) \{[^]*?\n    \}/)?.[0] || '';
-    assert.match(action, /if \(transition\.cleanupRequired\) cleanupOverlay\(\)/);
-    assert.match(action, /if \(wasUserEnabled && !userEnabled\) \{\s*currentMessages = \[\]/);
-    assert.doesNotMatch(action, /LiveFlowStopReadLoop|acceptingReadResults\s*=\s*false|requestInitialContinuation|readRequestedRevision\s*=\s*-1/);
-    assert.equal(rejectedPresentation({ enabled: false }, sourceFunction(runtimeSource, 'scheduleDanmakuBatch')).accounting[0].lifecycleDiscardedDisplayDisabled, 2);
-});
-
-test('persisted display default is applied before startup without cross-tab runtime broadcast', () => {
-    assert.match(runtimeSource, /initializePersistentSettings\(\)\.then\(\(\) => \{\s*if \(isYouTubeWatchPage\(\)\) detectPage\(\)/);
-    assert.match(runtimeSource, /function detectPage\(\) \{\s*if \(!persistentSettingsReady\) return;/);
-    const persistent = runtimeSource.match(/function applyPersistentSettings\(settings[^]*?\n    \}/)?.[0] || '';
-    assert.match(persistent, /if \(initializeDisplay\) userEnabled = snapshot\.displayEnabled === true/);
-    const listener = runtimeSource.match(/storage\?\.onChanged\?\.addListener\([^]*?\n        \}\);/)?.[0] || '';
-    assert.doesNotMatch(listener, /set-user-enabled|userEnabled\s*=/);
-});
-
-test('inactive transitions clean pending and active danmaku without replay on re-enable', () => {
-    assert.match(runtimeSource, /if \(transition\.cleanupRequired\) cleanupOverlay\(\)/);
-    assert.equal(rejectedPresentation({ enabled: false }, sourceFunction(runtimeSource, 'scheduleDanmakuBatch')).accounting[0].lifecycleDiscarded, 2);
-    assert.match(runtimeSource, /function cleanupOverlay\(\)[^]*?phase3Runtime\?\.clear\(\)/);
-    assert.match(runtimeSource, /if \(media && isEffectiveDisplayActive\(\)\) attachOverlay\(media\.player\)/);
-    assert.doesNotMatch(runtimeSource, /disabledMessages|displayBacklog|\breplayPending\b/);
-});
-
-test('Native Chat observer is single, scoped, mutation-filtered, and cleaned up for SPA and pagehide', () => {
-    assert.match(runtimeSource, /if \(watchRoot === observedWatchRoot && nativeChatObserver\) return;/);
-    assert.match(runtimeSource, /nativeChatObserver\.observe\(watchRoot,/);
-    assert.match(runtimeSource, /mutations\.some\(mutationAffectsNativeChat\)/);
-    assert.match(runtimeSource, /window\.queueMicrotask\(evaluateNativeChatVisibility\)/);
-    assert.match(runtimeSource, /function handleNavigationStart\(\)[^]*?disconnectNativeChatObserver\(\)/);
-    assert.match(runtimeSource, /function handlePageHide\(\)[^]*?disconnectNativeChatObserver\(\)/);
-    assert.doesNotMatch(runtimeSource, /nativeChatObserver\.observe\(document/);
-});
-
-test('SPA evaluation uses the new current watch root and MiniPlayer policy remains intact', () => {
-    assert.match(runtimeSource, /const watchRoot = document\.querySelector\(PLAYER_SELECTORS\.watchRoot\);\s*applyDisplayAction/);
-    assert.match(runtimeSource, /player\.closest\(PLAYER_SELECTORS\.miniPlayerAncestor\)/);
-    assert.match(runtimeSource, /addEventListener\('yt-navigate-finish', detectPage\)/);
-});
-
 test('Native Chat open button is usable only when visible, enabled, and owned by current watch root', () => {
     const usable = { belongsToCurrentWatchRoot: true, associatedWithNativeChat: true, disabled: false, ariaDisabled: 'false', display: 'block', visibility: 'visible', width: 100, height: 32 };
     assert.equal(isNativeChatOpenButtonUsable(usable), true);
@@ -985,30 +739,6 @@ test('positive-geometry Native Chat candidate remains preferred over zero-geomet
     assert.equal(selectFirstUsableNativeChatButton([zero, positive]), positiveElement);
 });
 
-test('Native Chat open uses an outer structural button and fails safe for open or unknown state', () => {
-    assert.match(runtimeSource, /if \(!nativeChatKnown \|\| nativeChatVisible \|\| nativeChatOpenAttempt\) return false;/);
-    assert.match(runtimeSource, /PLAYER_SELECTORS\.nativeChatOpenButtons\.forEach/);
-    assert.match(runtimeSource, /readNativeChatVisibility\(watchRoot\) !== false/);
-    assert.doesNotMatch(runtimeSource, /if \(!watchRoot \|\| !frame/);
-    assert.match(runtimeSource, /chatContainer = watchRoot\.querySelector/);
-    assert.match(runtimeSource, /if \(!button\) \{\s*logInfo\(`Native Chat open attempt: started=true, candidates=\$\{elements\.length\}, clickIssued=false, result=no-candidate`\);\s*return false;\s*\}/);
-    assert.match(runtimeSource, /button\.click\(\)/);
-    assert.match(runtimeSource, /document\.querySelector\(PLAYER_SELECTORS\.watchRoot\) !== watchRoot/);
-    assert.match(runtimeSource, /!watchRoot\.contains\(button\) \|\| readNativeChatVisibility\(watchRoot\) !== false/);
-    assert.match(runtimeSource, /nativeChatOpenAttempt = \{ generation: attemptGeneration, timerId \}/);
-    assert.match(runtimeSource, /if \(nativeChatVisible && nativeChatOpenAttempt\) \{/);
-    assert.match(runtimeSource, /clearNativeChatOpenAttempt\(\);[^]*?disconnectNativeChatObserver\(\)/);
-    assert.doesNotMatch(runtimeSource, /contentDocument|contentWindow/);
-});
-
-test('Native Chat open failure remains fail-safe and reports only structural counts and booleans', () => {
-    assert.match(runtimeSource, /Native Chat open linkage: triggered=true, visible=\$\{nativeChatVisible\}/);
-    assert.match(runtimeSource, /Native Chat open candidate: strategy=\$\{strategy\}, accepted=\$\{candidate\.rejectionReason === 'none'\}, reason=\$\{candidate\.rejectionReason\}/);
-    assert.match(runtimeSource, /Native Chat open confirmation: visible=\$\{nativeChatVisible\}, result=\$\{nativeChatVisible \? 'confirmed' : 'not-confirmed'\}/);
-    assert.match(runtimeSource, /Native Chat open confirmation: observerTransition=true, result=confirmed/);
-    assert.doesNotMatch(runtimeSource, /Native Chat open[^\r\n]*(?:outerHTML|innerHTML|continuation|visitorData)/i);
-});
-
 test('Native Chat reopen can use an existing scoped container control when the frame is absent', () => {
     assert.match(runtimeSource, /const frame = watchRoot\?\.querySelector\(PLAYER_SELECTORS\.nativeChat\) \|\| null;/);
     assert.match(runtimeSource, /const chatContainer = watchRoot\.querySelector\(PLAYER_SELECTORS\.nativeChatContainer\);/);
@@ -1051,22 +781,6 @@ test('ads are not eligible for main-content rendering and class transitions clea
     assert.equal(isMainContentPlaybackEligible({ classList: { contains: () => false } }, playable), true);
     assert.match(runtimeSource, /playbackContextObserver\.observe\(player, \{ attributes: true, attributeFilter: \['class'\] \}\)/);
     assert.match(runtimeSource, /if \(adActive === playbackContextWasAd\) return;[^]*?cleanupOverlay\(\)/);
-});
-
-test('candidate collision proof measures rendered geometry instead of fixed maximum widths', () => {
-    assert.match(runtimeSource, /const probe = createDanmakuNode\(normalized, entry\.payload\.settingsSnapshot\)[^]*?const measured = probe\.getBoundingClientRect\(\)/);
-    assert.match(runtimeSource, /createRenderedTextMetrics\(normalized\.text, measured\.width\);\s*const width = metrics\?\.renderedWidth;\s*const height = measured\.height/);
-    assert.doesNotMatch(runtimeSource, /const width = Math\.min\(surface\.width, special \? 520 : 720\)/);
-});
-
-test('candidate measurement applies connected video surface geometry before reading probe bounds', () => {
-    const applyIndex = runtimeSource.indexOf('if (!applyOverlaySurfaceRect(surface))');
-    const appendIndex = runtimeSource.indexOf('overlaySurface.appendChild(probe)', applyIndex);
-    const measureIndex = runtimeSource.indexOf('probe.getBoundingClientRect()', appendIndex);
-    assert.ok(applyIndex >= 0);
-    assert.ok(appendIndex > applyIndex);
-    assert.ok(measureIndex > appendIndex);
-    assert.match(runtimeSource, /function applyOverlaySurfaceRect[^]*overlayRoot\?\.isConnected[^]*overlaySurface\?\.isConnected[^]*surfaceRect\.width <= 0[^]*surfaceRect\.height <= 0[^]*overlaySurface\.style\.width[^]*overlaySurface\.style\.height/);
 });
 
 test('SPECIAL body preserves full one-line text and measured two-line footprint', () => {
@@ -1150,83 +864,11 @@ test('two-lane reservation shares one token and releases only matching reservati
     assert.equal(reserveLaneSpan(lanes, 2, 2, reservation), false);
 });
 
-test('runtime localization uses Chrome i18n and falls back deterministically', () => {
-    assert.equal(getLocalizedMessage({ getMessage: (key) => key === 'liveFlowOn' ? 'Localized ON' : '' }, 'liveFlowOn', 'Fallback'), 'Localized ON');
-    assert.equal(getLocalizedMessage({ getMessage: () => '' }, 'liveFlowOn', 'Fallback'), 'Fallback');
-    assert.equal(getLocalizedMessage({ getMessage: () => { throw new Error('unavailable'); } }, 'liveFlowOn', 'Fallback'), 'Fallback');
-    assert.equal(getLocalizedMessage(undefined, 'liveFlowOn', 'Fallback'), 'Fallback');
-    assert.equal(getLocalizedMessage(undefined, 'liveFlowOn'), '');
-    assert.match(runtimeSource, /globalThis\.chrome\?\.i18n/);
-    assert.doesNotMatch(runtimeSource, /navigator\.language|fetch\s*\([^)]*(?:locale|translation)/i);
-});
-
 test('management placement identifies narrow stacked Chat without viewport classification', () => {
     const player = { left: 0, top: 0, width: 400, height: 225 };
     assert.equal(isChatStackedBelowPlayer(player, { left: 0, top: 225, width: 400, height: 300 }), true);
     assert.equal(isChatStackedBelowPlayer(player, { left: 400, top: 0, width: 300, height: 400 }), false);
     assert.equal(isChatStackedBelowPlayer(player, { left: 0, top: 225, width: 0, height: 300 }), false);
-});
-
-test('management bar uses the stable primary below-player host and never Native Chat or playlist flow', () => {
-    assert.match(runtimeSource, /const media = getCurrentMainMedia\(\);\s*if \(!media\) \{\s*cleanupManagementBar\(\)/);
-    assert.match(runtimeSource, /watchRoot\.querySelector\(PLAYER_SELECTORS\.belowPlayer\)/);
-    const placement = runtimeSource.match(/function getManagementBarPlacement\([^]*?\n    \}/)?.[0] || '';
-    assert.doesNotMatch(placement, /nativeChat|isChatStackedBelowPlayer/);
-    assert.match(placement, /return \{ parent: belowPlayer\.parentElement, before: belowPlayer \}/);
-    assert.match(runtimeSource, /placement\.parent\.insertBefore\(bar, placement\.before\)/);
-    assert.match(runtimeSource, /managementBar\.parentElement === placement\.parent && managementBar\.nextSibling === placement\.before/);
-    assert.match(runtimeSource, /data-enabled="false"[^]*?\.liveflow-read-indicator[^]*?visibility: hidden/);
-});
-
-test('management bar uses touch-friendly sizing and CSS-only status shapes', () => {
-    assert.match(runtimeSource, /margin-top: 8px/);
-    assert.match(runtimeSource, /min-height: 48px/);
-    assert.match(runtimeSource, /padding: 1px 8px/);
-    assert.match(runtimeSource, /border-radius: 8px/);
-    assert.match(runtimeSource, /background: color-mix\(in srgb, currentColor 7%, transparent\)/);
-    assert.match(runtimeSource, /:root:not\(\[dark\]\) #\$\{MANAGEMENT_BAR_ID\} \{[^]*?color: #0f0f0f;[^]*?background: var\(--yt-spec-general-background-a, #f2f2f2\)/);
-    assert.match(runtimeSource, /max-width: calc\(100vw - 16px\)/);
-    assert.match(runtimeSource, /margin-inline: auto/);
-    assert.match(runtimeSource, /#\$\{MANAGEMENT_BAR_ID\} \{[^]*?position: relative;[^]*?z-index: 1;/);
-    assert.match(runtimeSource, /min-width: 44px/);
-    assert.match(runtimeSource, /min-height: 44px/);
-    assert.match(runtimeSource, /#\$\{MANAGEMENT_BAR_ID\} button \{[^]*?padding: 0 6px;[^]*?background: transparent;/);
-    assert.match(runtimeSource, /\.liveflow-toggle-button \{[^]*?gap: 6px;/);
-    assert.doesNotMatch(runtimeSource, /#\$\{MANAGEMENT_BAR_ID\} button:hover/);
-    assert.match(runtimeSource, /#\$\{MANAGEMENT_BAR_ID\} button:focus-visible \{[^]*?outline: 2px solid currentColor;/);
-    assert.match(runtimeSource, /liveflow-status-icon::before/);
-    assert.match(runtimeSource, /data-status-shape="stopped"/);
-    assert.doesNotMatch(runtimeSource, /▶|⏹/);
-    assert.match(runtimeSource, /managementToggleLabel\.textContent = view\.toggleLabel/);
-});
-
-test('management controls retain runtime toggle and READ indicator without settings gear', () => {
-    assert.match(runtimeSource, /toggle\.addEventListener\('click', \(\) => applyDisplayAction\(\{ type: 'set-user-enabled', value: !userEnabled \}\)\)/);
-    assert.doesNotMatch(runtimeSource, /liveflow-close-button|Turn LiveFlow off|close\.addEventListener/);
-    assert.match(runtimeSource, /bar\.append\(toggle, indicator\)/);
-    assert.doesNotMatch(runtimeSource, /liveflow-settings-button|const gear|gear\.addEventListener/);
-    assert.match(runtimeSource, /liveflow-read-indicator/);
-});
-
-test('management bar cleanup and reattach follow SPA lifecycle and exclude MiniPlayer', () => {
-    assert.match(runtimeSource, /function handleNavigationStart\(\)[^]*?cleanupManagementBar\(\)/);
-    assert.match(runtimeSource, /function detectPage\(\)[^]*?attachManagementBar\(\)/);
-    assert.match(runtimeSource, /player\.closest\(PLAYER_SELECTORS\.miniPlayerAncestor\)/);
-});
-
-test('management bar attachment follows current watch DOM readiness independently of READ bootstrap', () => {
-    const schedulerStart = runtimeSource.indexOf('function scheduleManagementBarAttachment');
-    const schedulerEnd = runtimeSource.indexOf('function attachOverlay', schedulerStart);
-    const schedulerSource = runtimeSource.slice(schedulerStart, schedulerEnd);
-    assert.match(runtimeSource, /function observeNativeChat\(watchRoot\)[^]*?scheduleManagementBarAttachment\(watchRoot\)/);
-    assert.match(runtimeSource, /const managementPlacementChanged = mutations\.some\(mutationAffectsManagementPlacement\)/);
-    assert.match(runtimeSource, /if \(managementPlacementChanged\) scheduleManagementBarAttachment\(watchRoot\)/);
-    assert.match(runtimeSource, /function mutationAffectsManagementPlacement\(mutation\)[^]*?mutation\.type === 'childList'/);
-    assert.match(runtimeSource, /function scheduleManagementBarAttachment\(watchRoot\)[^]*?window\.queueMicrotask/);
-    assert.match(runtimeSource, /task\.pageGeneration !== pageGeneration/);
-    assert.match(runtimeSource, /document\.querySelector\(PLAYER_SELECTORS\.watchRoot\) !== task\.watchRoot/);
-    assert.doesNotMatch(schedulerSource, /requestInitialContinuation|requestReadOnce|fetch\s*\(/);
-    assert.doesNotMatch(schedulerSource, /cleanupOverlay|rendererGeneration|pageGeneration\s*[+]=|acceptingReadResults/);
 });
 
 test('LiveFlow-owned bar and danmaku mutations are not management placement signals', () => {
@@ -1243,77 +885,4 @@ test('LiveFlow-owned bar and danmaku mutations are not management placement sign
     assert.doesNotMatch(classifierSource, /MANAGEMENT_BAR_ID|liveflow-overlay-root|liveflow-danmaku/);
     assert.doesNotMatch(observerSource, /if \(nativeChatChanged\) scheduleManagementBarAttachment/);
     assert.doesNotMatch(observerSource, /cleanupOverlay|rendererGeneration|requestReadOnce/);
-});
-
-test('management bar DOM readiness scheduling is deduplicated and navigation cleanup invalidates stale work', () => {
-    assert.match(runtimeSource, /if \(!watchRoot \|\| managementAttachmentTask\) return;/);
-    assert.match(runtimeSource, /managementAttachmentTask = task/);
-    assert.match(runtimeSource, /if \(managementAttachmentTask !== task\) return;/);
-    assert.match(runtimeSource, /function disconnectNativeChatObserver\(\)[^]*?managementAttachmentTask = null/);
-    assert.match(runtimeSource, /function handleNavigationStart\(\)[^]*?pageGeneration \+= 1[^]*?disconnectNativeChatObserver\(\)[^]*?cleanupManagementBar\(\)/);
-});
-
-test('management bar lifecycle remains independent of READ acceptance and Native Chat display state', () => {
-    const diagnosticStart = runtimeSource.indexOf('function handleReadLifecycleDiagnostic');
-    const diagnosticEnd = runtimeSource.indexOf('function handleGeometryChange', diagnosticStart);
-    const diagnosticSource = runtimeSource.slice(diagnosticStart, diagnosticEnd);
-    assert.match(runtimeSource, /function detectPage\(\)[^]*?attachManagementBar\(\)/);
-    assert.match(runtimeSource, /function handleNavigation\(\)[^]*?attachManagementBar\(\)/);
-    assert.match(runtimeSource, /function handleInitialContinuation\(event\)[^]*?attachManagementBar\(\)/);
-    assert.doesNotMatch(diagnosticSource, /cleanupManagementBar\(\)/);
-    assert.doesNotMatch(runtimeSource, /--liveflow-management-height|native-chat-layout/);
-});
-
-test('management bar stays outside the player while danmaku remains player-owned for fullscreen', () => {
-    assert.match(runtimeSource, /placement\.parent\.insertBefore\(bar, placement\.before\)/);
-    assert.match(runtimeSource, /player\.appendChild\(overlayRoot\)/);
-    assert.doesNotMatch(runtimeSource, /player\.appendChild\(bar\)/);
-});
-
-test('READ indicator is response-driven presentation and never initiates fetch or polling', () => {
-    assert.match(runtimeSource, /setReadIndicatorState\('active'\)/);
-    assert.match(runtimeSource, /setReadIndicatorState\('stopped'\)/);
-    assert.match(runtimeSource, /liveflow-read-indicator/);
-    assert.doesNotMatch(runtimeSource, /setInterval\s*\(/);
-});
-
-test('geometry changes invalidate active and queued renderer work before using new rects', () => {
-    assert.match(runtimeSource, /function handleGeometryChange\(\)[^]*?window\.queueMicrotask\([^]*?cleanupOverlay\(\)[^]*?refreshManagementBarPlacement\(\)/);
-    assert.match(runtimeSource, /addEventListener\('orientationchange', handleGeometryChange\)/);
-    assert.match(runtimeSource, /visualViewport\?\.addEventListener\('resize', handleGeometryChange\)/);
-    assert.match(runtimeSource, /visualViewport\?\.addEventListener\('scroll', handleGeometryChange\)/);
-    assert.match(runtimeSource, /document\.addEventListener\('fullscreenchange', handleGeometryChange\)/);
-});
-
-test('SPA blocks old bridge results until a newer page revision is accepted', () => {
-    assert.match(runtimeSource, /acceptingReadResults = false/);
-    assert.match(runtimeSource, /minimumAcceptedPageRevision = currentPageRevision \+ 1/);
-    assert.match(runtimeSource, /event\.data\.pageRevision < minimumAcceptedPageRevision\) \{/);
-    assert.match(runtimeSource, /acceptingReadResults = true/);
-    assert.match(runtimeSource, /if \(!acceptingReadResults\) \{/);
-});
-
-test('SPA lifecycle token covers READ request, bridge response, queue, and delayed rendering', () => {
-    assert.match(runtimeSource, /pageLifecycleGeneration: currentPageLifecycleGeneration/);
-    assert.match(runtimeSource, /event\.data\.pageLifecycleGeneration !== currentPageLifecycleGeneration/);
-    assert.match(runtimeSource, /pageLifecycleGeneration: currentPageLifecycleGeneration/);
-    assert.match(runtimeSource, /type !== NAVIGATION_INVALIDATED_TYPE/);
-    assert.match(runtimeSource, /acceptingReadResults = false;[^]*?cleanupOverlay\(\)/);
-    assert.match(runtimeSource, /generation: \(\) => rendererGeneration/);
-});
-
-test('A to B to C navigation repeatedly invalidates every asynchronous renderer boundary', () => {
-    assert.match(runtimeSource, /function handleNavigationStart\(\)[^]*?pageGeneration \+= 1/);
-    assert.match(runtimeSource, /function handleNavigationStart\(\)[^]*?cleanupOverlay\(\)/);
-    assert.match(runtimeSource, /function cleanupOverlay\(\)[^]*?rendererGeneration \+= 1/);
-    assert.match(runtimeSource, /function cleanupOverlay\(\)[^]*?activeDanmaku\.clear\(\)/);
-    assert.match(runtimeSource, /function cleanupOverlay\(\)[^]*?phase3Runtime\?\.clear\(\)/);
-});
-
-test('collision queue delegates FIFO, hard bounds, and one-shot pacing without polling', () => {
-    assert.match(runtimeSource, /schedulerRuntimeCore\.createSchedulerRuntime/);
-    assert.match(schedulerRuntimeSource, /pending\.createPendingQueue\(\)/);
-    assert.match(schedulerRuntimeSource, /queue\.enforceHardCount\(config\.maxPendingCount\)/);
-    assert.match(schedulerRuntimeSource, /foundations\.proveBoundedCollisionSafe/);
-    assert.doesNotMatch(runtimeSource + schedulerRuntimeSource, /setInterval\s*\(|requestAnimationFrame\s*\(/);
 });

@@ -1,4 +1,5 @@
 (function (global) {
+    const { transferImageCandidate, transferAuthorPhoto } = require('./image-candidate.js');
     const MAX_VISIBLE_MESSAGES = 20;
     const DANMAKU_FONT_SIZE_PX = 24;
     const DANMAKU_LINE_HEIGHT_PX = 32;
@@ -6,7 +7,11 @@
     const DANMAKU_HORIZONTAL_GAP_PX = 24;
     const DANMAKU_SPEED_PX_PER_SECOND = 120;
     const DANMAKU_MAX_ACTIVE_COMMENTS = 40;
-    const DANMAKU_MAX_LANES = 20;
+    const DANMAKU_MAX_LANES = 32;
+    const DANMAKU_ACTIVE_CEILING = 96;
+    const DANMAKU_ACTIVE_PER_LANE = 3;
+    const DANMAKU_LIVE_MAX_WAIT_MS = 10000;
+    const DANMAKU_PACE = Object.freeze({ hold: 8500, target: 9000, share: 1.2, late: 1.1, mean: 4600, perWaiting: 120, step: 2500, first: 3500, silence: 15000, same: 500, near: 2000 });
     const DANMAKU_MAX_MESSAGE_LENGTH = 300;
     const MIN_PLAYABLE_READY_STATE = 2;
     const DANMAKU_TARGET_DURATION_MS = 8000;
@@ -76,7 +81,7 @@
                 if (run?.type === 'text' && typeof run.text === 'string' && run.text) return [{ type: 'text', text: run.text }];
                 if (run?.type !== 'image') return [];
                 const url = normalizeImageUrl(run.url);
-                return url ? [{ type: 'image', url, alt: typeof run.alt === 'string' ? run.alt : '', isCustomEmoji: run.isCustomEmoji === true }] : [];
+                return url ? [transferImageCandidate(run, { type: 'image', url, alt: typeof run.alt === 'string' ? run.alt : '', isCustomEmoji: run.isCustomEmoji === true }, 'CUSTOM_EMOJI')] : [];
             })
             : visibleText ? [{ type: 'text', text }] : [];
         if ((!visibleText && messageRuns.length === 0 && !purchaseAmountText && !sticker?.url) ||
@@ -97,7 +102,7 @@
             normalized.colors = normalizeMessageColors(message.colors);
             normalized.sticker = sticker?.url ? sticker : null;
         }
-        return normalized;
+        return transferAuthorPhoto(message, normalized);
     }
 
     function getDanmakuLaneSpan(message) {
@@ -133,7 +138,7 @@
             const alt = typeof run.alt === 'string' ? run.alt : '';
             return settings.emojiImages === false
                 ? alt ? [{ type: 'text', text: alt }] : []
-                : [{ type: 'image', url, alt, isCustomEmoji: run.isCustomEmoji === true }];
+                : [transferImageCandidate(run, { type: 'image', url, alt, isCustomEmoji: run.isCustomEmoji === true }, 'CUSTOM_EMOJI')];
         });
     }
 
@@ -172,6 +177,51 @@
         if (![overlayHeight, lineHeight, laneGap, maxLanes].every((value) => typeof value === 'number' && Number.isFinite(value))) return 0;
         if (overlayHeight <= 0 || lineHeight <= 0 || laneGap < 0 || maxLanes <= 0) return 0;
         return Math.max(0, Math.min(Math.floor(overlayHeight / (lineHeight + laneGap)), Math.floor(maxLanes)));
+    }
+
+    // The lanes in which a comment can really move: whole lanes outside every excluded row, fewer when the text is taller.
+    function countUsableLanes({ top, laneCount, lanePitch, rowHeight = lanePitch, exclusions = [] } = {}) {
+        if (![top, laneCount, lanePitch, rowHeight].every(Number.isFinite) || laneCount <= 0 || lanePitch <= 0 || rowHeight <= 0 ||
+            !Array.isArray(exclusions)) return 0;
+        let free = 0;
+        for (let lane = 0; lane < Math.min(Math.floor(laneCount), DANMAKU_MAX_LANES); lane += 1) {
+            const y = top + lane * lanePitch;
+            if (!exclusions.some(region => region.y < y + lanePitch && y < region.y + region.height)) free += 1;
+        }
+        return Math.floor(free * lanePitch / Math.max(lanePitch, rowHeight));
+    }
+
+    function calculateActiveLimit(usableLanes) {
+        const lanes = Number.isFinite(usableLanes) ? Math.min(DANMAKU_MAX_LANES, Math.max(0, Math.floor(usableLanes))) : 0;
+        return Math.max(DANMAKU_MAX_ACTIVE_COMMENTS, Math.min(DANMAKU_ACTIVE_CEILING, DANMAKU_ACTIVE_PER_LANE * lanes));
+    }
+
+    // Release times for the comments of one answer. An answer never delays an earlier comment, and nothing about the future is used.
+    // The comments reach over the longest of the recent intervals, not only over the mean, so that a late answer leaves no hole on the screen;
+    // with the wait they need for that bounded on average. Only comments whose time has come are a backlog: the held ones wait on purpose.
+    function createArrivalPacer() {
+        const seen = [], P = DANMAKU_PACE;
+        let planned = [];
+        return Object.freeze({
+            plan({ now, count, waiting = 0, heldUntil = now } = {}) {
+                if (!Number.isFinite(now)) return [];
+                const last = seen[seen.length - 1];
+                if (last !== undefined && (now < last || now - last > P.silence)) seen.length = 0;
+                if (!seen.length || now - last >= P.same) { seen.push(now); if (seen.length > 4) seen.shift(); }
+                if (!Number.isInteger(count) || count <= 0) return [];
+                if (waiting + count > DANMAKU_MAX_RENDER_QUEUE) return Array(count).fill(now);
+                const interval = seen.length > 1 ? (seen[seen.length - 1] - seen[0]) / (seen.length - 1) : P.first;
+                const longest = seen.reduce((most, at, index) => index ? Math.max(most, at - seen[index - 1]) : most, 0);
+                planned = planned.filter(at => at > now);
+                const late = Math.max(0, waiting - planned.length);
+                const span = Math.min(Math.max(P.share * interval, P.late * longest), P.mean + interval / 2, P.hold, Math.max(0, P.target - late * P.perWaiting));
+                const held = Math.min(span, Math.max(0, heldUntil - now)), step = Math.min(P.step, (span - held) / count);
+                // The first one never starts together with the last one still held.
+                const start = held > 0 ? held + step : 0, times = Array.from({ length: count }, (_, index) => now + Math.floor(start + index * step));
+                planned.push(...times);
+                return times;
+            }
+        });
     }
 
     function selectAvailableLane(laneAvailableAt, laneCount, nowMs) {
@@ -291,7 +341,7 @@
             currentPlayerOwnsVideo === true;
     }
 
-    function isEffectiveDisplayActive({ userEnabled, nativeChatVisible } = {}) {
+    function isEffectiveDisplayActive({ userEnabled } = {}) {
         return userEnabled === true;
     }
 
@@ -573,30 +623,6 @@
             player?.classList?.contains?.('ad-interrupting') !== true;
     }
 
-    function classifyLiveEdgeProximity({ currentTime, seekable, buffered } = {}) {
-        if (!Number.isFinite(currentTime) || currentTime < 0 || !Array.isArray(seekable) || !Array.isArray(buffered) ||
-            seekable.length === 0 || buffered.length === 0) return 'UNKNOWN';
-        const validRange = (range) => range && Number.isFinite(range.start) && Number.isFinite(range.end) &&
-            range.start >= 0 && range.end >= range.start;
-        if (!seekable.every(validRange) || !buffered.every(validRange)) return 'UNKNOWN';
-        const currentSeekable = seekable.find((range) => range.start <= currentTime && currentTime <= range.end);
-        const currentBuffer = buffered.find((range) => range.start <= currentTime && currentTime <= range.end);
-        if (!currentSeekable || !currentBuffer) return 'UNKNOWN';
-        const liveEdge = seekable[seekable.length - 1].end;
-        return currentBuffer.end >= liveEdge ? 'NEAR_LIVE_EDGE' : 'BEHIND_LIVE';
-    }
-
-    function reduceLivePresentationResumeGate(active, event, proximity = 'UNKNOWN') {
-        if (event === 'PAUSE' || event === 'SEEKING') {
-            return Object.freeze({ active: true, allowLaunch: false, reason: 'MEDIA_PAUSED' });
-        }
-        if (event !== 'BATCH') return Object.freeze({ active: active === true, allowLaunch: false, reason: 'UNKNOWN' });
-        if (active !== true) return Object.freeze({ active: false, allowLaunch: true, reason: 'CURRENT' });
-        if (proximity === 'NEAR_LIVE_EDGE') return Object.freeze({ active: false, allowLaunch: true, reason: 'CURRENT' });
-        if (proximity === 'BEHIND_LIVE') return Object.freeze({ active: true, allowLaunch: false, reason: 'BEHIND_LIVE' });
-        return Object.freeze({ active: true, allowLaunch: false, reason: 'UNKNOWN' });
-    }
-
     function computeLivePresentationAccounting(input = {}) {
         const count = (key) => Number.isInteger(input[key]) && input[key] >= 0 ? input[key] : 0;
         const total = count('input');
@@ -633,6 +659,12 @@
         DANMAKU_HORIZONTAL_GAP_PX,
         DANMAKU_SPEED_PX_PER_SECOND,
         DANMAKU_MAX_ACTIVE_COMMENTS,
+        DANMAKU_ACTIVE_CEILING,
+        DANMAKU_LIVE_MAX_WAIT_MS,
+        DANMAKU_PACE,
+        createArrivalPacer,
+        countUsableLanes,
+        calculateActiveLimit,
         DANMAKU_MAX_LANES,
         DANMAKU_MAX_MESSAGE_LENGTH,
         MIN_PLAYABLE_READY_STATE,
@@ -696,8 +728,6 @@
         canRenderDanmaku,
         isPlaybackEligible,
         isMainContentPlaybackEligible,
-        classifyLiveEdgeProximity,
-        reduceLivePresentationResumeGate,
         computeLivePresentationAccounting,
         calculateVideoSurfaceRect
     };

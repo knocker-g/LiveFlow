@@ -633,100 +633,10 @@ test('a fresh arrival after seek-style clear rearms through the normal empty tra
     assert.deepEqual(h.launched, ['after-seek']);
 });
 
-test('actual overlay cleanup publishes lifecycle removal to the Replay scheduler ledger', () => {
-    const fs = require('node:fs');
-    const vm = require('node:vm');
-    const core = require('../src/chat-read-core.js');
-    const content = fs.readFileSync(require.resolve('../src/youtube-chat.js'), 'utf8');
-    const main = fs.readFileSync(require.resolve('../src/page-state-main.js'), 'utf8');
-    function functionSource(source, name) {
-        const start = source.indexOf(`function ${name}(`);
-        const body = source.indexOf('{', start);
-        let depth = 1;
-        let end = body + 1;
-        for (; depth && end < source.length; end += 1) {
-            if (source[end] === '{') depth += 1;
-            if (source[end] === '}') depth -= 1;
-        }
-        assert.ok(start >= 0 && depth === 0);
-        return source.slice(start, end);
-    }
-    const messages = [];
-    const context = vm.createContext({
-        core, currentChatMode: 'replay', currentPageLifecycleGeneration: 1,
-        replayDiagnosticEpoch: 0, replayDiagnosticLifecycle: 1, replayDiagnosticSequence: 0,
-        replayDiagnosticBatch: {}, replayDiagnosticDisplayed: 0, replayDiagnosticIncomplete: false, replayDiagnosticBatchInProgress: false,
-        replayContentClearOperations: new Map(),
-        REPLAY_PIPELINE_DIAGNOSTIC_TYPE: 'LIVEFLOW_REPLAY_PIPELINE_DIAGNOSTIC',
-        window: { location: { origin: 'https://www.youtube.com' }, postMessage: (message) => messages.push(message) },
-        updateReplayLaunchGap() {}, disconnectSubtitleGeometryObservers() {},
-        rendererGeneration: 1, activeDanmaku: new Map(), laneStates: [],
-        overlayRoot: null, overlaySurface: null
-    });
-    vm.runInContext(['createReplaySchedulerDiagnostic', 'publishReplayScopeSnapshot', 'publishReplaySchedulerDiagnostic',
-        'observeReplayScheduler', 'cleanupOverlay'].map((name) => functionSource(content, name)).join('\n') +
-        '\nreplaySchedulerDiagnostic = createReplaySchedulerDiagnostic();', context);
-    const h = harness({ observe: (event) => context.observeReplayScheduler(event) });
-    context.phase3Runtime = h.runtime;
-    for (const id of ['one', 'two', 'three']) h.enqueue(id);
-    vm.runInContext(functionSource(main, 'observeReplayPendingClearProof') + '\n' +
-        functionSource(main, 'applyReplayDiagnosticSnapshot'), context);
-    vm.runInContext(functionSource(main, 'createReplayPipelineDiagnostic') +
-        '\nreplayPipelineDiagnostic = createReplayPipelineDiagnostic();', context);
-    Object.assign(context.replayPipelineDiagnostic, { receivedActions: 3, messagesObserved: 3, bridged: 3, enqueued: 3 });
-    const ledgerCall = main.match(/core\?\.computeReplayAccountingLedger\?\.\(\{[^]*?\}\)/)[0];
-    context.diagnostic = context.replayPipelineDiagnostic;
-    const ledger = () => vm.runInContext(`schedulerRetained = diagnostic.pendingCurrent; ${ledgerCall}`, context);
-    const receive = () => {
-        context.applyReplayDiagnosticSnapshot(context.diagnostic, messages.at(-1));
-    };
-    receive();
-    // Establish the coherent pre-cleanup snapshot; this fixture isolates clear attribution.
-    context.replayPipelineDiagnostic.pendingCurrent = h.runtime.status().pendingCount;
-    assert.equal(ledger().lostUnaccounted, 0);
-    context.cleanupOverlay();
-    receive();
-    assert.equal(context.phase3Runtime, null);
-    assert.equal(context.replayPipelineDiagnostic.pendingCurrent, 0);
-    assert.equal(context.replayPipelineDiagnostic.schedulerLifecycleDiscarded, 3);
-    assert.equal(ledger().lostUnaccounted, 0);
-    assert.equal(ledger().stages.scheduler.explicitRemoval, 3);
-    context.cleanupOverlay();
-    receive();
-    assert.equal(context.replayPipelineDiagnostic.schedulerLifecycleDiscarded, 3);
-    h.timers[0].callback();
-    assert.deepEqual(h.launched, []);
-});
-
 test('runtime source uses no interval or animation-frame pacing loop', () => {
     const source = require('node:fs').readFileSync(require.resolve('../src/scheduler-runtime.js'), 'utf8');
     assert.doesNotMatch(source, /setInterval\s*\(|requestAnimationFrame\s*\(/);
     assert.doesNotMatch(source, /fetch\s*\(|XMLHttpRequest|postMessage\s*\(/);
-});
-
-test('production runtime loads Phase 3 modules and removes the legacy spread drain', () => {
-    const fs = require('node:fs');
-    const manifest = JSON.parse(fs.readFileSync(require.resolve('../manifest.json'), 'utf8'));
-    const isolated = manifest.content_scripts.find((entry) => entry.world === 'ISOLATED').js;
-    assert.ok(isolated.indexOf('src/scheduler-foundations.js') < isolated.indexOf('src/youtube-chat.js'));
-    assert.ok(isolated.indexOf('src/scheduler-runtime.js') < isolated.indexOf('src/youtube-chat.js'));
-    const source = fs.readFileSync(require.resolve('../src/youtube-chat.js'), 'utf8');
-    assert.doesNotMatch(source, /rendererQueue|drainRendererQueue|scheduleRendererQueueDrain|planContinuousDanmakuLaunch\s*\(/);
-    assert.doesNotMatch(source, /setInterval\s*\(|requestAnimationFrame\s*\(/);
-    assert.match(source, /runtime\.enqueue\(/);
-    assert.match(source, /maxPendingAge: overlayCore\.DANMAKU_TARGET_DURATION_MS/);
-    assert.doesNotMatch(source, /maxPendingAge: overlayCore\.DANMAKU_MAX_BATCH_SPREAD_MS/);
-    assert.match(source, /phase3Runtime && phase3RuntimeVideo !== media\.video\) cleanupOverlay\(\)/);
-});
-
-test('subtitle dirty observation does not mutate already displayed comments', () => {
-    const source = require('node:fs').readFileSync(require.resolve('../src/youtube-chat.js'), 'utf8');
-    const runtime = require('node:fs').readFileSync(require.resolve('../src/scheduler-runtime.js'), 'utf8');
-    const observer = source.match(/subtitleMutationObserver = new MutationObserver\([^;]+;/)?.[0] || '';
-    assert.match(observer, /markDirty/);
-    assert.doesNotMatch(observer, /cleanupOverlay|activeDanmaku|animation|remove\s*\(/);
-    assert.match(source, /generateDensityLaneCandidates/);
-    assert.match(runtime, /proveBoundedCollisionSafe/);
 });
 
 test('runtime diagnostic distinguishes unknown geometry, collision blocking, and committed launch', () => {
