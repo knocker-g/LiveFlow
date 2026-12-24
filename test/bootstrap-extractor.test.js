@@ -332,3 +332,32 @@ test('no other refusal leads to yt.config_, and plain settings always win over i
     const gone = deeper(); let looks = 0; const { root } = gone; gone.document.querySelector = () => ++looks === 1 ? root : {};
     error(gone, 'IS_WATCH_ROOT_CHANGED');
 });
+
+// A live page does not say whether its chat is a replay. The facts of its player decide then, and only positive ones.
+function onAir(change = () => {}) {
+    const f = fixture(); delete f.renderer.isReplay;
+    const player = { videoDetails: { videoId: 'target', isLive: true, isLiveContent: true },
+        microformat: { playerMicroformatRenderer: { liveBroadcastDetails: { isLiveNow: true } } } };
+    f.root.__data = { playerData: player };
+    change(player.videoDetails, player.microformat.playerMicroformatRenderer.liveBroadcastDetails, player, f);
+    return f;
+}
+test('a stream and a premiere on air are read as live', () => {
+    for (const change of [() => {}, d => { d.isLiveContent = false; }, d => { delete d.isLiveContent; }, d => { d.isLiveContent = false; d.isUpcoming = false; d.isPostLiveDvr = false; }])
+        assert.equal(run(onAir(change)).mode, 'live');
+});
+test('a premiere that is not proved to be on air is refused', () => {
+    for (const change of [
+        d => { d.isLive = false; }, d => { delete d.isLive; }, d => { d.isLive = 'true'; }, (d, b) => { b.isLiveNow = false; }, (d, b) => { delete b.isLiveNow; }, (d, b) => { b.isLiveNow = 1; },
+        d => { delete d.isLive; d.isUpcoming = true; }, d => { d.isUpcoming = true; }, d => { d.isPostLiveDvr = true; }, d => { d.isUpcoming = undefined; },
+        d => { d.isLiveContent = null; }, d => { d.isLiveContent = undefined; }, d => { d.isLiveContent = 0; }, d => { d.isLiveContent = 'false'; }, d => { Object.defineProperty(d, 'isLiveContent', { get() { throw Error('run'); } }); },
+        d => { d.videoId = 'other'; }, (d, b, p) => { delete p.microformat; }, (d, b, p, f) => { f.root.__data = {}; },
+        (d, b, p, f) => { Object.defineProperty(f.root.__data, 'playerData', { get() { throw Error('run'); } }); }
+    ]) assert.deepEqual({ ...run(onAir((d, ...rest) => { d.isLiveContent = false; change(d, ...rest); })) }, { status: 'ERROR', code: 'IS_MODE_MISSING' });
+});
+test('a premiere that ends while it is read is refused', () => {
+    const f = onAir(d => { d.isLiveContent = false; }), d = f.root.__data.playerData.videoDetails, token = f.renderer.continuations[0];
+    let armed = false;
+    f.renderer.continuations = new Proxy([token], { getOwnPropertyDescriptor(o, k) { if (k === '0' && !armed) { armed = true; d.isLiveContent = true; } return Object.getOwnPropertyDescriptor(o, k); } });
+    assert.equal(run(f).code, 'IS_WATCH_ROOT_CHANGED');
+});
