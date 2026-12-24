@@ -170,8 +170,8 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
   const next=await reconciler.step();
   if(['STALE_GENERATION','ADMISSION_DENIED','POLICY_DENIED','TRANSPORT_UNKNOWN'].includes(next.state)){
    why??=next.state;
-   // The bar may tell it only later. A page that changed meanwhile is ordinary, and is left to the bar.
-   if(next.state!=='STALE_GENERATION')log.start(why);
+   // The attempt is spent, so one more step changes nothing but the bar, which says it at once. A page that changed meanwhile is ordinary.
+   if(next.state!=='STALE_GENERATION'){log.start(why);wake();}
   }
   if(stopped||next.state!=='ADMITTED')return;
   if(!channel||channel.closed){
