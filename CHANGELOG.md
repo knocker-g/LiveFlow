@@ -8,7 +8,7 @@
 
 - 投稿者のアイコンと、メンバー絵文字の画像表示
 - Super Chat・Super Stickerのカード、メンバー・モデレーター・配信者の色分け
-- 配信中のプレミア公開と、チャットのリプレイがあるアーカイブへの対応
+- 配信中のプレミア公開（待機ページを開いたままの自然な開始を含む）と、チャットのリプレイがあるアーカイブへの対応
 - 動画の下のバー（ON/OFF、状態、再起動）と、日本語・英語の設定画面
 
 **変更**
@@ -32,7 +32,7 @@
 
 - Pictures of avatars and of member emoji
 - Cards for Super Chats and Super Stickers, and colors for members, moderators and the channel owner
-- Premieres that are on air, and past streams with a chat replay
+- Premieres that are on air, also when the waiting page was open before the start, and past streams with a chat replay
 - A bar below the video (on and off, state, restart), and settings in Japanese and English
 
 **Changed**
