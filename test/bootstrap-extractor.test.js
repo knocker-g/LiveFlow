@@ -261,3 +261,74 @@ test('an accessor that starts the extraction again changes nothing for the first
     const f = guarded({}, { define: accessor((plain, page, state) => { if (state.calls === 1) state.inner = run(page); return plain; }) }), outer = run(f);
     assert.equal(outer.status, 'OK'); assert.deepEqual(f.state.inner, outer); assert.equal(f.state.calls, 2);
 });
+
+// The page as it was met on Quetta with its own blocker on: ytcfg.data_ is an accessor as well, and yt.config_ holds the settings as plain data.
+function deeper(change = () => {}, options = {}) {
+    const calls = { count: 0 };
+    const f = guarded({}, { ...options, define: options.define ?? ((plain, state) => {
+        const settings = plain.data_, get = () => { calls.count++; return settings; };
+        const owner = Object.defineProperty({}, 'data_', { get, set() {}, configurable: true });
+        return { get() { state.calls++; return owner; }, configurable: true };
+    }) });
+    f.window.yt = { config_: f.plain.data_ };
+    f.below = calls; change(f.window, f);
+    return f;
+}
+test('ytcfg.data_ as an accessor too: the same context from yt.config_, and that accessor never runs', () => {
+    for (const mode of ['live', 'replay']) {
+        const f = deeper(undefined, { mode }), result = run(f), same = run(guarded({}, { mode }));
+        assert.deepEqual(result, { ...same, source: 'C4' });
+        assert.equal(f.state.calls, 1); assert.equal(f.state.data, 1); assert.equal(f.below.count, 0);
+        assert.equal(validateMainResult(result).valid, true);
+    }
+    // The browser may leave window.ytcfg itself alone.
+    const plain = deeper(undefined, { define: () => ({ value: Object.defineProperty({}, 'data_', { get() { throw 'never'; } }) }) });
+    assert.equal(run(plain).source, 'C4');
+});
+test('yt.config_ must be plain and whole; no getter on that way runs', () => {
+    let ran = 0; const get = () => { ran++; return {}; }, client = { clientName: 'WEB', clientVersion: '2' };
+    const cases = [
+        [w => { delete w.yt; }, 'ACCESSOR_FORBIDDEN'], [w => { w.yt = null; }, 'ACCESSOR_FORBIDDEN'], [w => { w.yt = 'x'; }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = {}; }, 'ACCESSOR_FORBIDDEN'], [w => { w.yt = { config_: null }; }, 'ACCESSOR_FORBIDDEN'], [w => { w.yt = { config_: {} }; }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT_CLIENT_NAME: 1, INNERTUBE_CONTEXT_CLIENT_VERSION: '2' } }; }, 'ACCESSOR_FORBIDDEN'],
+        [w => { Object.defineProperty(w, 'yt', { get }); }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = Object.defineProperty({}, 'config_', { get }); }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = { config_: Object.defineProperty({}, 'INNERTUBE_CONTEXT', { get }) }; }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: Object.defineProperty({}, 'client', { get }) } }; }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: Object.defineProperty({ ...client }, 'hl', { get }) } } }; }, 'ACCESSOR_FORBIDDEN'],
+        [w => { w.yt = Object.create({ config_: { INNERTUBE_CONTEXT: { client } } }); }, 'ACCESSOR_FORBIDDEN'],
+        [w => { const { yt } = w; delete w.yt; Object.setPrototypeOf(w, { yt }); }, 'ACCESSOR_FORBIDDEN', 'PROTOTYPE_EXHAUSTED'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: null } }; }, 'INVALID_CONTEXT'], [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: null, ...client } } }; }, 'INVALID_CONTEXT'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: { clientName: 'WEB' } } } }; }, 'INVALID_CONTEXT'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: { clientVersion: '2' } } } }; }, 'INVALID_CONTEXT'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: { ...client, hl: {} } } } }; }, 'INVALID_CONTEXT'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: { ...client, hl: 'a'.repeat(1025) } } } }; }, 'PRECHECK_LIMIT'],
+        [w => { w.yt = { config_: { INNERTUBE_CONTEXT: { client: { ...client, hl: '\ud800' } } } }; }, 'INVALID_STRING'],
+        [w => { w.yt = new Proxy({}, { getOwnPropertyDescriptor() { throw 'trap'; } }); }, 'EXTRACTION_EXCEPTION'],
+        // Another object at the second look.
+        [w => { let n = 0; w.yt = new Proxy({}, { getOwnPropertyDescriptor: () => ({ value: { INNERTUBE_CONTEXT: { client: { ...client, hl: String(n++) } } }, configurable: true }) }); }, 'ACCESSOR_FORBIDDEN']];
+    for (const [change, ...codes] of cases) {
+        const f = deeper(change), result = run(f);
+        assert.ok(result.status === 'ERROR' && codes.includes(result.code), change + ' ' + JSON.stringify(result));
+        assert.equal(f.below.count, 0);
+    }
+    assert.equal(ran, 0);
+});
+test('no other refusal leads to yt.config_, and plain settings always win over it', () => {
+    const other = { config_: { INNERTUBE_CONTEXT: { client: { clientName: 'WEB', clientVersion: 'other' } } } };
+    const kept = guarded(); kept.window.yt = other;
+    assert.deepEqual([run(kept).source, run(kept).context.client.clientVersion], ['C2', 'x']);
+    const first = deeper(); first.window.INNERTUBE_CONTEXT = { hl: 'en' };
+    assert.equal(run(first).source, 'C1'); assert.equal(first.state.calls, 0);
+    const get = () => ({});
+    for (const [make, code] of [
+        [() => ({ data_: null }), 'IS_YTCFG_DATA_NOT_OBJECT'], [() => ({}), 'ABSENT_CONTEXT'], [() => null, 'IS_YTCFG_NOT_OBJECT'], [() => { throw 'x'; }, 'EXTRACTION_EXCEPTION'],
+        [() => ({ data_: { INNERTUBE_CONTEXT: { client: { hl: {} } } } }), 'INVALID_CONTEXT'], [() => ({ data_: Object.defineProperty({}, 'INNERTUBE_CONTEXT', { get }) }), 'ACCESSOR_FORBIDDEN'],
+        [() => Object.defineProperty({}, 'data_', { set() {} }), 'ACCESSOR_FORBIDDEN'], [() => Object.create(Object.defineProperty({}, 'data_', { get })), 'ACCESSOR_FORBIDDEN'],
+        [() => new Proxy({}, { getOwnPropertyDescriptor() { throw 'trap'; } }), 'EXTRACTION_EXCEPTION']]) {
+        const f = guarded({}, { define: accessor(make) }); f.window.yt = other; error(f, code);
+    }
+    // What was lost meanwhile stays lost.
+    const gone = deeper(); let looks = 0; const { root } = gone; gone.document.querySelector = () => ++looks === 1 ? root : {};
+    error(gone, 'IS_WATCH_ROOT_CHANGED');
+});
