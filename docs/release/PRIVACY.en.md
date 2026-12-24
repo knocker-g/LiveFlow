@@ -8,11 +8,11 @@ LiveFlow sends nothing to its developer or to third parties, and collects no usa
 
 | Server | Purpose | What is sent |
 |---|---|---|
-| `www.youtube.com` (reading the chat) | Comments | The position in the chat that the page holds, and the device information the YouTube page uses (language, screen size, `visitorData` and so on) |
+| The same host as the watch page, either `www.youtube.com` or `youtube.com` | Comments | The position in the chat that the page holds, and the device information the YouTube page uses (language, screen size, `visitorData` and so on) |
 | `yt3.ggpht.com` | Pictures of member emoji | The address of the picture only |
 | `yt4.ggpht.com` | Avatars of authors, while "Show avatars" is on | The address of the picture only |
 
-No request carries cookies or a login. Requests for pictures do not tell which page you are on. As with any connection, the server sees your IP address and the kind of browser.
+Chat and image requests omit cookies, login credentials and the `Referer` header. LiveFlow does not follow redirects for these requests. As with any connection, the server sees your IP address and the kind of browser.
 
 ## What is kept on your device
 

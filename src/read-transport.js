@@ -13,4 +13,8 @@ function createTransport(realm){let active=0,max=0,unknown=false;const counts={A
  }
  return Object.freeze({send,status:()=>Object.freeze({...counts,active,max,unknown})});
 }
-module.exports=Object.freeze({createTransport});
+function fixedChatURL(origin,path){
+ if((origin!=='https://www.youtube.com'&&origin!=='https://youtube.com')||!endpoints.has(path))throw Error('FIXED_READ_ONLY');
+ return origin+path;
+}
+module.exports=Object.freeze({createTransport,fixedChatURL});

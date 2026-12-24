@@ -15,6 +15,47 @@ const { inspectSender } = require('../src/read-authority-worker.js');
 const READS = ['/youtubei/v1/live_chat/get_live_chat?prettyPrint=false', '/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false'];
 const request = (more = {}) => ({ method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: '{}', ...more });
 
+const { sendChatRead } = require('../src/content-controller.js');
+test('chat reads use the exact current YouTube origin regardless of document base and pin fetch policy', async () => {
+    for (const origin of ['https://www.youtube.com', 'https://youtube.com']) for (const path of READS) {
+        const events = [];
+        const signal = new AbortController().signal;
+        const realm = { location: { origin }, document: { baseURI: 'https://example.invalid/' },
+            fetch(url, init) {
+                events.push('fetch');
+                assert.equal(url, origin + path);
+                assert.deepEqual(init, request({ signal, mode: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer' }));
+                return Promise.reject(new TypeError('network error'));
+            } };
+        await assert.rejects(sendChatRead(realm, path, request({ signal, redirect: 'follow', mode: 'cors',
+            referrerPolicy: 'origin' }), () => events.push('enter')), /network error/);
+        assert.deepEqual(events, ['enter', 'fetch']);
+    }
+});
+
+test('invalid chat targets or settings never reach invocation', () => {
+    const origin = 'https://www.youtube.com';
+    let effects = 0;
+    const effect = () => effects++;
+    for (const [site, path, init] of [
+        ...['null', undefined, 'https://youtube.com.example.org', 'http://youtube.com', origin + ':444']
+            .map(site => [site, READS[0], request()]),
+        [origin, READS[0] + '&extra=1', request()], [origin, origin + READS[1], request()],
+        [origin, READS[0], request({ credentials: 'include' })], [origin, READS[1], request({ method: 'GET' })]
+    ]) {
+        assert.throws(() => sendChatRead({ location: { origin: site }, fetch: effect }, path, init, effect),
+            /FIXED_READ_ONLY/);
+    }
+    assert.equal(effects, 0);
+});
+
+test('the reader of the chat has no way to the network but the checked one', () => {
+    const source = sources.get('src/content-controller.js');
+    assert.equal(source.match(/\bfetch\s*\(/g).length, 1);
+    assert.match(source, /function sendChatRead\([^)]*\)\{[^}]*\.\.\.init[^}]*\}[^}]*return realm\.fetch\(target,options\);\s*\}/);
+    assert.match(source, /send\(url,init,enter\)\{if\(!eligible\(\)\)throw Error\('D_SOURCE_EFFECT_DENIED'\);return sendChatRead\(realm,url,init,enter\);\}/);
+});
+
 test('the only YouTube addresses in the product are the two chat reads', () => {
     const found = new Set(all.match(/\/youtubei\/[^'"`\s]+/g));
     assert.deepEqual([...found].sort(), READS);
