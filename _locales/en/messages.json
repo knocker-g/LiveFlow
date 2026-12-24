@@ -108,7 +108,7 @@
     "message": "Recovering…"
   },
   "movingUnknown": {
-    "message": "Chat status unknown"
+    "message": "Chat status unknown. If this video has a chat, reload the page."
   },
   "movingNone": {
     "message": "Chat unavailable"

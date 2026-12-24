@@ -68,7 +68,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 | No comments | See whether the bar below the video is on and no ad or pause is running, and wait about a minute. If they do not come back, reload the page |
 | "⋯ Starting" stays | Wait about a minute. After a page was closed or reloaded in the middle of a read, and after a connection error, it rests for about a minute and then starts by itself. If it does not, reload the page |
 | "⚠ Reload" | LiveFlow stopped reading to be safe. Press it to see why, and reload after a confirmation. It never reloads by itself |
-| "Chat status unknown" | No chat was found. That is fine for a video without one. Otherwise reload the page |
+| "―" | Press it to open "Chat status unknown". That is fine for a video without a chat. If the video has one, reload with the button that appears. It never reloads by itself |
 | The comments look wrong | Press the restart button on the bar. It does not change the reading |
 | No comments in any tab after an update | Reload or close every YouTube tab that was open before the update |
 | No bar | See whether the extension is on and the page is a video on `www.youtube.com`, and reload. It does not run on the phone site `m.youtube.com` |
