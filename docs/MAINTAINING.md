@@ -66,6 +66,22 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 5. 公開候補は、注釈付きのタグ `v<版>-rc.<番号>` で固定します。固定したあとに製品を変えたら、次の番号を使います。タグと成果物は上書きしません。
 6. 固定したものを実際のブラウザで確かめてから、公開に進みます。
 
+### 公開したあとの不具合
+
+受付は [GitHubのIssues](https://github.com/knocker-g/LiveFlow/issues)、安全に関わるものは [SECURITY.md](../SECURITY.md) の方法です。返事や修正の期限は約束しません。
+
+| 種類 | 例 | すること |
+|---|---|---|
+| 最優先 | 情報の漏れ、想定外の宛先への通信、上限を超える取得、YouTubeへの書込み | すぐに「使うのをやめる」案内を出し、直した版を出す。直せるまで配布を止める |
+| 高い | 多くの人で流れない、全部のタブが止まって戻らない、YouTubeの変更で動かない | 作り物のページで再現してから直す |
+| ふつう | 一部の動画だけ流れない、表示の乱れ、文言 | まとめて次の版で直す |
+| 受けない | 書込み・投稿の機能、取得の回数を増やす要望、広告を避ける機能 | 理由を添えて閉じる |
+
+- 書いてもらうこと：LiveFlowの版、ブラウザとその版、したこと、バーの表示、Consoleの `[LiveFlow]` の行。動画のアドレス、コメント、アカウント情報が書かれていたら、消すようにお願いします。
+- 直すのは最新の版だけです。修正は `0.9.1` のように最後の数字を上げます。権限を増やすとき、決まりを緩めるときは、急ぎの修正に含めません。
+- 急ぎでも、公開試験、再現Build、実際のブラウザでの確認は省きません。
+- 直した版で別の問題が出たら、前の版の内容を新しい番号で出し直します。公開したタグと成果物は上書きしません。
+
 ## English
 
 ### Build and test
@@ -117,3 +133,19 @@ The public tests use made-up pages and answers only. The real YouTube and real b
 4. Make the ZIP from the product folder as it is.
 5. Freeze a candidate with an annotated tag `v<version>-rc.<number>`. When the product changes afterwards, take the next number. A tag and its files are never replaced.
 6. Check the frozen files in a real browser. Then comes the publication.
+
+### Problems after the release
+
+They come in through the [issues](https://github.com/knocker-g/LiveFlow/issues), and security problems as described in [SECURITY.md](../SECURITY.md). There is no promise about the time of an answer or a fix.
+
+| Kind | Examples | What to do |
+|---|---|---|
+| First | Leaked data, traffic to other targets, reads beyond the limits, anything written to YouTube | Tell people at once to stop using it, then bring out a fixed version. Take the files down until there is one |
+| High | No comments for many people, all tabs stop and stay stopped, a change of YouTube breaks it | Repeat it with a made-up page first, then fix it |
+| Ordinary | Some videos only, the look, texts | Collect them for the next version |
+| Not taken | Posting or writing, more reads, avoiding ads | Close it with the reason |
+
+- Ask for the version of LiveFlow, the browser and its version, what was done, what the bar said, and the `[LiveFlow]` lines of the console. When a report shows the address of a video, comments or account details, ask to remove them.
+- Only the latest version is fixed. A fix raises the last number, as in `0.9.1`. New permissions and looser rules are never part of an urgent fix.
+- Also in a hurry, the public tests, the reproduced build and the check in a real browser stay.
+- When a fix brings another problem, bring out the earlier content under a new number. A published tag and its files are never replaced.
