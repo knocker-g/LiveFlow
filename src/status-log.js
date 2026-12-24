@@ -1,6 +1,7 @@
 'use strict';
 // A few fixed words for support, never more. A word that is not listed here is not written: no address, video, name, comment, message or token.
 // It decides nothing, keeps no history and sends nothing. ENDED tells why one reader of the chat ended; the next one may already go on.
+// START tells why no reader could start, when the bar shows that it cannot tell: the first condition that did not hold.
 const ENDED = new Set(('REPLAY_TIMEOUT REPLAY_READ_FAILED REPLAY_POLICY_DENIED REPLAY_ALIGNMENT_INVALID REPLAY_ALIGNMENT_HOLD ' +
     'REPLAY_TRANSITION_INVALID REPLAY_FOREGROUND_INVALID REPLAY_FOREGROUND_SEEK REPLAY_SEEK_BEFORE_ADMISSION REPLAY_TEMPORAL_INVALID ' +
     'REPLAY_MEDIA_INVALID REPLAY_AUTHORITY_INVALID REPLAY_GRANT_INVALID REPLAY_RESPONSE_INVALID REPLAY_RECOVERY_AUTHORITY_UNAVAILABLE ' +
@@ -8,6 +9,20 @@ const ENDED = new Set(('REPLAY_TIMEOUT REPLAY_READ_FAILED REPLAY_POLICY_DENIED R
     'HTTP_ERROR HTTP_BUSY HTTP_DENIED READ_CUT REPLAY_READ_CUT CLOCK_INVALID TIMER_FAILED INVALID_REQUEST INVALID_RESPONSE READ_FAILED DEADLINE_EXPIRED BOOTSTRAP_INVALID DELIVERY_LOST ' +
     'CURSOR_UNAVAILABLE CURSOR_SPENT_HIDDEN CURSOR_REPEATED MEDIA_UNAVAILABLE CONNECTION_LOST START_DENIED ASSEMBLY_EXCEPTION').split(' '));
 const IMAGES = new Set(['FULL', 'RESTING', 'BLOCKED', 'UNAVAILABLE']);
+const EACH = 'NULL UNDEFINED INVALID_TYPE ACCESSOR_FORBIDDEN PROTOTYPE_EXHAUSTED EXTRACTION_EXCEPTION'.split(' ');
+const START = new Set([
+    // The words of the fixed function that runs in the page.
+    ...('WATCH_ROOT WATCH_DATA CURRENT_VIDEO_ENDPOINT WATCH_ENDPOINT CONTENTS WATCH_NEXT CONVERSATION_BAR CHAT_RENDERER CONTINUATIONS ' +
+        'FIRST_CONTINUATION RELOAD_SEED').split(' ').flatMap(place => EACH.map(reason => place + '_' + reason)),
+    ...('IS_WATCH_ROOT_ABSENT IS_WATCH_ROOT_WRONG_DOCUMENT IS_WATCH_ROOT_DISCONNECTED IS_WATCH_ROOT_CHANGED IS_WATCH_ROOT_OWNER_CHANGED ' +
+        'IS_WATCH_ROOT_DETACHED IS_WATCH_DATA_MISSING IS_DOCUMENT_CHANGED IS_VIDEO_ENDPOINT_MISSING IS_WATCH_ENDPOINT_MISSING IS_VIDEO_ID_MISSING ' +
+        'IS_CONTENTS_MISSING IS_WATCH_NEXT_MISSING IS_CONVERSATION_BAR_MISSING IS_CHAT_RENDERER_MISSING IS_CONTINUATIONS_MISSING ' +
+        'IS_FIRST_CONTINUATION_MISSING IS_RELOAD_SEED_MISSING IS_CONTINUATION_MISSING IS_LOOKUP_NON_OBJECT IS_CONTEXT_SELECTION_STATE ' +
+        'IS_YTCFG_NOT_OBJECT IS_YTCFG_DATA_NOT_OBJECT IS_MODE_MISSING ABSENT_CONTEXT INVALID_SOURCE ACCESSOR_FORBIDDEN PROTOTYPE_EXHAUSTED ' +
+        'INVALID_CONTEXT INVALID_CONTINUATION INVALID_TARGET INVALID_MODE INVALID_STRING PRECHECK_LIMIT EXTRACTION_EXCEPTION ' +
+        // The words of the Worker, and of the content script.
+        'LEDGER_DENIED INJECTION_FAILED RESULT_INVALID RESULT_ROUTE_MISMATCH TARGET_DIFFERS MODE_NOT_ALLOWED LEDGER_UNSETTLED OPERATION_ENDED ' +
+        'STALE_GENERATION ADMISSION_DENIED POLICY_DENIED TRANSPORT_UNKNOWN UNSPECIFIED').split(' ')]);
 const LINES = 40;
 function create(realm) {
     const console = realm?.console, written = new Map();
@@ -17,6 +32,7 @@ function create(realm) {
         written.set(topic, code); lines++;
         try { console.info('[LiveFlow]', topic, code); } catch { /* Optional. */ }
     }
-    return Object.freeze({ stopped: code => write('ENDED', ENDED, code), images: code => write('IMAGES', IMAGES, code) });
+    return Object.freeze({ stopped: code => write('ENDED', ENDED, code), images: code => write('IMAGES', IMAGES, code),
+        start: code => write('START', START, code) });
 }
-module.exports = Object.freeze({ create });
+module.exports = Object.freeze({ create, startWord: code => typeof code === 'string' && START.has(code) });

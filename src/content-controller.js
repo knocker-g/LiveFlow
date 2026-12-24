@@ -11,6 +11,8 @@ const statusLog=require('./status-log.js');
 const installations=new WeakMap();
 function startLiveFlow({api,realm,startContent,createManagementUI,createBridge}){
  const log=statusLog.create(realm);
+ // Why the last request for the video's data led to no reader. For the log alone.
+ let why=null;
  if(!validResponsePolicy(responsePolicy)||!READ_REQUEST_POLICY||responsePolicy.maxBytes!==8388608||responsePolicy.basis!=='FIXED_RESPONSE_LIMIT'){log.stopped('START_DENIED');return null;}
  const document=realm.document;if(installations.has(document))return installations.get(document);
  const installationKey=Symbol.for('LiveFlow.content.installation');
@@ -143,7 +145,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
    }
    if((!channel||channel.closed)&&(!current?.readChannel||current.readChannel.closed||current.observation()==='INVALID')){
    removeWake?.();removeWake=null;
-   const candidate=await authority.connectDataChannel(api,document);
+   const candidate=await authority.connectDataChannel(api,document,false,undefined,word=>{why=word;});
    if(stopped||realm.document!==document){candidate?.close();dispose();return;}
    if(candidate&&!candidate.closed){
     if(pinnedRoute&&!['tabId','frameId','documentId'].every(k=>pinnedRoute[k]===candidate.route[k])){
@@ -156,16 +158,22 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
    }else{channel=null;}
   }
   if(!reconciler&&pinnedRoute){
-   const dataChannel={route:pinnedRoute,receiptTime:(result,operation)=>authority.dataReceiptTime(channel,result,operation,pinnedRoute),cancelData:id=>channel?.cancelData(id),available:()=>!!channel&&!channel.closed,connection:()=>channel?.closed===false?channel:null,request:(...args)=>
-     channel&&!channel.closed?channel.request(...args):Promise.resolve({kind:'TRANSPORT_UNKNOWN'})};
-   reconciler=createReconciler({notice:(id,key)=>{if(key==='ad')images.lost('AD');managementUI.notice(id,key);},readUnsettled:c=>records.get(c)?.unsettled===true,authority,realm,dataChannel,navigation,wake,sourceOpportunity:()=>opportunity,dataOpportunity:()=>budgetOpportunity,onEnded:log.stopped,retirement:c=>{managementUI.invalidate();images.lost('OWNER');return records.get(c)?.coordinator;},readSettled:c=>{const r=records.get(c);return !!r&&r.accounting.canRetire(r.key);}});}
+   const dataChannel={route:pinnedRoute,receiptTime:(result,operation)=>authority.dataReceiptTime(channel,result,operation,pinnedRoute),cancelData:id=>channel?.cancelData(id),available:()=>!!channel&&!channel.closed,connection:()=>channel?.closed===false?channel:null,request(...args){
+     why=null;return channel&&!channel.closed?channel.request(...args):Promise.resolve({kind:'TRANSPORT_UNKNOWN'});}};
+   reconciler=createReconciler({notice:(id,key)=>{if(key==='ad')images.lost('AD');if(key==='movingUnknown')log.start(why??'UNSPECIFIED');managementUI.notice(id,key);},readUnsettled:c=>records.get(c)?.unsettled===true,authority,realm,dataChannel,navigation,wake,sourceOpportunity:()=>opportunity,dataOpportunity:()=>budgetOpportunity,onEnded:log.stopped,retirement:c=>{managementUI.invalidate();images.lost('OWNER');return records.get(c)?.coordinator;},readSettled:c=>{const r=records.get(c);return !!r&&r.accounting.canRetire(r.key);}});}
   if(current){
     if(current.observation()==='GAP'){current.bridge?.synchronize();await current.accounting.wake();return;}
     if(current.mode==='replay'){current.bridge?.synchronize();await current.accounting.wake();}
     else {current.ownerPort?.observeLiveNavigation?.();await current.accounting.wake();current.bridge?.synchronize();}
    }
   if(!reconciler||current?.parkedReplacement||current?.replacementAttempt)return;
-  const next=await reconciler.step();if(stopped||next.state!=='ADMITTED')return;
+  const next=await reconciler.step();
+  if(['STALE_GENERATION','ADMISSION_DENIED','POLICY_DENIED','TRANSPORT_UNKNOWN'].includes(next.state)){
+   why??=next.state;
+   // The bar may tell it only later. A page that changed meanwhile is ordinary, and is left to the bar.
+   if(next.state!=='STALE_GENERATION')log.start(why);
+  }
+  if(stopped||next.state!=='ADMITTED')return;
   if(!channel||channel.closed){
     reconciler.abandon(next.candidate);
     return;

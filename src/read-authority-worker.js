@@ -2,6 +2,7 @@
 // The Worker side of the read authority: who may connect, which operation may run, and which ledger entry it uses.
 const {validateEnvelope}=require('./bootstrap-contract.js');
 const {createBootstrapCourier}=require('./bootstrap-coordinator.js');
+const {startWord}=require('./status-log.js');
 const dataReceipts=new WeakMap();
 const installedWorkers=new WeakSet();
 function inspectSender(sender,extensionId){
@@ -11,9 +12,11 @@ function inspectSender(sender,extensionId){
   return c.valid?Object.freeze(c.value.route):null;
  }catch{return null;}
 }
-function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,settle,now,predecessorTarget,recoveredReplay,isDiscoveryParent=()=>false,isDiscoveryChild=()=>false,discoveryChildRequest=false,postCurrent=null,observeCleanDenial=null,requiredReplay=false,cleanParentRequest=false,cleanChildCurrent=null}){
+function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,settle,now,predecessorTarget,recoveredReplay,isDiscoveryParent=()=>false,isDiscoveryChild=()=>false,discoveryChildRequest=false,postCurrent=null,observeCleanDenial=null,requiredReplay=false,cleanParentRequest=false,cleanChildCurrent=null,explain=null}){
  const route=inspectSender(channel?.sender,api?.runtime?.id);if(!route||channel.name!=='lf-d-secure-data-v1'||!/^[a-f0-9]{32}$/.test(operationId))return null;
- let used=false,answer=null,verdict=null,completedAt=null,barAbsent=false,mainInvoked=false,dispatchExcluded=false,excludedAfterPermit=false;
+ let used=false,answer=null,verdict=null,completedAt=null,barAbsent=false,mainInvoked=false,dispatchExcluded=false,excludedAfterPermit=false,pageWord=null;
+ // For the log alone. It is a listed word or nothing, and no answer depends on it.
+ const because=word=>{try{if(startWord(word))explain?.(word);}catch{}};
  const privateChannel={sender:channel.sender,onDisconnect:channel.onDisconnect,postMessage(packet){const c=validateEnvelope(packet);
   if(!c.valid||packet.operationId!==operationId||!['tabId','frameId','documentId'].every(k=>packet.route[k]===route[k])){return;}
   if(packet.result.status!=='OK'){answer=Object.freeze(c.value.result);return;}
@@ -24,6 +27,7 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   mainInvoked=true;
   const results=await api.scripting.executeScript(request);
   completedAt=now();
+  try{const page=results[0].result;if(page.status==='ERROR'&&startWord(page.code))pageWord=page.code;}catch{}
   return results;
  }};
  const courier=createBootstrapCourier({scripting,extensionId:api.runtime.id,channel:privateChannel,operationId,noteConversationBarAbsence:()=>{barAbsent=true;},
@@ -32,6 +36,7 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
  return Object.freeze({async run(){const outcome=await courier.dispatch();
   if(['DATA_SLOT_BUSY','DATA_CADENCE_WAIT','DATA_HOLD_WAIT'].includes(verdict))return {waiting:verdict};
   if(verdict==='CANCELLED_AFTER_RESERVE'||verdict==='COMMITTED'&&excludedAfterPermit){
+   because('OPERATION_ENDED');
    // The original one-use Courier has returned without a permit.
    dispatchExcluded=true;
    if(mainInvoked)return {result:null};
@@ -41,8 +46,9 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
    }
    return {result:null};
   }
-  if(verdict!=='COMMITTED')return {result:answer};
+  if(verdict!=='COMMITTED'){because('LEDGER_DENIED');return {result:answer};}
   if(completedAt===null){
+   because('INJECTION_FAILED');
    return {result:null};
   }
   const qualified=(!discoveryChildRequest||isDiscoveryChild()&&answer?.mode==='replay')&&answer?.status==='OK'&&answer.targetId===targetId&&(!requiredReplay&&answer.mode==='live'||answer.mode==='replay'&&(sourceId===operationId||(requiredReplay?cleanChildCurrent&&await cleanChildCurrent('RESERVED'):recoveredReplay()||isDiscoveryChild())));
@@ -53,7 +59,9 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   const absence=cleanAbsence&&isDiscoveryParent();
   const state=qualified?'READY':lag?'PREDECESSOR_TARGET_LAG':absence?'SOURCE_DISCOVERY_ABSENCE':
    answer?.stage==='MAIN'&&answer.code==='SOURCE_NOT_READY'?'SOURCE_NOT_READY':'DENIED';
+  if(!qualified)because(answer===null?'OPERATION_ENDED':answer.status!=='OK'?answer.stage==='MAIN'?pageWord:answer.code:answer.targetId!==targetId?'TARGET_DIFFERS':'MODE_NOT_ALLOWED');
   if(await settle({route,operationId,result:state,completedAt})!=='COMMITTED'){
+   if(qualified)because('LEDGER_UNSETTLED');
    return {result:null};
   }
   if(cleanAbsence&&state==='DENIED')observeCleanDenial?.();
@@ -805,7 +813,8 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
         cleanR3={owner:f1.owner,operationId:sourceId,targetId,terminalId:operationId,r3Proof:committedLag};
       },
       isDiscoveryParent:()=>discoveryInitial&&!initialProof.cancelled&&!closed&&lastAdmitted===null||!postChild&&exactPost(),
-      isDiscoveryChild:()=>committedDiscovery&&exactDiscovery()||committedPost&&exactPost(),requiredReplay:transitionFrom!==undefined||cleanField});
+      isDiscoveryChild:()=>committedDiscovery&&exactDiscovery()||committedPost&&exactPost(),requiredReplay:transitionFrom!==undefined||cleanField,
+      explain:word=>{if(!closed)port.postMessage({kind:'D_NOTE',word});}});
     const outcome=op?await op.run():null;
         if(outcome?.waiting){wait(outcome.waiting);return;}
     if(cleanField&&!cleanChild&&outcome?.settledState==='SOURCE_NOT_READY'&&!closureAttempt.cancelled&&!closed)closureAttempt.terminal=true;
