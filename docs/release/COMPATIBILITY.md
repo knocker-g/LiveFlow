@@ -8,18 +8,18 @@
 | Edge（パソコン） | 実測 | 対応。利用者の環境での通常の利用と、隔離環境での取得・表示・2タブ・「戻る」・通信エラーのあとの復帰を確かめた。必要な版はChromeと同じ |
 | Firefox（パソコン） | 静的 | **このままでは動かない**。Firefoxは `background.service_worker` に対応せず、`background.scripts` が必要（[MDN](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background)）。`documentId` はMDNに項目があるが、Portの送信元と注入の結果に入る版の確認が要る（[MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Work_with_documentId)）。ない版では、Workerの送信元確認がすべて拒否する |
 | Vivaldi（Android） | 実測 | 対応。利用者の端末1台で、ライブ、バーの操作、設定画面、別アプリからの復帰、アーカイブとシークを確かめた。パソコン向け画面で使う |
-| Quetta（Android） | 実測 | **0.9.0の必須対応。未達**。内蔵の広告・トラッカーのブロックがOFFなら弾幕が出る。ONでは「チャットの状態を判定できません」のまま。下を参照 |
+| Quetta（Android） | 実測と隔離環境 | **0.9.0の必須対応。修正済み、端末での確認待ち**。内蔵の広告・トラッカーのブロックがOFFなら動くことは端末で確認済み。ONでは「チャットの状態を判定できません」だった。原因は下 |
 | そのほかのAndroid版Chromium系 | 静的 | 未確認。対象は `www.youtube.com` のパソコン向け画面だけで、`m.youtube.com` では起動しない |
 | Firefox（Android） | 静的 | パソコン版と同じ理由で動かない。`m.youtube.com` も対象外 |
 | Chrome（Android） | 静的 | 拡張機能に対応していない |
 
 幅を狭めたパソコンのChromeでは表示を確かめました。これはAndroidでの合格ではありません。
 
-Quettaの問題は1つではありませんでした。最初の端末での診断では、ページの `window.ytcfg` が、通常の値ではなくGetterになっていました。その下のデータは通常の値です。前の候補はページのGetterを原則として断るので、チャットの最初の位置を読めませんでした。`window.ytcfg` だけを条件つきで読むように直しました（[条件](../product-integration/SECURITY-PREFLIGHT.md)）。ブラウザ名では判断しません。この修正のあとも、内蔵ブロックがONのライブでは「判定できません」のままです。OFFなら動くので、ブロックとの干渉が最有力ですが、どの条件で断っているかは未確定です。
+Quettaの問題は1つではありませんでした。最初の端末での診断では、ページの `window.ytcfg` が、通常の値ではなくGetterになっていました。その下のデータは通常の値です。前の候補はページのGetterを原則として断るので、チャットの最初の位置を読めませんでした。`window.ytcfg` だけを条件つきで読むように直しました（[条件](../product-integration/SECURITY-PREFLIGHT.md)）。ブラウザ名では判断しません。この修正のあとも、内蔵ブロックがONのライブでは「判定できません」のままでした。
 
 同じ形にした作り物のページを使い、隔離したChrome・Edge・Vivaldi（どれもパソコン版）で、弾幕が動き始めることを確かめました。これはQuettaでの合格ではありません。
 
-別の可能性も1つ、公開されている部品で確かめました。広告ブロック用の公開規則には、`ytcfg` の中の値を書き換えるものがあります。ページが中のデータをあとから入れる順序では、`ytcfg` の下の `data_` もGetterになり、今の候補は安全のため断ります。最初の端末での診断では `data_` は通常の値だったので、Quettaの原因とは言えません。
+2回目の端末での診断で、残る原因が決まりました。内蔵ブロックがONのとき、`ytcfg` の下の `data_` もGetterになることがあります。このGetterは今も動かしません。その場合だけ、ページが同じ設定を通常の値で持つ `yt.config_` から読みます（[条件](../product-integration/SECURITY-PREFLIGHT.md)）。ブロックの設定や動作には触れません。公開されている広告ブロック用の規則の1つでも、同じ形になることを確かめました。Quettaがその規則を使っているかは分かりません。
 
 ## 最低の版：123
 
