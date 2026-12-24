@@ -37,6 +37,9 @@ test('one injection into the page: a fixed function, one frame, no text from any
     assert.doesNotMatch(all, /insertCSS|userScripts|\beval\s*\(|new Function\b|innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
     const extractor = sources.get('src/bootstrap-extractor.js');
     assert.doesNotMatch(extractor, /\bfetch\b|postMessage|addEventListener|localStorage|chrome\./);
+    // Two getters of the page may run, each at one place: the data of the watch page and window.ytcfg.
+    assert.deepEqual(extractor.match(/\.get\.call\([^)]*\)/g), ['.get.call(value)', '.get.call(window)']);
+    assert.match(extractor, /getOwnPropertyDescriptor\(window, 'ytcfg'\)/);
 });
 
 test('the page cannot talk to the product: no window message in either direction', () => {
