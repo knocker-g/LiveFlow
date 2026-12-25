@@ -163,6 +163,15 @@ test('a picture that would change the size of a running comment is taken back', 
     assert.equal(w.requests.length, 1);
 });
 
+test('a picture that comes after the player was scaled stays, and one that changes the comment still goes', async () => {
+    for (const [grow, shown] of [[0, 1], [1, 0]]) {
+        const w = await start({ direct: true, latency: 80, grow }), x = w.launch(parse(['t ', 1]));
+        assert.equal(x.images(), 0);
+        w.scale = 0.533; await w.go(400);
+        assert.equal(w.requests.length, 1); assert.equal(x.images(), shown);
+    }
+});
+
 test('a failing network is tried three times at most, with long rests', async () => {
     const w = await start({ direct: true, fail: true });
     for (let t = 0; t < 1500000; t += 5000) { w.launch(parse([1])).end; await w.go(5000); }

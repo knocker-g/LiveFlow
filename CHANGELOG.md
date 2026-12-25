@@ -16,6 +16,7 @@
 - チャット欄を閉じたまま動くようになりました。
 - 広告、別のタブ、一時停止、シーク、動画の移動、ブラウザの「戻る」のあと、自動で再開します。
 - 複数のタブでは、長く待っているタブから順に読みます。
+- ページやほかの拡張機能が動画を縮小して表示しても、コメントは動画の右端から左端まで流れます。
 - YouTubeのエラーや通信の切断のあと、1分以上（YouTubeの指定が長ければその時間）休んで自動で再開します。
 - ページの中に常に置いていたコードをなくしました。
 - ChromeとEdgeのバージョン123以上が必要になりました。
@@ -38,6 +39,7 @@
 **Changed**
 
 - It works with the chat panel closed.
+- Comments cross the whole video also when the page or another extension shows the player smaller.
 - It goes on by itself after an ad, another tab, a pause, a seek, the next video, and "Back" in the browser.
 - With several tabs, the one that waited longest reads first.
 - After an error of YouTube or a broken connection it rests for a minute or more, as long as YouTube asks for, and goes on by itself.
