@@ -81,7 +81,7 @@ Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/
 |---|---|
 | Google Chrome on a computer | Yes. Version 123 or later is required |
 | Microsoft Edge on a computer | Yes, the same |
-| Quetta on Android, on the desktop site | Yes. Checked on one device: a live stream, a pause, coming back from another app, and the next video. It was used together with Mobile Desktop Profile Switcher |
+| Quetta on Android, on the desktop site | Yes. Checked on one device: a live stream, a pause, coming back from another app, the next video, full screen, and subtitles. Mobile Desktop Profile Switcher and Narrow View, an extension that shows the player smaller, were used in these checks |
 | Vivaldi on Android, on the desktop site | Works on the one device it was checked on |
 | Other browsers on Android | Not checked |
 | Firefox, others | No |
