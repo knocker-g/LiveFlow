@@ -6,7 +6,7 @@ const { createReconciler, createNavigationReadiness } = require('../src/navigati
 
 function fromHome(opened = null, answer = 'POLICY_DENIED') {
     const document = {}, video = {}, connection = { closed: false }, asked = [], timers = new Map();
-    let now = 0, target = opened, state = 'READY', serial = 0, chat, changes = 0;
+    let now = 0, target = opened, state = 'READY', serial = 0, chat, slate, changes = 0;
     const realm = {
         document,
         performance: { now: () => now },
@@ -17,7 +17,7 @@ function fromHome(opened = null, answer = 'POLICY_DENIED') {
     const authority = {
         observeTarget(_, initial) { if (initial && !opened) initial.home = true; return target; },
         observe(_, route, snapshot) {
-            if (snapshot) { snapshot.target = target; snapshot.chatPlace = chat; }
+            if (snapshot) { snapshot.target = target; snapshot.chatPlace = chat; snapshot.slate = slate; }
             return { state, value: { document, watch: document, player: document, video, targetId: target, visible: true, ready: true } };
         }
     };
@@ -35,6 +35,7 @@ function fromHome(opened = null, answer = 'POLICY_DENIED') {
         during(run) { during = run; },
         open(next) { target = next; },
         chat(place) { chat = place; },
+        slate(on) { slate = on; },
         change() { changes++; },
         waiting(on) { state = on ? 'WAIT' : 'READY'; },
         hint: type => navigation.hint(type),
@@ -241,6 +242,16 @@ for (const hint of ['yt-page-data-updated', 'loadeddata']) test(`after ${hint} t
     await page.until(12000); assert.equal(page.asked.length, 5);
     for (let t = 12100; t < 40 * 60000; t += 700) { page.reconciler.modeHint(hint); await page.until(t); }
     assert.equal(page.asked.length, 21);
+});
+test('while the player shows its slate, as over a trailer, no look is spent and nothing is told; afterwards the looks go on', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST'), said = () => page.told.filter(([, key]) => key.startsWith('moving'));
+    page.slate(true); await page.step(); await page.until(3600000);
+    assert.equal(page.asked.length, 1); assert.deepEqual(said(), []);
+    page.slate(false); page.reconciler.modeHint('loadeddata'); await page.until(3601000);
+    assert.equal(page.asked.length, 2); assert.equal(page.asked[1].waitedFrom, page.asked[0].operation);
+    await page.until(3604000); assert.equal(page.asked.length, 3); assert.deepEqual(said(), []);
+    await page.until(3616000); assert.equal(said()[0][1], 'movingStarting');
+    await page.until(7200000); assert.equal(page.asked.length, 21, 'the same limit');
 });
 test('another video ends the looks at the first one, and so does the end of the page', async () => {
     const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
