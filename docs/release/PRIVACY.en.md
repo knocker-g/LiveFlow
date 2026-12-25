@@ -1,6 +1,6 @@
-# Privacy (draft)
+# Privacy
 
-> A draft from before publication. It describes what `v0.9.0-rc.7` does. At publication this line gives way to the date.
+Applies to LiveFlow 0.9.0 (published 2026-12-26)
 
 LiveFlow sends nothing to its developer or to third parties, and collects no usage data.
 

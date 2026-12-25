@@ -2,8 +2,6 @@
 
 [日本語](README.md)
 
-> 0.9.0 is a candidate. It has not been released yet.
-
 A browser extension that shows the comments of a YouTube chat moving over the video, with the chat panel closed. It only reads. It never posts and never acts on your account.
 
 ## What it does
@@ -14,9 +12,27 @@ A browser extension that shows the comments of a YouTube chat moving over the vi
 - Shows Super Chats and Super Stickers as cards, and gives members, moderators and the channel owner their own colors.
 - Has a bar below the video: on and off, the current state, and a restart of the comments.
 
+## Before you use it
+
+- **It does not use the official API of YouTube.** It uses the chat reads of the YouTube page. This is an unofficial way, and YouTube and Google have not approved it.
+- **There is no guarantee that it fits the Terms of Service of YouTube.** They restrict access by automated means. LiveFlow only reads and sends no cookies or logins, but an effect on your account can not be ruled out. Use it only if you accept that.
+- A change on the side of YouTube can stop it from working at any time.
+- The only official place to get it is [GitHub Releases](https://github.com/knocker-g/LiveFlow/releases). It is not in any store.
+
+### When the distribution stops
+
+In either of these cases the distribution stops at once, without waiting until the cause is clear.
+
+- YouTube or Google asks for it to stop.
+- There is even one report of an account restriction that may be connected with LiveFlow. The distribution is then suspended while the report is looked into.
+
+This README will then say why, and ask you to stop using LiveFlow. A copy you have installed does not stop by itself: turn it off or remove it in the list of extensions. The distribution never starts again by itself. The person responsible for it decides, after looking into the matter.
+
+If your account gets a warning or a restriction while you use LiveFlow, stop using it and send a [private report](https://github.com/knocker-g/LiveFlow/security/advisories/new) (you need to be signed in to GitHub). Leave out the name of the account, email addresses and cookies.
+
 ## Install and update
 
-Install from the ZIP of a release, or from a folder you built yourself.
+Install from the ZIP in the [releases](https://github.com/knocker-g/LiveFlow/releases/latest), or from a folder you built yourself. The "Source code" archives do not run as they are.
 
 1. Unpack the ZIP in a place where it can stay.
 2. Open `chrome://extensions` (Chrome) or `edge://extensions` (Edge) and turn on "Developer mode".
@@ -73,7 +89,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 | No comments in any tab after an update | Reload or close every YouTube tab that was open before the update |
 | No bar | See whether the extension is on and the page is a video on `www.youtube.com`, and reload. It does not run on the phone site `m.youtube.com` |
 
-Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/issues), with the version of the browser, what you did and what the bar said. Everyone can read them: leave out account details, the address of the video and the text of comments. Do not write a security problem there: see [SECURITY.md](SECURITY.md).
+Report problems in the [issues on GitHub](https://github.com/knocker-g/LiveFlow/issues), with the version of the browser, what you did and what the bar said. Everyone can read them: leave out account details, the address of the video and the text of comments. Do not write a security problem there: send a [private report](https://github.com/knocker-g/LiveFlow/security/advisories/new) instead (see [SECURITY.md](SECURITY.md)).
 
 ## Browsers
 
@@ -101,6 +117,12 @@ On Android, turn on "Desktop site" in the browser and open `www.youtube.com`. It
 ## Privacy
 
 Nothing is sent to the developer or to third parties, and no cookies or logins are used. See [Privacy](docs/release/PRIVACY.en.md).
+
+## Take part
+
+Forks, fixes and ideas from other developers, and people who want to help maintain LiveFlow are welcome. Report problems and ideas in the [issues](https://github.com/knocker-g/LiveFlow/issues) and send fixes as pull requests. If you would like to help maintain it, say so in an issue. The rules a change has to keep are in the [guide for maintainers](docs/MAINTAINING.md#take-part).
+
+Under the MIT License you may fork it, change it and pass it on. Whoever distributes a fork is responsible for it, and for judging the terms of YouTube.
 
 ## Development
 
