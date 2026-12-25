@@ -162,6 +162,8 @@ async function visit(w, tab, n, { live = true, page = w.page(tab) } = {}) {
     if (v.data.kind === 'WAIT_DATA_BUDGET') { await w.go(100); v.data = await ask(); }
     if (v.data.kind !== 'VALID_DATA') return v;
     v.scope = { channel: () => v.channel, current: () => true, liveNavigationChanged: () => page.state.url.split('v=')[1] !== w.target };
+    // An archive is also held to the video it was checked for.
+    if (v.data.result.mode === 'replay') Object.assign(v.scope, { validTiming: () => true, navigated: () => false, identity: A.observe(page.realm, v.channel.route, undefined, true).value });
     v.candidate = A.admit({ realm: page.realm, route: v.channel.route, result: v.data.result, operationId: op(n), replayScope: v.scope });
     v.ledger = v.channel.bound(op(n));
     if (!live) return v;
