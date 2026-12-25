@@ -1,0 +1,84 @@
+'use strict';
+// The start of a premiere on a page that was open before: the player goes on by itself, and the data of the page stays that of the wait.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const extract = require('../src/bootstrap-extractor.js');
+
+// The page of a video that is announced, and the player as it is while the broadcast runs. change alters one thing of it.
+function stale(change = () => {}) {
+    const p = {
+        classes: new Set(['html5-video-player', 'playing-mode']), label: true, slates: [], links: 1, videos: 1, players: 1,
+        video: { paused: false, ended: false, seeking: false, readyState: 4, currentTime: 12.5 },
+        text: 'A  synthetic\n premiere ', href: 'https://www.youtube.com/watch?v=target',
+        details: { videoId: 'target', title: 'A synthetic premiere', isUpcoming: true, isLiveContent: false },
+        broadcast: { isLiveNow: false, startTimestamp: 'x' }, playability: { status: 'LIVE_STREAM_OFFLINE' }, between: null
+    };
+    change(p);
+    const times = (n, x) => Array.from({ length: n }, () => x);
+    const link = { get textContent() { return p.text; }, getAttribute: name => name === 'href' ? p.href : null };
+    const player = {
+        matches: list => list.split(',').some(x => p.classes.has(x.trim().slice(1))),
+        querySelector: x => x === '.ytp-time-display.ytp-live' && p.label ? {} : null,
+        querySelectorAll: x => x === 'video' ? times(p.videos, p.video) : x === '.ytp-title-link' ? times(p.links, link) :
+            x === '.ytp-offline-slate' ? p.slates.map(seen => ({ getClientRects: () => seen ? [{}] : [] })) : []
+    };
+    const token = { reloadContinuationData: { continuation: 'opaque' } };
+    const data = { currentVideoEndpoint: { watchEndpoint: { videoId: 'target' } }, contents: { twoColumnWatchNextResults: { conversationBar: { liveChatRenderer: {
+        continuations: new Proxy([token], { getOwnPropertyDescriptor(o, k) { if (k === '0') { p.between?.(p); p.between = null; } return Object.getOwnPropertyDescriptor(o, k); } }) } } } } };
+    const root = { data, isConnected: true, querySelectorAll: x => x === '#movie_player' ? times(p.players, player) : [],
+        __data: { playerData: { videoDetails: p.details, playabilityStatus: p.playability, microformat: { playerMicroformatRenderer: { liveBroadcastDetails: p.broadcast } } } } };
+    const document = { querySelector: () => root }; root.ownerDocument = document; p.root = root;
+    return { document, window: { INNERTUBE_CONTEXT: { client: { clientName: 'WEB' } } } };
+}
+const run = f => JSON.parse(JSON.stringify(vm.runInNewContext(`(${extract.toString()})()`, f)));
+
+test('a premiere that runs in the player is read as live, though the page still announces it', () => {
+    for (const change of [() => {}, p => { p.href = null; }, p => { p.href = '/watch?list=x&v=target&t=1s'; }, p => { p.slates = [false, false]; },
+        p => { delete p.broadcast.isLiveNow; }, p => { p.details.isLive = false; }, p => { p.details.isLiveContent = true; }]) {
+        const result = run(stale(change));
+        assert.equal(result.mode, 'live'); assert.equal(result.targetId, 'target'); assert.equal(result.continuation, 'opaque');
+    }
+});
+const never = { get() { throw Error('run'); }, configurable: true };
+const waits = {
+    'an ordinary video or a trailer without the live label': p => { p.label = false; },
+    'the slate of the wait': p => { p.slates = [true]; },
+    'a trailer under a slate': p => { p.slates = [false, true]; },
+    'an advertisement': p => { p.classes.add('ad-showing'); },
+    'an advertisement between': p => { p.classes.add('ad-interrupting'); },
+    'no picture yet': p => { p.video.readyState = 0; },
+    'the first moment': p => { p.video.currentTime = 0; },
+    'a video that stands': p => { p.video.paused = true; },
+    'a video that ended': p => { p.video.ended = true; },
+    'a jump': p => { p.video.seeking = true; },
+    'another title': p => { p.text = 'Another one'; },
+    'another video of the same title': p => { p.href = 'https://www.youtube.com/watch?v=other'; },
+    'an address with an empty video': p => { p.href = '/watch?v='; },
+    'no title in the player': p => { p.text = ''; },
+    'no title in the page': p => { delete p.details.title; p.text = ''; },
+    'a title that is no text': p => { p.details.title = { toString: () => 'A synthetic premiere' }; },
+    'a title behind a getter': p => { Object.defineProperty(p.details, 'title', never); },
+    'no title link': p => { p.links = 0; }, 'two title links': p => { p.links = 2; },
+    'no video': p => { p.videos = 0; }, 'two videos': p => { p.videos = 2; },
+    'no player': p => { p.players = 0; }, 'two players': p => { p.players = 2; },
+    'a document that throws': p => { Object.defineProperty(p, 'slates', never); }
+};
+for (const [name, change] of Object.entries(waits)) test(`still waiting: ${name}`, () => {
+    assert.deepEqual(run(stale(change)), { status: 'ERROR', code: 'IS_MODE_UPCOMING' });
+});
+test('the player never overrules another fact of the page', () => {
+    for (const [change, code] of [
+        [p => { p.broadcast.endTimestamp = 'x'; }, 'IS_MODE_ENDED'], [p => { p.details.isPostLiveDvr = true; }, 'IS_MODE_DVR'],
+        [p => { p.details.videoId = 'other'; }, 'IS_MODE_OTHER_VIDEO'], [p => { p.details.isLiveContent = null; }, 'IS_MODE_INVALID'],
+        [p => { p.details.isUpcoming = 'true'; }, 'IS_MODE_INVALID'], [p => { Object.defineProperty(p.details, 'isUpcoming', never); }, 'IS_MODE_ACCESSOR'],
+        [p => { p.details.isUpcoming = false; }, 'IS_MODE_SCHEDULED'], [p => { delete p.details.isUpcoming; delete p.broadcast.startTimestamp; }, 'IS_MODE_NOT_LIVE'],
+        [p => { p.details.isLive = true; }, 'IS_MODE_UPCOMING'], [p => { p.broadcast.isLiveNow = true; }, 'IS_MODE_UPCOMING']
+    ]) assert.deepEqual(run(stale(change)), { status: 'ERROR', code });
+});
+test('what the player shows must still hold at the end of the look', () => {
+    for (const change of [p => { p.label = false; }, p => { p.slates = [true]; }, p => { p.classes.add('ad-showing'); }, p => { p.video.paused = true; }, p => { p.text = 'Another one'; }])
+        assert.equal(run(stale(p => { p.between = change; })).code, 'IS_MODE_UPCOMING');
+    assert.equal(run(stale(p => { p.between = q => { q.video = { ...q.video }; }; })).code, 'IS_WATCH_ROOT_CHANGED');
+    assert.equal(run(stale(p => { p.between = q => { q.details.title = q.text = 'Renamed'; }; })).code, 'IS_WATCH_ROOT_CHANGED');
+});

@@ -59,7 +59,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 - When YouTube answers with an error or the connection breaks, every tab stops reading for about a minute, or for the time YouTube asks for when that is longer, and then goes on by itself. After a page was closed or left in the middle of a read, the next page can also take about a minute to start.
 - When the first read after that fails again, or YouTube refuses the read, that page has to be reloaded.
 - When a live stream ends and becomes a past stream, the page may have to be reloaded.
-- Nothing is shown for a premiere that has not started, or for a video without a chat replay. When you wait on the page for a premiere or a stream to start, the comments can begin about 45 seconds late.
+- Nothing is shown for a premiere that has not started, or for a video without a chat replay. When you wait on the page for a premiere or a stream to start, the comments can begin about 45 seconds late. In a premiere they can begin during the countdown before the video.
 
 ## When something is wrong
 

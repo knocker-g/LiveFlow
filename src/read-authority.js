@@ -16,6 +16,14 @@ function observeTarget(realm,initial){
   }
   catch{return undefined;}
  }
+// Does the player show the slate of a broadcast that has not started? It does so over a trailer too. It only delays a look, and permits nothing.
+function slateShown(realm,n,watch){
+ try{
+  const list=n.query(watch,'#movie_player .ytp-offline-slate');
+  for(let i=0;i<n.length(list);i++)if(Reflect.apply(realm.Element.prototype.getClientRects,n.item(list,i),[]).length)return true;
+ }catch{}
+ return false;
+}
 function observe(realm,route,snapshot,replay=false){
   let reason='SOURCE_OBSERVATION_UNKNOWN';
   try{
@@ -44,6 +52,7 @@ function observe(realm,route,snapshot,replay=false){
    }
    // Whether the page has made the place of its chat yet. It comes with the same data as the first position. A closed chat has it too.
    if(snapshot)snapshot.chatPlace=n.length(n.query(watch,'ytd-live-chat-frame'))===0?'ZERO':'PRESENT';
+   if(snapshot)snapshot.slate=slateShown(realm,n,watch);
    const player=one(watch,'#movie_player, .html5-video-player'),video=one(player,'video.html5-main-video, video');
    for(const [x,parent]of [[watch,d],[player,watch],[video,player]]){
     if(n.connected(x)!==true){reason='OWNERSHIP';throw Error('OWNERSHIP');}

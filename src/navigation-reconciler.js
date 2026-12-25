@@ -86,7 +86,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  // ledger counts; none of them starts a READ. They are made only while the video plays in view, and there are at most as many as delays
  // for one navigation. After noticeAt the bar says that it waits and offers a reload, while the looks go on.
  // No delay is near a multiple of 30 seconds: an idle Worker is ended by the browser then, and a look that falls on that moment is lost.
- const broadcast={delays:[2,3,5,10,15,20,20,...Array(13).fill(45)],hinted:1000,noticeAt:10000};
+ const broadcast={delays:[2,3,5,10,15,20,20,...Array(13).fill(45)],hinted:1000,noticeAt:10000,slateAgain:5000};
  function dropBroadcast(row){
   const wait=row?.broadcast;
   if(!wait)return;
@@ -116,6 +116,12 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  function broadcastWait(row){
   const wait=row.broadcast,now=recoveryClock();
   if(now===null||now<wait.at){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
+  // While the player itself shows that it waits, as over a trailer, that is no fault to tell of, and a look would be spent on nothing.
+  if(lastSnapshot?.slate===true){
+   row.navigation.broadcastSince=now;wait.due=Math.max(wait.due,now+broadcast.slateAgain);
+   if(!timeBroadcast(row,wait,now)){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
+   return {state:'WAIT_BROADCAST'};
+  }
   if(now-row.navigation.broadcastSince>=broadcast.noticeAt)notice?.(row.identity.targetId,'movingStarting');
   if(now>=wait.due)return null;
   if(wait.timer===null&&!timeBroadcast(row,wait,now)){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
