@@ -59,7 +59,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 - When YouTube answers with an error or the connection breaks, every tab stops reading for about a minute, or for the time YouTube asks for when that is longer, and then goes on by itself. After a page was closed or left in the middle of a read, the next page can also take about a minute to start.
 - When the first read after that fails again, or YouTube refuses the read, that page has to be reloaded.
 - When a live stream ends and becomes a past stream, the page may have to be reloaded.
-- Nothing is shown for a premiere that has not started, or for a video without a chat replay.
+- Nothing is shown for a premiere that has not started, or for a video without a chat replay. When you wait on the page for a premiere or a stream to start, the comments can begin about 30 seconds late.
 
 ## When something is wrong
 
@@ -68,7 +68,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 | No comments | See whether the bar below the video is on and no ad or pause is running, and wait about a minute. If they do not come back, reload the page |
 | "⋯ Starting" stays | Wait about a minute. After a page was closed or reloaded in the middle of a read, and after a connection error, it rests for about a minute and then starts by itself. If it does not, reload the page |
 | "⚠ Reload" | LiveFlow stopped reading to be safe. Press it to see why, and reload after a confirmation. It never reloads by itself |
-| "―" | Press it to open "Chat status unknown". That is fine for a video without a chat. If the video has one, reload with the button that appears. It never reloads by itself |
+| "―" | While you wait for a premiere or a stream to start, just wait. If nothing appears within a minute after the start, press it and reload. Otherwise, press it to open "Chat status unknown". That is fine for a video without a chat. If the video has one, reload with the button that appears. It never reloads by itself |
 | The comments look wrong | Press the restart button on the bar. It does not change the reading |
 | No comments in any tab after an update | Reload or close every YouTube tab that was open before the update |
 | No bar | See whether the extension is on and the page is a video on `www.youtube.com`, and reload. It does not run on the phone site `m.youtube.com` |
