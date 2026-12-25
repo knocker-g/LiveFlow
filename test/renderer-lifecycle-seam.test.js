@@ -35,6 +35,7 @@ function fixture({ observed = true, observer: receivers, animationMode, onCommit
         get scrollWidth() { return width; }
         getBoundingClientRect() {
             if (this === player || this === video) return { left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600 };
+            if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000, right: 1000, bottom: 1000 };
             const surface = this.id === 'liveflow-danmaku-surface';
             const left = surface ? parseFloat(this.style.left) || 0 : 1000;
             const top = parseFloat(this.style.top) || 0;

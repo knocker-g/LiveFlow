@@ -27,4 +27,4 @@ The records of reads make sure that no read happens twice and that the time betw
 
 ## What is not kept
 
-No text of comments, names of authors, pictures or login data. Pictures leave the memory after they were shown.
+No text of comments, names of authors, pictures or login data. Pictures stay in the memory of the browser, up to a fixed number and size, so that the same picture is not requested again. They are gone when you go to another video or close the page.

@@ -8,7 +8,7 @@
 | Edge（パソコン） | 実測 | 対応。利用者の環境での通常の利用と、隔離環境での取得・表示・2タブ・「戻る」・通信エラーのあとの復帰を確かめた。必要な版はChromeと同じ |
 | Firefox（パソコン） | 静的 | **このままでは動かない**。Firefoxは `background.service_worker` に対応せず、`background.scripts` が必要（[MDN](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background)）。`documentId` はMDNに項目があるが、Portの送信元と注入の結果に入る版の確認が要る（[MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Work_with_documentId)）。ない版では、Workerの送信元確認がすべて拒否する |
 | Vivaldi（Android） | 実測 | 対応。利用者の端末1台で、ライブ、バーの操作、設定画面、別アプリからの復帰、アーカイブとシークを確かめた。PC版サイトで使う |
-| Quetta（Android） | 実測 | **0.9.0の必須対応。対応済み**。利用者の端末1台で、ライブ、一時停止からの復帰、別アプリからの復帰、動画の移動を確かめた。流れ始めるまで約5秒。ただし `v0.9.0-rc.2` では、トップページからライブへ移るとときどき始まらなかった。`v0.9.0-rc.3` で直し、端末で確かめた（ライブ10回、アーカイブ3回、動画から動画へ3回、「戻る」「進む」。すべて3秒以内に開始）。Mobile Desktop Profile Switcherと併用。内蔵の広告・トラッカーのブロックはONにする手順で行った（実際の設定の記録はない）。シーク、広告は、この端末では個別に確かめていない |
+| Quetta（Android） | 実測 | **0.9.0の必須対応。対応済み**。利用者の端末1台で、ライブ、一時停止からの復帰、別アプリからの復帰、動画の移動を確かめた。流れ始めるまで約5秒。ただし `v0.9.0-rc.2` では、トップページからライブへ移るとときどき始まらなかった。`v0.9.0-rc.3` で直し、端末で確かめた（ライブ10回、アーカイブ3回、動画から動画へ3回、「戻る」「進む」。すべて3秒以内に開始）。Mobile Desktop Profile Switcherと併用。内蔵の広告・トラッカーのブロックはONにする手順で行った（実際の設定の記録はない）。動画を縮小する拡張機能のNarrow Viewとの併用では、キーボードの表示と終了、連続した開閉、全画面、字幕との共存を確かめた（倍率0.532で、弾幕の始点のずれは−0.1 px）。シーク、広告は、この端末では個別に確かめていない |
 | そのほかのAndroid版Chromium系 | 静的 | 未確認。対象は `www.youtube.com` のパソコン向け画面だけで、`m.youtube.com` では起動しない |
 | Firefox（Android） | 静的 | パソコン版と同じ理由で動かない。`m.youtube.com` も対象外 |
 | Chrome（Android） | 静的 | 拡張機能に対応していない |

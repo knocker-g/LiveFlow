@@ -81,7 +81,7 @@ YouTubeのチャット欄を閉じたまま、コメントを動画の上に流�
 |---|---|
 | Google Chrome（パソコン） | 対応。バージョン123以上が必要 |
 | Microsoft Edge（パソコン） | 対応。同上 |
-| Quetta（Android、PC版サイト） | 対応。1台の端末で、ライブ、一時停止、別アプリからの復帰、動画の移動を確認。Mobile Desktop Profile Switcherと併用して確かめました |
+| Quetta（Android、PC版サイト） | 対応。1台の端末で、ライブ、一時停止、別アプリからの復帰、動画の移動、全画面、字幕との共存を確認。Mobile Desktop Profile Switcherと、動画を縮小する拡張機能のNarrow Viewを使って確かめました |
 | Vivaldi（Android、PC版サイト） | 1台の端末で動作を確認 |
 | そのほかのAndroidのブラウザ | 未確認 |
 | Firefox・そのほか | 対象外 |

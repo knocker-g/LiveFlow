@@ -483,14 +483,14 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         }
         for (const [comment, list] of groups) {
             // The size that the renderer measured before the launch stands for the size before the images. The size after is read here.
-            const node = comment.attempt.node, before = comment.size ?? rect(node);
+            const read = comment.read ?? (() => rect(comment.attempt.node)), before = comment.size ?? read();
             let whole = true;
             for (const { slot, image } of list) {
                 slot.image = image;
                 image.refs++;
                 try { build(slot, image, launching); } catch { whole = false; }
             }
-            const after = rect(node);
+            const after = read();
             if (whole && Math.abs(after.width - before.width) < 1 / 64 && Math.abs(after.height - before.height) < 1 / 64) continue;
             // The comment changed its size: all its pictures go, and its text comes back.
             for (const { slot } of list) detach(slot);
@@ -549,7 +549,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     function show(attempt, facts, offer) {
         const { message, slots, plan } = offer;
         if (message.messageType) return;
-        const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, launchedAt: now() };
+        const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, read: offer.read ?? null, launchedAt: now() };
         for (const { run, box, hold, compact, avatar } of slots) {
             if (avatar) comment.avatar = { kind: AVATAR, comment, source: message, box: avatar };
             else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact });
@@ -599,10 +599,10 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         offer(node, message, slots, plan) {
             if (state === 'ARMED' && node) offers.set(node, { message, slots, plan });
         },
-        // The size the renderer read for this node before its launch. Only a size of the node offered here is kept.
-        measured(node, rect) {
+        // The size the renderer read for this node before its launch, and how it reads it. Only a size of the node offered here is kept.
+        measured(node, rect, read) {
             const offer = state === 'ARMED' && node ? offers.get(node) : null;
-            if (offer && rect && Number.isFinite(rect.width) && Number.isFinite(rect.height)) offer.size = { width: rect.width, height: rect.height };
+            if (offer && rect && Number.isFinite(rect.width) && Number.isFinite(rect.height)) { offer.size = { width: rect.width, height: rect.height }; offer.read = typeof read === 'function' ? read : null; }
         },
         // A comment was admitted. After all comments of this answer are in, one look at the head of Pending. Nothing is asked for here.
         admitted(message) {
