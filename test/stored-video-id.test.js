@@ -81,7 +81,7 @@ test('the mark of the browser session holds no video ID', async () => {
 
 test('both privacy texts name every case in which a video ID stays, and when it goes', () => {
     const said = {
-        ja: ['### 動画IDが残る場合', 'チャットの準備ができていなかった', 'まだ始まっていなかった', '切り替わりの途中だった', '情報が見つからなかった', '自動でつなぎ直した | 読取りが始まっても残る', '止まった | 自動では消えない'],
+        ja: ['### 動画IDが残る場合', 'チャットの準備ができていなかった', 'まだ始まっていなかった', '切り替わりの途中だった', '情報が見つからなかった', '自動でつなぎ直した | 読取りが始まっても残る', '止まった | 自動では消えず'],
         en: ['### When a video ID stays', 'The chat was not ready', 'had not started', 'still changing over from the video before', 'No chat information was found', 'made again by itself | It stays also after the reads have started', 'closed | Not by itself']
     };
     for (const [language, words] of Object.entries(said)) {
