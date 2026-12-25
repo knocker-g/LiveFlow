@@ -32,7 +32,7 @@ function stale(change = () => {}) {
     const document = { querySelector: () => root }; root.ownerDocument = document; Object.assign(p, { root, data, document });
     return { document, window: { INNERTUBE_CONTEXT: { client: { clientName: 'WEB' } } } };
 }
-const run = f => JSON.parse(JSON.stringify(vm.runInNewContext(`(${extract.toString()})()`, f)));
+const run = (f, word) => JSON.parse(JSON.stringify(vm.runInNewContext(`(${extract.toString()})(${word === undefined ? '' : JSON.stringify(word)})`, f)));
 
 test('a premiere that runs in the player is read as live, though the page still announces it', () => {
     for (const change of [() => {}, p => { p.href = null; }, p => { p.href = '/watch?list=x&v=target&t=1s'; }, p => { p.slates = [false, false]; },
@@ -96,8 +96,9 @@ test('without an address in the player, the video is still that of the page', ()
         ['no title', p => { p.text = ''; }, 'IS_MODE_UPCOMING']
     ]) assert.deepEqual(bare(change), { status: 'ERROR', code }, name);
 });
-// The known limit: a broadcast of the very same title that is still in the player looks the same. What is read is that of the page all the same.
-test('a broadcast of the same title without an address is not told apart, and never changes what is read', () => {
+// A broadcast of the very same title that is still in the player looks the same here. The extension says when that can be (see 'leftover' below).
+// What is read is that of the page all the same.
+test('a broadcast of the same title without an address is not told apart by the look alone, and never changes what is read', () => {
     const result = run(stale(p => { p.href = null; p.video.currentTime = 5000; }));
     assert.deepEqual([result.targetId, result.continuation, result.mode], ['target', 'opaque', 'live']);
 });
@@ -116,4 +117,23 @@ test('an answer of another document or frame is not used', async () => {
         const result = await look(change);
         assert.deepEqual([result.status, result.code], ['ERROR', 'RESULT_ROUTE_MISMATCH']);
     }
+});
+// The tab came from another video, and nothing has shown yet that its picture left the player.
+test('a picture that may be left over needs the address of the video, and only on a page that still announces it', () => {
+    const word = 'leftover', waiting = { status: 'ERROR', code: 'IS_MODE_UPCOMING' };
+    for (const href of [null, '', '/', '/watch?list=x']) assert.deepEqual(run(stale(p => { p.href = href; }), word), waiting, String(href));
+    assert.deepEqual(run(stale(p => { p.href = '/watch?v=other'; }), word), waiting);
+    assert.equal(run(stale(), word).mode, 'live', 'with its address');
+    const air = p => { p.href = null; p.details.isUpcoming = false; p.details.isLive = p.broadcast.isLiveNow = true; };
+    assert.equal(run(stale(air), word).mode, 'live', 'the page itself says that it is on air');
+    assert.equal(run(stale(p => { p.details.isUpcoming = false; }), word).code, 'IS_MODE_SCHEDULED');
+    for (const other of [null, true, '', 'x', 'LEFTOVER']) assert.equal(run(stale(), other).code, 'IS_MODE_MISSING', String(other));
+});
+test('the word reaches the look only when it is asked for', async () => {
+    const documentId = '01234567-89ab-cdef-0123-456789abcdef', extensionId = 'a'.repeat(32), args = [];
+    for (const change of [{}, { leftover: false }, { leftover: 'x' }, { leftover: true }, { leftover: true, nativeMode: 'live' }]) {
+        const channel = { sender: { id: extensionId, tab: { id: 3 }, frameId: 0, documentId }, postMessage() {}, onDisconnect: { addListener() {}, removeListener() {} } };
+        await createBootstrapCourier({ scripting: { async executeScript(request) { args.push(request.args); return []; } }, extensionId, channel, operationId: 'b'.repeat(32), consumePermit: async () => true, ...change }).dispatch();
+    }
+    assert.deepEqual(args, [undefined, undefined, undefined, ['leftover'], ['live']]);
 });

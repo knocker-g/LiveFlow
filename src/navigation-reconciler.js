@@ -23,6 +23,9 @@ function createNavigationReadiness(authority, realm) {
     if(first&&initial.home)first.home=true;
     return {sample,hint,observed:()=>continuous?current:null};
 }
+// Can the picture of the video before still be in the player? Only in a tab that came from another video, and only until the player showed
+// its slate, or began to load something, after the address changed. A page that was opened directly never asks.
+const leftover=nav=>typeof nav?.previousWatch?.target==='string'&&nav.previousWatch.target!==nav.target&&nav.playerMoved!==true;
 function createReconciler({notice,readUnsettled,authority,realm,dataChannel,retirement,readSettled,navigation,sourceOpportunity,dataOpportunity,wake,onEnded}){
  const route=dataChannel?.route;if(!route||typeof dataChannel.request!=='function')throw Error('BROWSER_ROUTE_DENIED');
  let active=null,activeNavigation=null,pending=null,attempt=null,retired=null;
@@ -268,6 +271,12 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   },Math.ceil(due-now));}catch{row.open=true;return false;}
   return true;
  }
+ // The player began to load. Other videos of the page, as the previews beside it, do not count.
+ function loadHint(target){
+  if(disposed||!target||authority.observe(realm,route).value?.video!==target)return;
+  const nav=navigation.sample(authority.observeTarget(realm));
+  if(nav)nav.playerMoved=true;
+ }
  function modeHint(type,target){
   if(!disposed)hintBroadcast(type);
   if(!disposed&&target&&typeof target==='object'&&(type==='playing'||type==='canplay')){
@@ -352,6 +361,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    if(disposed)return {state:'STALE_GENERATION'};
    const observed=observeWithSnapshot();
    const navigationState=navigation.sample(lastSnapshot.target);
+   if(navigationState&&lastSnapshot.slate===true)navigationState.playerMoved=true;
    if(deferred&&deferred.nav!==navigationState)clearDeferred();
    checkDiscovery();
    const transition=modeTransition?.owner===active?modeTransition:null;
@@ -609,7 +619,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
      if(candidateAttempt.stage==='INITIAL')authority.consumeLocalInitial(candidateAttempt.cleanOwner);
     }
     const outcome=await dataChannel.request(operationId,candidateAttempt.identity,sourceId,candidateAttempt.stage==='INITIAL'&&dataChannel.connection()===candidateAttempt.connection?candidateAttempt.predecessor:undefined,candidateAttempt.transition?.binding.operationId,candidateAttempt.discovery&&(candidateAttempt.stage==="INITIAL"||candidateAttempt.discoveryChild),
-     candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom,candidateAttempt.waitedFrom),latest=observeWithSnapshot();
+     candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom,candidateAttempt.waitedFrom,leftover(navigationState)),latest=observeWithSnapshot();
        if(candidateAttempt.cleanFrom)candidateAttempt.inFlight=false;
     candidateAttempt.waiting=outcome.kind==='WAIT_DATA_BUDGET';candidateAttempt.hold=outcome.hold===true;
    candidateAttempt.finished=!candidateAttempt.waiting;
@@ -726,7 +736,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     // Keep attempt intact. Losing the Port never recreates spent DATA.
     return true;
  }
- return Object.freeze({step,route,abandon,restarting,modeHint,checkClean,checkDiscovery,invalidateDiscovery,
+ return Object.freeze({step,route,abandon,restarting,modeHint,loadHint,checkClean,checkDiscovery,invalidateDiscovery,
     observation(candidate,channel){
      if(disposed||candidate!==active)return 'INVALID';
       if(modeTransition?.owner===candidate&&modeTransition.cued){return 'INVALID';}
