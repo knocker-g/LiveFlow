@@ -187,7 +187,7 @@ test('another video during the wait starts a wait of its own, and the first one 
 });
 
 // A broadcast that has not started: the page says so itself. Later looks are single requests in a chain, and they come to an end.
-const LOOKS = [0, 2, 5, 10, 20, 35, 55, 75, 95, ...Array.from({ length: 12 }, (_, i) => 125 + 30 * i)].map(s => s * 1000);
+const LOOKS = [0, 2, 5, 10, 20, 35, 55, 75, ...Array.from({ length: 13 }, (_, i) => 120 + 45 * i)].map(s => s * 1000);
 test('while a broadcast has not started, each look follows the one before, and after twenty there is no other', async () => {
     const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
     await page.step(); await page.until(7200000);
@@ -199,6 +199,9 @@ test('while a broadcast has not started, each look follows the one before, and a
     assert.equal(new Set(page.asked.map(row => row.source)).size, 1, 'one attempt, never begun anew');
     assert.equal(page.told.at(-1)[1], 'movingUnknown');
     assert.equal((await page.step()).state, 'ATTEMPT_SPENT_DENY');
+});
+test('no look falls on the moment when the browser ends an idle Worker', () => {
+    for (let i = 1; i < LOOKS.length; i++) { const gap = (LOOKS[i] - LOOKS[i - 1]) / 1000; assert.ok(gap <= 20 || Math.abs(gap % 30 - 15) < 1, String(gap)); }
 });
 test('the bar tells of the wait after ten seconds, while the looks go on', async () => {
     const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST'), said = () => page.told.filter(([, key]) => key.startsWith('moving'));
@@ -229,13 +232,14 @@ test('a video that stops at the moment of the answer does not end the wait', asy
     await page.until(60000); page.waiting(false); await page.step();
     assert.equal(page.asked.length, 2);
 });
-test('a page that says it changed is looked at one second later, and its hints cannot add looks', async () => {
+for (const hint of ['yt-page-data-updated', 'loadeddata']) test(`after ${hint} the look is made one second later, and the hints cannot add looks`, async () => {
     const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
     await page.step(); await page.until(11000);
-    for (let i = 0; i < 50; i++) page.reconciler.modeHint('yt-page-data-updated');
+    for (let i = 0; i < 50; i++) page.reconciler.modeHint(hint);
+    for (const other of ['playing', 'canplay', 'pause', 'seeked']) page.reconciler.modeHint(other, page.video);
     await page.until(11999); assert.equal(page.asked.length, 4);
     await page.until(12000); assert.equal(page.asked.length, 5);
-    for (let t = 12100; t < 40 * 60000; t += 700) { page.reconciler.modeHint('yt-page-data-updated'); await page.until(t); }
+    for (let t = 12100; t < 40 * 60000; t += 700) { page.reconciler.modeHint(hint); await page.until(t); }
     assert.equal(page.asked.length, 21);
 });
 test('another video ends the looks at the first one, and so does the end of the page', async () => {

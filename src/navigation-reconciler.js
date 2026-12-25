@@ -85,7 +85,8 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  // A broadcast that has not started, by the word of the page itself. Later looks at the same video, each a request of its own that the
  // ledger counts; none of them starts a READ. They are made only while the video plays in view, and there are at most as many as delays
  // for one navigation. After noticeAt the bar says that it waits and offers a reload, while the looks go on.
- const broadcast={delays:[2,3,5,10,15,20,20,20,...Array(12).fill(30)],hinted:1000,noticeAt:10000};
+ // No delay is near a multiple of 30 seconds: an idle Worker is ended by the browser then, and a look that falls on that moment is lost.
+ const broadcast={delays:[2,3,5,10,15,20,20,...Array(13).fill(45)],hinted:1000,noticeAt:10000};
  function dropBroadcast(row){
   const wait=row?.broadcast;
   if(!wait)return;
@@ -111,7 +112,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   }catch{return false;}
   return true;
  }
- // null: the time has come. The page said that its data changed: then the look is made soon, not at once.
+ // null: the time has come.
  function broadcastWait(row){
   const wait=row.broadcast,now=recoveryClock();
   if(now===null||now<wait.at){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
@@ -120,8 +121,9 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   if(wait.timer===null&&!timeBroadcast(row,wait,now)){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
   return {state:'WAIT_BROADCAST'};
  }
+ // The data of the page changed, or another video was loaded, as when a countdown gives way: the look is made soon, not at once.
  function hintBroadcast(type){
-  const wait=attempt?.broadcast,now=wait&&type==='yt-page-data-updated'?recoveryClock():null;
+  const wait=attempt?.broadcast,now=wait&&['yt-page-data-updated','loadeddata'].includes(type)?recoveryClock():null;
   if(now===null||now<wait.at)return;
   // Once for each look, and never nearer to the last one than its own first delay.
   wait.due=Math.min(wait.due,Math.max(now+broadcast.hinted,wait.at+broadcast.delays[0]*1000));
