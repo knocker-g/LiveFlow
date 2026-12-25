@@ -201,3 +201,48 @@ test('why a start was denied is told in one listed word before the answer, and c
         assert.equal(w.scripts, 1);
     }
 });
+
+// The ledger decides about later looks at a broadcast that has not started.
+const upcoming = () => ({ status: 'ERROR', code: 'IS_MODE_UPCOMING' });
+async function look(w, pair, n, from, change = {}) {
+    const before = pair.toPage.length, ran = w.scripts;
+    // A new Worker counts the ordinary pause between two requests anew, and says so. Such a request was not spent.
+    for (let i = 0; i < 2 && (!i || pair.toPage.at(-1)?.kind === 'D_DATA_WAIT'); i++) {
+        await w.go(200);
+        pair.page.postMessage({ kind: 'D_DATA', operationId: op(n), sourceId: op(1), targetId: w.target, ...(from ? { waitedFrom: op(from) } : {}), ...change });
+        await settled(w);
+    }
+    const end = pair.toPage.slice(before).find(m => m.kind === 'D_RESULT');
+    return [w.scripts - ran, end?.result?.code ?? end?.result?.status ?? null];
+}
+test('a broadcast that has not started may be looked at again twenty times, each answer followed once, also by a new Worker', async () => {
+    const w = world(); w.answer = upcoming; let pair = w.port(DATA, w.sender(1));
+    assert.deepEqual(await look(w, pair, 1), [1, 'BROADCAST_WAITING']);
+    for (let n = 2; n <= 21; n++) {
+        if (n === 10) { pair.lose(); w.start(); pair = w.port(DATA, w.sender(1)); await w.go(1000); }
+        assert.deepEqual(await look(w, pair, n, n - 1), [1, 'BROADCAST_WAITING'], String(n));
+        assert.equal((await look(w, pair, 50 + n, n - 1))[0], 0, 'an answer is not followed twice');
+    }
+    assert.equal((await look(w, pair, 90, 21))[0], 0, 'the last one is not followed');
+    assert.equal((await look(w, pair, 91))[0], 0, 'and not by the ordinary second request');
+});
+test('a look that finds the broadcast on air starts one reader, and nothing can follow it', async () => {
+    const w = world(), on = w.answer, pair = w.port(DATA, w.sender(1)); w.answer = upcoming;
+    await look(w, pair, 1); w.answer = on;
+    assert.deepEqual(await look(w, pair, 2, 1), [1, 'OK']);
+    assert.equal((await look(w, pair, 3, 2))[0], 0);
+});
+test('a later look needs that very answer: nothing else opens it', async () => {
+    for (const code of ['IS_MODE_OTHER_VIDEO', 'IS_MODE_ACCESSOR', 'IS_MODE_INVALID', 'IS_MODE_ENDED', 'IS_MODE_DVR', 'IS_MODE_NOT_LIVE', 'IS_MODE_PLAYER_MISSING', 'IS_MODE_BROADCAST_MISSING', 'IS_MODE_MISSING', 'BROADCAST_WAITING', 'IS_WATCH_DATA_MISSING']) {
+        const w = world(), pair = w.port(DATA, w.sender(1)); w.answer = () => ({ status: 'ERROR', code });
+        assert.notEqual((await look(w, pair, 1))[1], 'BROADCAST_WAITING', code);
+        assert.equal((await look(w, pair, 2, 1))[0], 0, code);
+    }
+    const w = world(), pair = w.port(DATA, w.sender(1)); w.answer = upcoming; await look(w, pair, 1);
+    for (const change of [{ targetId: 'another' }, { sourceId: op(7) }, { waitedFrom: op(7) }, { waitedFrom: 'x' }, { waitedFrom: op(2) }, { sourceId: op(2) }, { cleanFrom: op(3) }, { discovery: true }, { predecessorId: op(3) }, { transitionFrom: op(3) }, { extra: 1 }])
+        assert.equal((await look(w, pair, 2, 1, change))[0], 0, JSON.stringify(change));
+    const other = w.port(DATA, w.sender(2));
+    assert.equal((await look(w, other, 2, 1))[0], 0, 'another tab');
+    assert.equal((await look(w, pair, 3))[0], 0, 'the ordinary second request');
+    assert.deepEqual(await look(w, pair, 4, 1), [1, 'BROADCAST_WAITING'], 'the right one still can');
+});
