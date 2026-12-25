@@ -2,8 +2,6 @@
 
 [English](README.en.md)
 
-> 0.9.0は公開前の候補です。まだ正式には公開していません。
-
 YouTubeのチャット欄を閉じたまま、コメントを動画の上に流して表示するブラウザ拡張機能です。読み取り専用で、コメントの投稿やアカウントの操作はしません。
 
 ## できること
@@ -14,9 +12,27 @@ YouTubeのチャット欄を閉じたまま、コメントを動画の上に流�
 - Super ChatとSuper Stickerをカードで表示し、メンバー・モデレーター・配信者を色分けします。
 - 動画の下のバーで、ON/OFFの切替え、状態の確認、弾幕の再起動ができます。
 
+## 使う前に
+
+- **YouTubeの公式APIは使っていません。** YouTubeのページが使うチャットの読取りを使う、非公式の方法です。YouTubeやGoogleが認めたものではありません。
+- **YouTubeの利用規約に合うとは保証できません。** 規約には、自動化された手段での利用を制限する決まりがあります。読むだけで、Cookieやログイン情報も送りませんが、アカウントに影響が出る可能性は否定できません。納得できる場合だけ使ってください。
+- YouTube側の変更で、急に動かなくなることがあります。
+- 公式の配布場所は [GitHubのReleases](https://github.com/knocker-g/LiveFlow/releases) だけです。ストアでは配布していません。
+
+### 配布を止めるとき
+
+次のどちらかがあれば、原因がはっきりするのを待たずに、すぐ配布を止めます。
+
+- YouTubeやGoogleから、配布をやめるように求められたとき
+- LiveFlowとの関連が疑われる、アカウントの規制の報告が1件でもあったとき（一時停止して調べます）
+
+止めたときは、このREADMEで理由を知らせ、使うのをやめるようにお願いします。すでに入れたものは自動では止まらないので、拡張機能の一覧でオフにするか削除してください。配布が自動で再開することはありません。調べたうえで、配布の責任者が決めます。
+
+LiveFlowを使っていて、アカウントに警告や制限を受けたときは、使うのをやめて、[非公開の報告](https://github.com/knocker-g/LiveFlow/security/advisories/new)（GitHubへのログインが必要）から知らせてください。アカウント名、メールアドレス、Cookieは書かないでください。
+
 ## インストールと更新
 
-配布用のZIP（または自分で作った製品フォルダー）から入れます。
+[Releases](https://github.com/knocker-g/LiveFlow/releases/latest) にある配布用のZIP（または自分で作った製品フォルダー）から入れます。「Source code」のZIPはそのままでは動きません。
 
 1. ZIPを、消さない場所に展開します。
 2. Chromeは `chrome://extensions`、Edgeは `edge://extensions` を開き、「デベロッパー モード」（Edgeは「開発者モード」）をオンにします。
@@ -73,7 +89,7 @@ YouTubeのチャット欄を閉じたまま、コメントを動画の上に流�
 | 拡張機能を更新したあと、どのタブでも流れない | 更新の前から開いていたYouTubeのタブを、すべて再読み込みするか閉じます |
 | バーが出ない | 拡張機能が有効か、`www.youtube.com` の動画ページかを確かめ、再読み込みします。スマートフォン向けの `m.youtube.com` では動きません |
 
-不具合は [GitHubのIssues](https://github.com/knocker-g/LiveFlow/issues) へ。ブラウザの版、したこと、バーの表示を書いてください。Issuesはだれでも読めるので、アカウント情報、見ている動画のアドレス、コメントの内容は書かないでください。安全に関わる問題は、Issuesに書かず [SECURITY.md](SECURITY.md) の方法で知らせてください。
+不具合は [GitHubのIssues](https://github.com/knocker-g/LiveFlow/issues) へ。ブラウザの版、したこと、バーの表示を書いてください。Issuesはだれでも読めるので、アカウント情報、見ている動画のアドレス、コメントの内容は書かないでください。安全に関わる問題は、Issuesに書かず [非公開の報告](https://github.com/knocker-g/LiveFlow/security/advisories/new) から知らせてください（[SECURITY.md](SECURITY.md)）。
 
 ## 動作環境
 
@@ -101,6 +117,12 @@ Androidでは、ブラウザの「PC版サイト」で `www.youtube.com` を開�
 ## プライバシー
 
 開発者や第三者へは何も送りません。Cookieやログイン情報は使いません。詳しくは [プライバシーについて](docs/release/PRIVACY.ja.md) を見てください。
+
+## 開発に参加する
+
+Fork、外部の開発者からの修正や提案、いっしょに保守してくれる方を歓迎します。不具合の報告や提案は [Issues](https://github.com/knocker-g/LiveFlow/issues)、修正はPull Requestで送ってください。保守に加わりたい方も、Issuesで声をかけてください。変えるときに守る決まりは [保守の手引き](docs/MAINTAINING.md#開発に参加する) にあります。
+
+MIT Licenseなので、Forkして自由に変え、配ることができます。Forkの配布と規約の判断は、それぞれの配布者が行います。
 
 ## 開発
 

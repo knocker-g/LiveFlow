@@ -1,6 +1,6 @@
 # 変更履歴 / Changelog
 
-## 0.9.0（未公開 / not released）
+## 0.9.0（2026-12-26）
 
 ### 日本語
 
@@ -22,6 +22,7 @@
 - ChromeとEdgeのバージョン123以上が必要になりました。
 - AndroidのQuetta（PC版サイト）に対応しました。
 - ライセンスをMIT Licenseにしました。
+- 配布はGitHubのReleasesだけです。配布を止める条件を [README](README.md#配布を止めるとき) に書きました。
 
 **権限**
 
@@ -47,6 +48,7 @@
 - Version 123 or later of Chrome or Edge is required.
 - Quetta on Android, on the desktop site, is supported.
 - LiveFlow is now under the MIT License.
+- It is distributed through GitHub Releases only. The [README](README.en.md#when-the-distribution-stops) says when the distribution stops.
 
 **Permissions**
 
