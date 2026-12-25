@@ -65,6 +65,35 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 4. 製品フォルダーの中身をそのままZIPにします。
 5. 公開候補は、注釈付きのタグ `v<版>-rc.<番号>` で固定します。固定したあとに製品を変えたら、次の番号を使います。タグと成果物は上書きしません。
 6. 固定したものを実際のブラウザで確かめてから、公開に進みます。
+7. 公開は、GitHubのReleasesだけで行います。ストアへの提出は、v2.0以降に改めて判断します。
+
+### 配布を止めるとき
+
+次のどちらかを知ったら、原因を調べる前に配布を止めます。
+
+| きっかけ | すること |
+|---|---|
+| YouTubeやGoogleから、LiveFlowの停止を求められた | すぐに配布を止める。求められた対象と範囲を確かめて従う |
+| LiveFlowとの関連が疑われる、アカウントの規制の報告を受けた | **1件目で**すぐに配布を一時停止し、調べる。ほかの報告や、因果関係の確定を待たない |
+
+1. GitHubのReleaseを下書きに戻すか、添付したZIPを外す。古い版も同じにする。新しい版は出さない。タグは消さず、書き換えない。
+2. ZIPのアドレスを直接開いて、取得できないことを確かめる。
+3. README（日英）の先頭に、止めた理由と、使うのをやめるお願いを書く。報告した人の情報は書かない。
+4. 受けた日時、対象の版、したこと、知らせた内容、対応した時刻を記録する。Cookieやログイン情報は受け取らない。
+
+- リポジトリのソースコード、ほかの人のFork、すでに取得されたZIPは、この手順では止まりません。ソースコードも止めるように求められたときは、リポジトリの扱いも決めます。
+- 入れてある拡張機能は、自動では止まりません。止める仕組みも、規制を見張る仕組みもありません。
+- **自動では再開しません。** 停止を求められた場合は、撤回されたか、再開が認められたことを確かめます。規制の報告の場合は、調べた結果、対策、残るリスクを記録します。どちらも、配布の責任者がはっきり決めてから再開します。
+
+### 開発に参加する
+
+Fork、外部の開発者からのPull Request、保守の協力者を歓迎します。保守に加わりたい方は、[Issues](https://github.com/knocker-g/LiveFlow/issues) で声をかけてください。
+
+- 大きな変更は、先にIssuesで相談してください。
+- Pull Requestには、変えた理由と確かめたことを書き、関係する試験を通してください。
+- 上の「変えるときに守ること」を守ってください。書込み、広告を避ける機能、取得の回数を増やす変更は受け取りません。
+- 実際の動画のアドレス、コメント、アカウント情報、Cookieを、コード、試験、説明に入れないでください。
+- Forkの配布と、YouTubeの規約の判断は、Forkの配布者が行います。このリポジトリの配布を止めても、Forkには及びません。
 
 ### 公開したあとの不具合
 
@@ -72,7 +101,7 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 
 | 種類 | 例 | すること |
 |---|---|---|
-| 最優先 | 情報の漏れ、想定外の宛先への通信、上限を超える取得、YouTubeへの書込み | すぐに「使うのをやめる」案内を出し、直した版を出す。直せるまで配布を止める |
+| 最優先（停止の要求とアカウントの規制は、上の「配布を止めるとき」） | 情報の漏れ、想定外の宛先への通信、上限を超える取得、YouTubeへの書込み | すぐに「使うのをやめる」案内を出し、直した版を出す。直せるまで配布を止める |
 | 高い | 多くの人で流れない、全部のタブが止まって戻らない、YouTubeの変更で動かない | 作り物のページで再現してから直す |
 | ふつう | 一部の動画だけ流れない、表示の乱れ、文言 | まとめて次の版で直す |
 | 受けない | 書込み・投稿の機能、取得の回数を増やす要望、広告を避ける機能 | 理由を添えて閉じる |
@@ -133,6 +162,35 @@ The public tests use made-up pages and answers only. The real YouTube and real b
 4. Make the ZIP from the product folder as it is.
 5. Freeze a candidate with an annotated tag `v<version>-rc.<number>`. When the product changes afterwards, take the next number. A tag and its files are never replaced.
 6. Check the frozen files in a real browser. Then comes the publication.
+7. Publish through GitHub Releases only. Whether to go to a store is decided anew from v2.0 on.
+
+### When the distribution stops
+
+As soon as you learn of either of these, stop the distribution before you look for the cause.
+
+| What happened | What to do |
+|---|---|
+| YouTube or Google asks for LiveFlow to stop | Stop the distribution at once. Find out what the request covers and follow it |
+| There is a report of an account restriction that may be connected with LiveFlow | Suspend the distribution at once, **at the first report**, and look into it. Do not wait for other reports or for proof of the cause |
+
+1. Turn the release on GitHub back into a draft, or take the ZIP off it. Do the same with older versions, and bring out no new one. Do not delete or change a tag.
+2. Open the address of the ZIP directly and make sure that it can not be downloaded.
+3. At the top of both READMEs, say why it stopped and ask people to stop using it. Write nothing about the person who reported it.
+4. Record when the report came, the version, what was done, what was announced and when. Do not take cookies or logins.
+
+- These steps do not reach the source code in the repository, forks of other people, or a ZIP that was already downloaded. When a request covers the source code too, decide about the repository as well.
+- An installed copy does not stop by itself. Nothing in LiveFlow can stop it from afar, and nothing watches for restrictions.
+- **The distribution never starts again by itself.** After a request, make sure that it was withdrawn or that going on was allowed. After a report, record the findings, the measures and the risk that is left. In both cases the person responsible for the distribution has to decide it explicitly.
+
+### Take part
+
+Forks, pull requests from other developers and people who help maintain LiveFlow are welcome. If you would like to help maintain it, say so in the [issues](https://github.com/knocker-g/LiveFlow/issues).
+
+- Talk about a large change in an issue first.
+- In a pull request, say why you made the change and what you checked, and pass the tests it touches.
+- Keep "What a change has to keep" above. Writing to YouTube, avoiding ads and more reads are not taken.
+- Leave addresses of real videos, comments, account details and cookies out of code, tests and descriptions.
+- Whoever distributes a fork is responsible for it, and for judging the terms of YouTube. A stop of this repository does not reach forks.
 
 ### Problems after the release
 
@@ -140,7 +198,7 @@ They come in through the [issues](https://github.com/knocker-g/LiveFlow/issues),
 
 | Kind | Examples | What to do |
 |---|---|---|
-| First | Leaked data, traffic to other targets, reads beyond the limits, anything written to YouTube | Tell people at once to stop using it, then bring out a fixed version. Take the files down until there is one |
+| First (for a request to stop or an account restriction, see "When the distribution stops" above) | Leaked data, traffic to other targets, reads beyond the limits, anything written to YouTube | Tell people at once to stop using it, then bring out a fixed version. Take the files down until there is one |
 | High | No comments for many people, all tabs stop and stay stopped, a change of YouTube breaks it | Repeat it with a made-up page first, then fix it |
 | Ordinary | Some videos only, the look, texts | Collect them for the next version |
 | Not taken | Posting or writing, more reads, avoiding ads | Close it with the reason |
