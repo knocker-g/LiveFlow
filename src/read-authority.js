@@ -16,6 +16,14 @@ function observeTarget(realm,initial){
   }
   catch{return undefined;}
  }
+// Does the player show the slate of a broadcast that has not started? It does so over a trailer too. It only delays a look, and permits nothing.
+function slateShown(realm,n,watch){
+ try{
+  const list=n.query(watch,'#movie_player .ytp-offline-slate');
+  for(let i=0;i<n.length(list);i++)if(Reflect.apply(realm.Element.prototype.getClientRects,n.item(list,i),[]).length)return true;
+ }catch{}
+ return false;
+}
 function observe(realm,route,snapshot,replay=false){
   let reason='SOURCE_OBSERVATION_UNKNOWN';
   try{
@@ -44,6 +52,7 @@ function observe(realm,route,snapshot,replay=false){
    }
    // Whether the page has made the place of its chat yet. It comes with the same data as the first position. A closed chat has it too.
    if(snapshot)snapshot.chatPlace=n.length(n.query(watch,'ytd-live-chat-frame'))===0?'ZERO':'PRESENT';
+   if(snapshot)snapshot.slate=slateShown(realm,n,watch);
    const player=one(watch,'#movie_player, .html5-video-player'),video=one(player,'video.html5-main-video, video');
    for(const [x,parent]of [[watch,d],[player,watch],[video,player]]){
     if(n.connected(x)!==true){reason='OWNERSHIP';throw Error('OWNERSHIP');}
@@ -767,7 +776,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal,explain){
        // The browser closes the port of a page that it takes into memory before it delivers a last word there. A message of its own arrives.
        const binding=capture(),delay=waits.get(generation);
        if(binding)try{void Promise.resolve(api.runtime.sendMessage({kind:'D_PAGE_KEPT',generation,epoch:binding.epoch,binding:binding.id,...(delay===undefined?{}:{delay})})).catch(()=>{});}catch{}
-      }});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom,waitedFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{}),...(waitedFrom?{waitedFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
+      }});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom,waitedFrom,leftover){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{}),...(waitedFrom?{waitedFrom}:{}),...(leftover===true?{leftover:true}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
     channelControls.set(channel,{port,eligible,admissions,enrollments,bindings,waits,post(packet){if(closed)return false;try{port.postMessage(packet);return true;}catch{return false;}}});
     openSignal?.removeEventListener('abort',closeLocal);resolve(channel);return;
    }

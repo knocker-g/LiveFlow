@@ -12,7 +12,7 @@ function inspectSender(sender,extensionId){
   return c.valid?Object.freeze(c.value.route):null;
  }catch{return null;}
 }
-function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,settle,now,predecessorTarget,recoveredReplay,isDiscoveryParent=()=>false,isDiscoveryChild=()=>false,discoveryChildRequest=false,postCurrent=null,observeCleanDenial=null,requiredReplay=false,cleanParentRequest=false,cleanChildCurrent=null,explain=null}){
+function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,settle,now,predecessorTarget,recoveredReplay,isDiscoveryParent=()=>false,isDiscoveryChild=()=>false,discoveryChildRequest=false,postCurrent=null,observeCleanDenial=null,requiredReplay=false,cleanParentRequest=false,cleanChildCurrent=null,explain=null,leftover=false}){
  const route=inspectSender(channel?.sender,api?.runtime?.id);if(!route||channel.name!=='lf-d-secure-data-v1'||!/^[a-f0-9]{32}$/.test(operationId))return null;
  let used=false,answer=null,verdict=null,completedAt=null,barAbsent=false,mainInvoked=false,dispatchExcluded=false,excludedAfterPermit=false,pageWord=null;
  // For the log alone. It is a listed word or nothing, and no answer depends on it.
@@ -30,7 +30,7 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   try{const page=results[0].result;if(page.status==='ERROR'&&startWord(page.code))pageWord=page.code;}catch{}
   return results;
  }};
- const courier=createBootstrapCourier({scripting,extensionId:api.runtime.id,channel:privateChannel,operationId,noteConversationBarAbsence:()=>{barAbsent=true;},
+ const courier=createBootstrapCourier({scripting,extensionId:api.runtime.id,channel:privateChannel,operationId,leftover,noteConversationBarAbsence:()=>{barAbsent=true;},
   async consumePermit(){if(used)return false;used=true;try{verdict=await reserve({kind:'DATA_ONLY',operationId,sourceId,targetId,route});
     return verdict==='COMMITTED';}catch{return false;}}});
  return Object.freeze({async run(){const outcome=await courier.dispatch();
@@ -681,7 +681,10 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
    const waitedFrom=request?.waitedFrom,waitedField=!!request&&Object.hasOwn(request,'waitedFrom');
    if(waitedField&&(typeof waitedFrom!=='string'||!/^[a-f0-9]{32}$/.test(waitedFrom)||waitedFrom===request.operationId||
       request.sourceId===request.operationId||cleanField||postField||discoveryField||predecessorId!==undefined||transitionFrom!==undefined))return;
-   if(closed||initialPending||pending||!request||Reflect.ownKeys(request).length!==4+Number(predecessorId!==undefined)+Number(transitionFrom!==undefined)+Number(discoveryField)+Number(postField)+Number(cleanField)+Number(waitedField)||
+   // The page is not sure that the video before has left the player. It makes the look stricter and permits nothing.
+   const leftoverField=!!request&&Object.hasOwn(request,'leftover');
+   if(leftoverField&&request.leftover!==true)return;
+   if(closed||initialPending||pending||!request||Reflect.ownKeys(request).length!==4+Number(leftoverField)+Number(predecessorId!==undefined)+Number(transitionFrom!==undefined)+Number(discoveryField)+Number(postField)+Number(cleanField)+Number(waitedField)||
        (discoveryField&&(discovery!==true||predecessorId!==undefined||transitionFrom!==undefined||lastAdmitted!==null))||
        (predecessorId!==undefined&&(!/^[a-f0-9]{32}$/.test(predecessorId)||request.operationId!==request.sourceId))||request.kind!=='D_DATA'||typeof request.targetId!=='string'||!request.targetId||request.targetId.length>1024||typeof request.sourceId!=='string'||!/^[a-f0-9]{32}$/.test(request.sourceId)||typeof request.operationId!=='string'||!/^[a-f0-9]{32}$/.test(request.operationId)||spent.has(request.operationId)){return;}
        const {operationId,sourceId,targetId}=request;
@@ -807,7 +810,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
    if(!postField&&!discoveryField&&transitionFrom===undefined&&sourceId===operationId&&
       exactA(witnessOwner)&&targetId!==witnessOwner.targetId)witnessInFlight={owner:witnessOwner,operationId,targetId};
    let cleanR3=null;
-   try{const op=createDataOperation({api,channel:port,operationId,sourceId,targetId,reserve:claim,settle:accountingStore.finishData,now:wakeHost.now,predecessorTarget:exactPredecessor,recoveredReplay,discoveryChildRequest:discoveryChild||postChild,
+   try{const op=createDataOperation({api,channel:port,operationId,sourceId,targetId,leftover:leftoverField,reserve:claim,settle:accountingStore.finishData,now:wakeHost.now,predecessorTarget:exactPredecessor,recoveredReplay,discoveryChildRequest:discoveryChild||postChild,
       cleanParentRequest:cleanField&&!cleanChild,cleanChildCurrent:cleanChild?durableCleanChild:null,
       postCurrent:cleanField?()=>!closed&&!closureAttempt.cancelled&&pending&&(!cleanChild||exactCleanChild()):postChild?()=>committedPost&&exactPost():null,
       observeCleanDenial:()=>{

@@ -8,7 +8,7 @@ const { validateMainResult, validateEnvelope } = require('./bootstrap-contract.j
 // Only true/false recognizes the original operation (grant/denial). Anything
 // else, including a lost reply, is unrecognized: no reflected application DTO.
 // A valid route/schema or operationId is correlation, never READ authority.
-function createBootstrapCourier({ scripting, extensionId, channel, operationId, consumePermit, noteConversationBarAbsence, nativeMode }) {
+function createBootstrapCourier({ scripting, extensionId, channel, operationId, consumePermit, noteConversationBarAbsence, nativeMode, leftover }) {
     let started = false, active = true, subscribed = false;
     let port = channel, permit = consumePermit, execute = null, route = null;
     const outcome = status => Object.freeze({ status });
@@ -105,7 +105,7 @@ function createBootstrapCourier({ scripting, extensionId, channel, operationId, 
             try {
                 results = await execute({ target: { tabId: route.tabId, documentIds: [route.documentId] },
                     world: 'MAIN', func: extractBootstrap,
-                    ...(nativeMode === undefined ? {} : { args: [nativeMode] }) });
+                    ...(nativeMode !== undefined ? { args: [nativeMode] } : leftover === true ? { args: ['leftover'] } : {}) });
             } catch { return deliver(error('INJECTION_FAILED')); }
             if (!active) return outcome('INTERRUPTED');
             const checked = inspect(results);

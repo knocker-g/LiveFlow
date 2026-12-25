@@ -107,7 +107,7 @@ function world() {
                     if (words) throw Error(words);
                     return [{ frameId: 0, documentId, result: true }];
                 }
-                w.scripts++; return [{ frameId: 0, documentId: documentId, result: w.answer(w.target) }];
+                w.scripts++; w.args = request.args; return [{ frameId: 0, documentId: documentId, result: w.answer(w.target) }];
             } } };
         return installPersistentDataWorker(api, { indexedDB: w.db.indexedDB, workerGlobal: { ...clock, crypto: globalThis.crypto } });
     };

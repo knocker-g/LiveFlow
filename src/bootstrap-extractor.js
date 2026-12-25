@@ -158,6 +158,27 @@ function extractBootstrap(nativeMode) {
         if (!c3) stop('ABSENT_CONTEXT');
         return { source: 'C3', context: c3 };
     }
+    // What the player itself shows of the broadcast that the page announces. All of it must hold at once, and each part excludes another case:
+    // the live label (an ordinary video, a trailer or an advertisement has none, but a broadcast that has not started has it too), a picture that
+    // runs and no slate over it (before the start there is none to run), no advertisement, and the title of this very video, with its address
+    // where the player gives one. A picture that runs, a chat or the clock alone never counts. Only the document is read: nothing of the page
+    // is called. null: not shown, or not certain.
+    // 'leftover' comes from the extension: the tab came from another video, and nothing has shown yet that its picture left the player.
+    // A player that gives no address cannot be told from that one then, so it is not certain. It only ever refuses.
+    function shownOnAir(root, details, target) {
+        try {
+            const one = (from, selector) => { const found = from.querySelectorAll(selector); return found.length === 1 ? found[0] : null; };
+            const words = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+            const title = words(Object.getOwnPropertyDescriptor(details, 'title')?.value);
+            const player = one(root, '#movie_player'), video = player && one(player, 'video'), link = player && one(player, '.ytp-title-link');
+            if (!title || !video || !link || player.matches('.ad-showing, .ad-interrupting') || !player.querySelector('.ytp-time-display.ytp-live')) return null;
+            for (const slate of player.querySelectorAll('.ytp-offline-slate')) if (slate.getClientRects().length !== 0) return null;
+            if (video.paused !== false || video.ended !== false || video.seeking !== false || !(video.readyState >= 2) || !(video.currentTime > 0)) return null;
+            const address = /[?&]v=([^&#]*)/.exec(link.getAttribute('href') ?? '');
+            if (words(link.textContent) !== title || (address ? address[1] !== target : nativeMode === 'leftover')) return null;
+            return [player, video, link, title];
+        } catch { return null; }
+    }
     // Is the video on air? Only positive facts say so. Every refusal has a word of its own, and only the words of a broadcast that is
     // announced and has not ended, for this very video, may lead to a later look (see WAITING in bootstrap-coordinator.js).
     function sampleLivePlayer(root, watch, target) {
@@ -191,13 +212,20 @@ function extractBootstrap(nativeMode) {
     const format = child(microformat, 'playerMicroformatRenderer', 'IS_MODE_BROADCAST_MISSING');
     const broadcast = child(format, 'liveBroadcastDetails', 'IS_MODE_BROADCAST_MISSING');
     const now = flag(broadcast, 'isLiveNow');
+    let shown = [];
     if (live !== true || now !== true || upcoming === true) {
         if (own(broadcast, 'endTimestamp')) throw 'IS_MODE_ENDED';
-        if (upcoming === true) throw live === true && now === true ? 'IS_MODE_UPCOMING_LIVE' : 'IS_MODE_UPCOMING';
-        if (live === true) throw 'IS_MODE_LIVE_ONLY';
-        if (now === true) throw 'IS_MODE_NOW_ONLY';
-        const start = own(broadcast, 'startTimestamp')?.value;
-        throw typeof start === 'string' && start ? 'IS_MODE_SCHEDULED' : 'IS_MODE_NOT_LIVE';
+        if (upcoming === true) {
+            if (live === true && now === true) throw 'IS_MODE_UPCOMING_LIVE';
+            // The page may never hear of the start: the player loads the broadcast by itself then, and the page goes on announcing it.
+            shown = live === true || now === true ? null : shownOnAir(root, details, target);
+            if (!shown) throw 'IS_MODE_UPCOMING';
+        } else {
+            if (live === true) throw 'IS_MODE_LIVE_ONLY';
+            if (now === true) throw 'IS_MODE_NOW_ONLY';
+            const start = own(broadcast, 'startTimestamp')?.value;
+            throw typeof start === 'string' && start ? 'IS_MODE_SCHEDULED' : 'IS_MODE_NOT_LIVE';
+        }
     }
 
     // The existing root.data lookup can use the one permitted inherited
@@ -205,7 +233,7 @@ function extractBootstrap(nativeMode) {
     // getter a second time or treating an unavailable reference as verified.
     const data = own(root, 'data');
     if (data && data.value !== watch) throw 'IS_WATCH_ROOT_CHANGED';
-    return [internal, player, details, microformat, format, broadcast, upcoming, dvr, liveContent, !!data];
+    return [internal, player, details, microformat, format, broadcast, upcoming, dvr, liveContent, !!data, ...shown];
 }
     try {
         const currentDocument = document;
@@ -226,7 +254,7 @@ function extractBootstrap(nativeMode) {
         const mode = lookup(renderer, 'isReplay', 2, false, false, 'CHAT_RENDERER');
         let livePlayer;
         if (!mode.present && nativeMode !== 'live' && nativeMode !== 'replay') {
-            if (nativeMode !== undefined) stop('IS_MODE_MISSING');
+            if (nativeMode !== undefined && nativeMode !== 'leftover') stop('IS_MODE_MISSING');
             livePlayer = sampleLivePlayer(root, watch, targetId);
         }
         const replay = mode.present ? mode.value : nativeMode === 'replay';
