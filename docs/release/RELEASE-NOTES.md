@@ -15,7 +15,7 @@ The text for the GitHub Release. At the release, compare it with the 0.9.0 part 
 
 **0.1.0から更新する人へ**：`scripting` と、`www.youtube.com`・`youtube.com` へのアクセスが増えたため、ブラウザが確認を求めることがあります。理由は [README](../../README.md#権限) にあります。更新のあと、開いているYouTubeのタブを再読み込みしてください。
 
-**知っておいてほしいこと**：画像は `yt3.ggpht.com` と `yt4.ggpht.com` からCookieなしで取得し、端末には保存しません。コメントを二重に読まないための記録は、端末のデータベースに残ります。YouTubeのエラーや通信の切断のあとは、1分以上休みます。複数のタブで見ると、それぞれに流れない時間ができます。YouTube側の変更で動かなくなることがあります。YouTubeの公式APIではなく、YouTubeのページが使うチャットの読取りを使います。YouTubeやGoogleが認めたものではありません。詳しくは [README](../../README.md) を見てください。
+**知っておいてほしいこと**：画像は `yt3.ggpht.com` と `yt4.ggpht.com` からCookieなしで取得し、端末には保存しません。コメントを二重に読まないための記録は、端末のデータベースに残ります。動画IDが残る場合もあります（[プライバシーについて](PRIVACY.ja.md)）。YouTubeのエラーや通信の切断のあとは、1分以上休みます。複数のタブで見ると、それぞれに流れない時間ができます。YouTube側の変更で動かなくなることがあります。YouTubeの公式APIではなく、YouTubeのページが使うチャットの読取りを使います。YouTubeやGoogleが認めたものではありません。詳しくは [README](../../README.md) を見てください。
 
 **困ったとき**：動画の下のバーに「―」や「⚠」が出たら、押すと理由と再読み込みのボタンが出ます。不具合は [Issues](https://github.com/knocker-g/LiveFlow/issues) へ。安全に関わる問題は [SECURITY.md](../../SECURITY.md) の方法で知らせてください。
 
@@ -31,7 +31,7 @@ Shows the comments of YouTube over the video, with the chat panel closed: live s
 
 **When you update from 0.1.0**: `scripting` and the access to `www.youtube.com` and `youtube.com` are new, and the browser may ask you to confirm them. The reasons are in the [README](../../README.en.md#permissions). Reload the open YouTube tabs afterwards.
 
-**Good to know**: pictures come from `yt3.ggpht.com` and `yt4.ggpht.com` without cookies and are not kept on the device. A record that keeps a read from being made twice stays in a database on the device. After an error of YouTube or a broken connection it rests for a minute or more. With several tabs, each one has times without comments. A change on the side of YouTube can stop it from working. It does not use the official API of YouTube but the chat reads of the YouTube page, and it is not approved by YouTube or Google. See the [README](../../README.en.md).
+**Good to know**: pictures come from `yt3.ggpht.com` and `yt4.ggpht.com` without cookies and are not kept on the device. A record that keeps a read from being made twice stays in a database on the device, in some cases with the video ID ([Privacy](PRIVACY.en.md)). After an error of YouTube or a broken connection it rests for a minute or more. With several tabs, each one has times without comments. A change on the side of YouTube can stop it from working. It does not use the official API of YouTube but the chat reads of the YouTube page, and it is not approved by YouTube or Google. See the [README](../../README.en.md).
 
 **When something is wrong**: when the bar below the video shows "―" or "⚠", press it to see why and to get a reload button. Report problems in the [issues](https://github.com/knocker-g/LiveFlow/issues), and security problems as described in [SECURITY.md](../../SECURITY.md).
 
