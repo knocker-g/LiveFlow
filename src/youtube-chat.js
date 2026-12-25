@@ -1488,6 +1488,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         movingAd:"Waiting for ad to end",
         movingAuto:"Recovering…",
         movingUnknown:"Chat status unknown. If this video has a chat, reload the page.",
+        movingStarting:"Waiting for the stream to start. If it has started and no danmaku appears, reload the page.",
         movingNone:"Chat unavailable",
         movingStop:"Danmaku stopped. Reload the page.",
         movingPrepare:"Preparing danmaku",
@@ -1760,7 +1761,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const {bar,toggle,label} = mounted;
         const currentTarget=target();
         if(noticeTarget!==currentTarget){clearNotice();noticeTarget=currentTarget;}
-        const name=displayState(), [glyph,short,full]=VIEW[name], important=NOTIFY.has(name), opens=OPENS.has(name);
+        const name=displayState(), [glyph,short,usual]=VIEW[name], full=name==='unknown'&&message==='movingStarting'?message:usual, important=NOTIFY.has(name), opens=OPENS.has(name);
         if(detailKey&&detailKey!==name)detailKey='';
         if(reloadOffer&&(!RELOADS.has(detailKey)||reloadOffer.owner!==owner||!!recovering()))reloadOffer=null;
         const set=(node,key,value)=>{if(node.getAttribute(key)!==value)node.setAttribute(key,value);};

@@ -58,7 +58,8 @@ function createDataOperation({api,channel,operationId,sourceId,targetId,reserve,
   const cleanAbsence=barAbsent&&answer?.stage==='MAIN'&&answer.code==='INVALID_SOURCE';
   const absence=cleanAbsence&&isDiscoveryParent();
   const state=qualified?'READY':lag?'PREDECESSOR_TARGET_LAG':absence?'SOURCE_DISCOVERY_ABSENCE':
-   answer?.stage==='MAIN'&&answer.code==='SOURCE_NOT_READY'?'SOURCE_NOT_READY':'DENIED';
+   answer?.stage==='MAIN'&&answer.code==='SOURCE_NOT_READY'?'SOURCE_NOT_READY':
+   answer?.stage==='MAIN'&&answer.code==='BROADCAST_WAITING'&&!requiredReplay&&!discoveryChildRequest?'BROADCAST_WAITING':'DENIED';
   if(!qualified)because(answer===null?'OPERATION_ENDED':answer.status!=='OK'?answer.stage==='MAIN'?pageWord:answer.code:answer.targetId!==targetId?'TARGET_DIFFERS':'MODE_NOT_ALLOWED');
   if(await settle({route,operationId,result:state,completedAt})!=='COMMITTED'){
    if(qualified)because('LEDGER_UNSETTLED');
@@ -676,7 +677,11 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
       typeof association.a!=='string'||typeof association.b!=='string'||
       !/^[a-f0-9]{32}$/.test(association.a)||!/^[a-f0-9]{32}$/.test(association.b)||
       discoveryField||predecessorId!==undefined||transitionFrom!==undefined))return;
-   if(closed||initialPending||pending||!request||Reflect.ownKeys(request).length!==4+Number(predecessorId!==undefined)+Number(transitionFrom!==undefined)+Number(discoveryField)+Number(postField)+Number(cleanField)||
+   // One more look after an answer that the broadcast has not started. The ledger decides: each such answer is followed once, up to a fixed number.
+   const waitedFrom=request?.waitedFrom,waitedField=!!request&&Object.hasOwn(request,'waitedFrom');
+   if(waitedField&&(typeof waitedFrom!=='string'||!/^[a-f0-9]{32}$/.test(waitedFrom)||waitedFrom===request.operationId||
+      request.sourceId===request.operationId||cleanField||postField||discoveryField||predecessorId!==undefined||transitionFrom!==undefined))return;
+   if(closed||initialPending||pending||!request||Reflect.ownKeys(request).length!==4+Number(predecessorId!==undefined)+Number(transitionFrom!==undefined)+Number(discoveryField)+Number(postField)+Number(cleanField)+Number(waitedField)||
        (discoveryField&&(discovery!==true||predecessorId!==undefined||transitionFrom!==undefined||lastAdmitted!==null))||
        (predecessorId!==undefined&&(!/^[a-f0-9]{32}$/.test(predecessorId)||request.operationId!==request.sourceId))||request.kind!=='D_DATA'||typeof request.targetId!=='string'||!request.targetId||request.targetId.length>1024||typeof request.sourceId!=='string'||!/^[a-f0-9]{32}$/.test(request.sourceId)||typeof request.operationId!=='string'||!/^[a-f0-9]{32}$/.test(request.operationId)||spent.has(request.operationId)){return;}
        const {operationId,sourceId,targetId}=request;
@@ -771,7 +776,7 @@ function installDataWorker(api,reserve,accountingStore=null,wakeHost=null){
       (!discoveryChild||exactDiscovery())&&!initialProof?.cancelled&&(!allowPredecessorLag||exactLag(lag));
          if(cleanField&&(!closureAttempt.sealed||closureAttempt.cancelled))return 'UNKNOWN_DENY';
      if(cleanField&&dataQueue.hasOther(port))return 'DATA_SLOT_BUSY';
-     const status=await reserve({...input,current,cleanFrom,cleanAdmission:cleanField?closureAttempt.offer.newBinding:undefined,allowPredecessorLag,allowDiscovery:discoveryChild||postChild,
+     const status=await reserve({...input,current,cleanFrom,cleanAdmission:cleanField?closureAttempt.offer.newBinding:undefined,allowPredecessorLag,allowDiscovery:discoveryChild||postChild,...(waitedField?{waitedFrom}:{}),
       ...(postChild?{retiredDebit:{operationId:post.a,sourceId:old.sourceId,current:exactPost,...(post.revisit?{revisit:true,binding:old.r6Binding}:{})}}:{})});
     if(status==='COMMITTED'){
      if(allowPredecessorLag)committedLag=lag;

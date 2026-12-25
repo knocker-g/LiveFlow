@@ -82,6 +82,53 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    checkRecoveryClock(row,wait);
   }
   const heldLifetime=300000;
+ // A broadcast that has not started, by the word of the page itself. Later looks at the same video, each a request of its own that the
+ // ledger counts; none of them starts a READ. They are made only while the video plays in view, and there are at most as many as delays
+ // for one navigation. After noticeAt the bar says that it waits and offers a reload, while the looks go on.
+ // No delay is near a multiple of 30 seconds: an idle Worker is ended by the browser then, and a look that falls on that moment is lost.
+ const broadcast={delays:[2,3,5,10,15,20,20,...Array(13).fill(45)],hinted:1000,noticeAt:10000};
+ function dropBroadcast(row){
+  const wait=row?.broadcast;
+  if(!wait)return;
+  row.broadcast=null;
+  try{if(wait.timer!==null)realm.clearTimeout(wait.timer);}catch{}
+ }
+ function armBroadcast(row,after){
+  const nav=row.navigation,now=recoveryClock(),count=nav.broadcastLooks??0;
+  if(now===null||count>=broadcast.delays.length)return false;
+  nav.broadcastSince??=now;
+  const wait={after,at:now,due:now+broadcast.delays[count]*1000,timer:null};
+  row.broadcast=wait;
+  if(!timeBroadcast(row,wait,now)){row.broadcast=null;return false;}
+  row.stage='ELIGIBLE';row.lag=false;row.discoveryChild=false;row.postChild=false;row.discovery=false;row.postOwner=null;
+  return true;
+ }
+ function timeBroadcast(row,wait,now){
+  const nav=row.navigation,shown=nav.broadcastSince+broadcast.noticeAt;
+  try{
+   if(wait.timer!==null)realm.clearTimeout(wait.timer);
+   wait.timer=realm.setTimeout(()=>{wait.timer=null;if(!disposed&&attempt===row&&row.broadcast===wait)wake();},
+     Math.max(0,Math.ceil((now<shown?Math.min(shown,wait.due):wait.due)-now)));
+  }catch{return false;}
+  return true;
+ }
+ // null: the time has come.
+ function broadcastWait(row){
+  const wait=row.broadcast,now=recoveryClock();
+  if(now===null||now<wait.at){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
+  if(now-row.navigation.broadcastSince>=broadcast.noticeAt)notice?.(row.identity.targetId,'movingStarting');
+  if(now>=wait.due)return null;
+  if(wait.timer===null&&!timeBroadcast(row,wait,now)){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
+  return {state:'WAIT_BROADCAST'};
+ }
+ // The data of the page changed, or another video was loaded, as when a countdown gives way: the look is made soon, not at once.
+ function hintBroadcast(type){
+  const wait=attempt?.broadcast,now=wait&&['yt-page-data-updated','loadeddata'].includes(type)?recoveryClock():null;
+  if(now===null||now<wait.at)return;
+  // Once for each look, and never nearer to the last one than its own first delay.
+  wait.due=Math.min(wait.due,Math.max(now+broadcast.hinted,wait.at+broadcast.delays[0]*1000));
+  timeBroadcast(attempt,wait,now);
+ }
  // Going on after a READ without an answer, or after the connection to the Worker was lost. The former owner has completely
  // ended, and the Worker knows it. Then this page starts over like a page just opened: new DATA, a new generation, a new
  // READ that waits for its turn and for the quarantine. The operation without an answer is not asked again: DATA that would
@@ -216,6 +263,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   return true;
  }
  function modeHint(type,target){
+  if(!disposed)hintBroadcast(type);
   if(!disposed&&target&&typeof target==='object'&&(type==='playing'||type==='canplay')){
    const nav=navigation.observed();
    if((!active&&!attempt&&nav?.priorObserved?.home&&!nav.previousWatch||afterWaitingWatch(nav)||returningLive(nav))&&(nav.navigationFinished||nav.pageDataUpdated))
@@ -476,7 +524,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
       predecessor===undefined?Object.freeze({a:activeBinding.operationId,b:attempt.sourceId}):null;
    const postAck=!!postOwner&&(revisit||attempt?.lag===true&&attempt.stage==='RECOVERY');
    invalidatePost(attempt);
-   firstMediaCue=undefined;
+   firstMediaCue=undefined;dropBroadcast(attempt);
    clearDeferred();
    const pageWaited=gate?.nav===navigationState;clearGate();
    const afterSkippedWait=afterWait&&attempt.navigation!==prior;
@@ -515,6 +563,13 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
         notice?.(identity.targetId,active&&activeBinding?.targetId===identity.targetId?'movingStop':'movingUnknown');
     return {state:'ATTEMPT_SPENT_DENY'};
    }
+   if(candidateAttempt.broadcast){
+    const waits=broadcastWait(candidateAttempt);
+    if(waits)return waits;
+    candidateAttempt.waitedFrom=candidateAttempt.broadcast.after;
+    dropBroadcast(candidateAttempt);
+    navigationState.broadcastLooks=(navigationState.broadcastLooks??0)+1;
+   }else{
    // The one second request is not spent on the next small change of the page either.
    const plain=!candidateAttempt.cleanFrom&&!candidateAttempt.lag&&!candidateAttempt.discoveryChild&&!candidateAttempt.postChild;
    if(plain&&pageWait(navigationState,false,true))return {state:'WAIT_SOURCE'};
@@ -526,6 +581,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     dropRecoveryWait(candidateAttempt);
    }
    if(plain)clearGate();
+   }
    candidateAttempt.operationId=nextId();
    candidateAttempt.stage='RECOVERY';
    candidateAttempt.finished=false;
@@ -547,7 +603,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
      if(candidateAttempt.stage==='INITIAL')authority.consumeLocalInitial(candidateAttempt.cleanOwner);
     }
     const outcome=await dataChannel.request(operationId,candidateAttempt.identity,sourceId,candidateAttempt.stage==='INITIAL'&&dataChannel.connection()===candidateAttempt.connection?candidateAttempt.predecessor:undefined,candidateAttempt.transition?.binding.operationId,candidateAttempt.discovery&&(candidateAttempt.stage==="INITIAL"||candidateAttempt.discoveryChild),
-     candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom),latest=observeWithSnapshot();
+     candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom,candidateAttempt.waitedFrom),latest=observeWithSnapshot();
        if(candidateAttempt.cleanFrom)candidateAttempt.inFlight=false;
     candidateAttempt.waiting=outcome.kind==='WAIT_DATA_BUDGET';candidateAttempt.hold=outcome.hold===true;
    candidateAttempt.finished=!candidateAttempt.waiting;
@@ -570,6 +626,14 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
       return {state:'POLICY_DENIED'};
      }
      return establish(outcome.result,latest,navigationState,identity,operationId,coordinator,receipt);
+    }
+    // Kept also when the video stops at that very moment: the end of a trailer is no answer. Another video element is another attempt.
+    if(outcome.kind==='WAIT_BROADCAST'&&attempt===candidateAttempt&&navigation.sample(lastSnapshot.target)===navigationState){
+     candidateAttempt.invalidSource=dataChannel.connection()===candidateAttempt.connection;
+     candidateAttempt.postB=candidateAttempt.invalidSource&&!candidateAttempt.postOwner&&!candidateAttempt.discovery;
+     if(armBroadcast(candidateAttempt,operationId))return {state:'WAIT_BROADCAST'};
+     candidateAttempt.stage='RECOVERY';notice?.(identity.targetId,'movingUnknown');
+     return {state:'WAIT_BROADCAST'};
     }
     if(outcome.kind==='VALID_DATA'&&latest.state==='WAIT'&&navigation.sample(lastSnapshot.target)===navigationState&&
         exact.every(k=>latest.value[k]===identity[k])&&(!active||receipt&&retired===active)&&
@@ -677,7 +741,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     },
     invalidateRecoveryWait(){dropRecoveryWait(attempt);},
     invalidateHeld(){dropHeld();},
-    dispose(){disposed=true;clearDeferred();clearGate();sealedRecovery=null;if(active&&active===confirmedAckCandidate)authority.revokeAdmission(active);invalidatePost(attempt);dropRecoveryWait(attempt);dropHeld();}
+    dispose(){disposed=true;dropBroadcast(attempt);clearDeferred();clearGate();sealedRecovery=null;if(active&&active===confirmedAckCandidate)authority.revokeAdmission(active);invalidatePost(attempt);dropRecoveryWait(attempt);dropHeld();}
    });
 }
 module.exports={createReconciler,createNavigationReadiness};

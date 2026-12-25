@@ -346,14 +346,32 @@ test('a stream and a premiere on air are read as live', () => {
     for (const change of [() => {}, d => { d.isLiveContent = false; }, d => { delete d.isLiveContent; }, d => { d.isLiveContent = false; d.isUpcoming = false; d.isPostLiveDvr = false; }])
         assert.equal(run(onAir(change)).mode, 'live');
 });
-test('a premiere that is not proved to be on air is refused', () => {
-    for (const change of [
-        d => { d.isLive = false; }, d => { delete d.isLive; }, d => { d.isLive = 'true'; }, (d, b) => { b.isLiveNow = false; }, (d, b) => { delete b.isLiveNow; }, (d, b) => { b.isLiveNow = 1; },
-        d => { delete d.isLive; d.isUpcoming = true; }, d => { d.isUpcoming = true; }, d => { d.isPostLiveDvr = true; }, d => { d.isUpcoming = undefined; },
-        d => { d.isLiveContent = null; }, d => { d.isLiveContent = undefined; }, d => { d.isLiveContent = 0; }, d => { d.isLiveContent = 'false'; }, d => { Object.defineProperty(d, 'isLiveContent', { get() { throw Error('run'); } }); },
-        d => { d.videoId = 'other'; }, (d, b, p) => { delete p.microformat; }, (d, b, p, f) => { f.root.__data = {}; },
-        (d, b, p, f) => { Object.defineProperty(f.root.__data, 'playerData', { get() { throw Error('run'); } }); }
-    ]) assert.deepEqual({ ...run(onAir((d, ...rest) => { d.isLiveContent = false; change(d, ...rest); })) }, { status: 'ERROR', code: 'IS_MODE_MISSING' });
+// Each refusal says its reason. WAITS: the broadcast of this very video is announced or is just starting, and has not ended.
+const WAITS = ['IS_MODE_UPCOMING', 'IS_MODE_UPCOMING_LIVE', 'IS_MODE_LIVE_ONLY', 'IS_MODE_NOW_ONLY', 'IS_MODE_SCHEDULED'];
+const never = { get() { throw Error('run'); } };
+const facts = [
+    [d => { delete d.isLive; d.isUpcoming = true; }, 'IS_MODE_UPCOMING'], [(d, b) => { delete d.isLive; d.isUpcoming = true; b.isLiveNow = false; }, 'IS_MODE_UPCOMING'],
+    [(d, b) => { d.isUpcoming = true; b.isLiveNow = false; }, 'IS_MODE_UPCOMING'], [d => { d.isUpcoming = true; }, 'IS_MODE_UPCOMING_LIVE'],
+    [(d, b) => { b.isLiveNow = false; }, 'IS_MODE_LIVE_ONLY'], [(d, b) => { delete b.isLiveNow; }, 'IS_MODE_LIVE_ONLY'],
+    [d => { d.isLive = false; }, 'IS_MODE_NOW_ONLY'], [d => { delete d.isLive; }, 'IS_MODE_NOW_ONLY'],
+    [(d, b) => { delete d.isLive; b.isLiveNow = false; b.startTimestamp = 'x'; }, 'IS_MODE_SCHEDULED'],
+    // From here on nothing announces a broadcast of this video: no later look.
+    [(d, b) => { delete d.isLive; b.isLiveNow = false; }, 'IS_MODE_NOT_LIVE'], [(d, b) => { delete d.isLive; b.isLiveNow = false; b.startTimestamp = 5; }, 'IS_MODE_NOT_LIVE'],
+    [(d, b) => { delete d.isLive; b.isLiveNow = false; b.startTimestamp = b.endTimestamp = 'x'; }, 'IS_MODE_ENDED'], [(d, b) => { d.isUpcoming = true; b.endTimestamp = 'x'; }, 'IS_MODE_ENDED'],
+    [d => { d.isPostLiveDvr = true; }, 'IS_MODE_DVR'], [d => { d.isUpcoming = d.isPostLiveDvr = true; }, 'IS_MODE_DVR'],
+    [d => { d.videoId = 'other'; }, 'IS_MODE_OTHER_VIDEO'], [d => { d.videoId = 'other'; d.isUpcoming = true; }, 'IS_MODE_OTHER_VIDEO'], [d => { delete d.videoId; d.isUpcoming = true; }, 'IS_MODE_OTHER_VIDEO'],
+    [d => { d.isLive = 'true'; }, 'IS_MODE_INVALID'], [(d, b) => { b.isLiveNow = 1; }, 'IS_MODE_INVALID'], [d => { d.isUpcoming = 'true'; }, 'IS_MODE_INVALID'], [d => { d.isUpcoming = undefined; }, 'IS_MODE_INVALID'],
+    ...[null, undefined, 0, 'false'].map(x => [d => { d.isLiveContent = x; }, 'IS_MODE_INVALID']), [d => { d.isUpcoming = true; d.isLiveContent = null; }, 'IS_MODE_INVALID'],
+    ...['isLive', 'isUpcoming', 'isLiveContent', 'isPostLiveDvr', 'videoId'].map(k => [d => { Object.defineProperty(d, k, never); }, 'IS_MODE_ACCESSOR']),
+    ...['isLiveNow', 'startTimestamp', 'endTimestamp'].map(k => [(d, b) => { delete d.isLive; b.isLiveNow = false; Object.defineProperty(b, k, never); }, 'IS_MODE_ACCESSOR']),
+    [(d, b, p, f) => { Object.defineProperty(f.root.__data, 'playerData', never); }, 'IS_MODE_ACCESSOR'],
+    [(d, b, p) => { delete p.microformat; }, 'IS_MODE_BROADCAST_MISSING'], [(d, b, p) => { d.isUpcoming = true; delete p.microformat; }, 'IS_MODE_BROADCAST_MISSING'], [(d, b, p) => { p.microformat = null; }, 'IS_MODE_INVALID'],
+    [(d, b, p, f) => { f.root.__data = {}; }, 'IS_MODE_PLAYER_MISSING'], [(d, b, p, f) => { f.root.__data.playerData = null; }, 'IS_MODE_INVALID']
+];
+test('a premiere that is not proved to be on air is refused, each time with its reason', () => {
+    for (const kind of [true, false]) for (const [change, code] of facts)
+        assert.deepEqual({ ...run(onAir((d, ...rest) => { d.isLiveContent = kind; change(d, ...rest); })) }, { status: 'ERROR', code });
+    for (const word of WAITS) assert.equal(facts.some(([, code]) => code === word), true, word);
 });
 test('a premiere that ends while it is read is refused', () => {
     const f = onAir(d => { d.isLiveContent = false; }), d = f.root.__data.playerData.videoDetails, token = f.renderer.continuations[0];

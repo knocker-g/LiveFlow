@@ -61,6 +61,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
  const transportKey=(r,g)=>JSON.stringify(['@r6-transport',r.tabId,r.frameId,r.documentId,g]);
  const TRACKED=26;
  const cleanCadenceKey='@d26-clean-cadence';
+ const BROADCAST_LOOKS=20; // Most looks in a row while a broadcast has not started. A look reads the open page only.
  const cleanDelayMs=1000; // Existing ordinary READ delay floor.
  const coverageKey=(route,generation)=>JSON.stringify(['@d26-coverage',route.tabId,route.frameId,route.documentId,generation]);
  const handoffKey=value=>typeof value==='string'&&/^[A-Za-z0-9+/]{122}==$/.test(value);
@@ -314,7 +315,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         return row?.version === 1 && row.kind === 'DATA' && row.state === 'SPENT' &&
             row.generation === operation && same(row.route, route) && row.dataPolicy === 'D9R_PLUS';
     }
-    function reserve({route, operationId, sourceId, targetId, allowPredecessorLag, allowDiscovery, retiredDebit, cleanFrom, cleanAdmission, current}) {
+    function reserve({route, operationId, sourceId, targetId, allowPredecessorLag, allowDiscovery, retiredDebit, cleanFrom, cleanAdmission, waitedFrom, current}) {
         if (!routeOK(route) || !opOK(operationId) || !opOK(sourceId) ||
             typeof targetId !== 'string' || !targetId || targetId.length > 1024) return 'UNKNOWN_DENY';
         const op = id(route, operationId), parent = id(route, sourceId), recovery = parent !== op;
@@ -322,6 +323,9 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         if (retiredDebit && (!recovery || allowDiscovery !== true || !opOK(retiredDebit.operationId) ||
             !opOK(retiredDebit.sourceId) || retired === op || retired === parent)) return 'UNKNOWN_DENY';
         if(cleanFrom!==undefined&&(!opOK(cleanFrom)||cleanFrom===operationId||cleanFrom===sourceId||retiredDebit))return 'UNKNOWN_DENY';
+        if (waitedFrom !== undefined && (!recovery || !opOK(waitedFrom) || waitedFrom === operationId || cleanFrom !== undefined || retiredDebit ||
+            allowPredecessorLag === true || allowDiscovery === true)) return 'UNKNOWN_DENY';
+        const waited = waitedFrom === undefined ? null : id(route, waitedFrom);
         const cleanCoverage=cleanFrom===undefined?null:coverageKey(route,cleanFrom);
         const cleanBinding=cleanFrom===undefined?null:transportKey(route,cleanFrom);
         const cleanCadence=cleanCadenceKey;
@@ -330,6 +334,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         const keys = recovery ? [global, slot, op, parent, marker, pointer, coverage] : [global, slot, op, marker, pointer, coverage];
          if(parentCoverage)keys.push(parentCoverage);
          if (retired) keys.push(retired);
+         if (waited && waited !== parent) keys.push(waited);
          const retiredTransport=retiredDebit?.revisit===true?transportKey(route,retiredDebit.operationId):null;
          if(retiredTransport)keys.push(retiredTransport);
          if(cleanCoverage)keys.push(cleanCoverage,cleanBinding,cleanCadence);
@@ -350,7 +355,13 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
                 Object.hasOwn(retiredRow, 'postOwnerSpent') || Reflect.ownKeys(retiredRow).length !== 9 ||
                 Reflect.ownKeys(retiredRow.route).length !== 3 || before?.result !== 'SOURCE_DISCOVERY_ABSENCE'))
                 return 'UNKNOWN_DENY';
-            if (recovery && (!record(before, route, sourceId) || before.sourceId !== sourceId ||
+            // The answer before this one said that the broadcast has not started. It is followed once, by this request, and the number of
+            // such requests in a row is written down with it. Nothing spent is given back: every look has an entry of its own.
+            const last = waited ? rows.get(waited) : null;
+            if (waited && (!record(before, route, sourceId) || !record(last, route, waitedFrom) || last.sourceId !== sourceId ||
+                last.targetId !== targetId || last.result !== 'BROADCAST_WAITING' || last.followed !== false ||
+                !Number.isSafeInteger(last.waits) || last.waits < 0 || last.waits >= BROADCAST_LOOKS)) return 'RECOVERY_EXHAUSTED';
+            if (recovery && !waited && (!record(before, route, sourceId) || before.sourceId !== sourceId ||
                 before.targetId !== targetId || !(before.result === 'SOURCE_NOT_READY' || allowPredecessorLag === true && before.result === 'PREDECESSOR_TARGET_LAG' || allowDiscovery === true && before.result === 'SOURCE_DISCOVERY_ABSENCE') ||
                 before.followed !== false)) return 'RECOVERY_EXHAUSTED';
                         const cleanParent=parentCoverage&&rows.get(parentCoverage)?.cleanParent;
@@ -389,11 +400,11 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
             }
             if (retired) put(retired, {...retiredRow, postOwnerSpent: true});
             if (recovery) {
-                const {targetId: consumedTarget, ...parentRecord} = before;
-                put(parent, {...parentRecord, followed: true});
+                const {targetId: consumedTarget, waits: consumedWaits, ...parentRecord} = waited ? last : before;
+                put(waited ?? parent, {...parentRecord, followed: true});
             }
             put(op, {version: 1, kind: 'DATA', route: {...route}, generation: operationId, state: 'SPENT',
-                dataPolicy: 'D9R_PLUS', sourceId, ...(recovery ? {} : {targetId}), followed: false, result: 'RESERVED'});
+                dataPolicy: 'D9R_PLUS', sourceId, targetId, ...(waited ? {waits: last.waits + 1} : {}), followed: false, result: 'RESERVED'});
             put(marker, {version:1,kind:'R6_TRANSPORT',route:{...route},generation:operationId,state:'PENDING',continuityVersion:TRACKED,pointerSnapshot:incumbent===undefined?null:incumbent.generation});
             put(coverage,{kind:'D26_COVERAGE',version:1,route:{...route},generation:operationId,sourceId,
                                 dataClosed:false,writes:0,closed:0,open:null,session:session(),
@@ -427,7 +438,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     }
     function finish({route, operationId, result, completedAt}) {
         if (!routeOK(route) || !opOK(operationId) || !Number.isFinite(completedAt) || completedAt < 0 ||
-            !['READY', 'SOURCE_NOT_READY', 'PREDECESSOR_TARGET_LAG', 'SOURCE_DISCOVERY_ABSENCE', 'DENIED'].includes(result)) return 'UNKNOWN_DENY';
+            !['READY', 'SOURCE_NOT_READY', 'BROADCAST_WAITING', 'PREDECESSOR_TARGET_LAG', 'SOURCE_DISCOVERY_ABSENCE', 'DENIED'].includes(result)) return 'UNKNOWN_DENY';
         const op = id(route, operationId);
         const coverKey=coverageKey(route,operationId);
         const transport=transportKey(route,operationId);
@@ -443,9 +454,9 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
                 if(!coverageOK(coverage,route,operationId)||coverage.sourceId!==row.sourceId||coverage.sealed||coverage.dataClosed||coverage.open!==null||coverage.writes!==0)return 'UNKNOWN_DENY';
                 put(coverKey,{...coverage,dataClosed:true});
             }
-            const {targetId, ...spent} = row;
+            const {targetId, waits = 0, ...spent} = row;
             const eligible = ['SOURCE_NOT_READY', 'PREDECESSOR_TARGET_LAG', 'SOURCE_DISCOVERY_ABSENCE'].includes(result) && row.sourceId === operationId;
-            put(op, eligible ? {...spent, targetId, result} :
+            put(op, eligible ? {...spent, targetId, result} : result === 'BROADCAST_WAITING' ? {...spent, targetId, waits, result} :
                 {...spent, result: result === 'READY' ? 'READY' : 'DENIED'});
             put(slot, {version: 1, active: null, closed: {key: op, incarnation, at: completedAt}});
             return 'COMMITTED';
@@ -680,7 +691,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
           const p=rows.get(parent);
           if(p?.version!==1||p.kind!=='DATA'||p.state!=='SPENT'||p.dataPolicy!=='D9R_PLUS'||p.generation!==first.sourceId||
              p.sourceId!==first.sourceId||!same(p.route,route)||p.followed!==true||
-             !['SOURCE_NOT_READY','PREDECESSOR_TARGET_LAG','SOURCE_DISCOVERY_ABSENCE'].includes(p.result))return 'UNKNOWN_DENY';
+             !['SOURCE_NOT_READY','BROADCAST_WAITING','PREDECESSOR_TARGET_LAG','SOURCE_DISCOVERY_ABSENCE'].includes(p.result))return 'UNKNOWN_DENY';
        }
        function commitClosure(){
           if(!authenticated)return 'DURABLE_CLOSED';
