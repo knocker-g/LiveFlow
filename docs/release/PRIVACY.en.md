@@ -1,6 +1,6 @@
 # Privacy (draft)
 
-> A draft from before publication. The final text is decided at publication.
+> A draft from before publication. It describes what `v0.9.0-rc.7` does. At publication this line gives way to the date.
 
 LiveFlow sends nothing to its developer or to third parties, and collects no usage data.
 
@@ -20,10 +20,23 @@ Chat and image requests omit cookies, login credentials and the `Referer` header
 |---|---|---|
 | Settings | Storage of the extension | "Reset settings" brings back the defaults. Removing the extension deletes them |
 | Number and size of picture requests, as numbers per minute | The same | Removing the extension. A reset of the settings does not |
-| Records of the reads of the chat: order, result and waiting time, the number of the tab, and the number the browser gives the page. The video ID stays only for a video whose chat was not ready | Database of the extension | Only the last two reads of a video are kept. The records of pages that ended properly go when you open YouTube after the next start of the browser and the browser confirms that they are gone. Removing the extension deletes all of them |
+| Records of the reads of the chat: order, result and waiting time, the number of the tab, the number the browser gives the page, and throwaway numbers and keys that match the records with each other | Database of the extension | Each start of the reads makes one set, and only the last two reads of a set are kept. The records of pages that ended properly go when you open YouTube after the next start of the browser and the browser confirms that they are gone. Removing the extension deletes all of them. A reset of the settings does not |
+| The video ID that is checked when the reads of a video start | The same | Normally it goes as soon as the check ends. "When a video ID stays" below lists when it does not |
 | A mark made at each start of the browser, a number without a meaning | Memory of the browser | Closing the browser |
 
 The records of reads make sure that no read happens twice and that the time between reads is kept. They are never sent. When the result of a read could not be confirmed, the records of that page stay, so that nothing is read twice.
+
+### When a video ID stays
+
+When the reads of a video start, LiveFlow writes down the video ID to check which video it is, so that the same video is not checked more often than a fixed number of times. It goes when the check ends, except in these cases.
+
+| When it stays | When it goes |
+|---|---|
+| The chat was not ready. The stream or premiere had not started. The page was still changing over from the video before. No chat information was found | At the next check of the same video. Without a next one, together with the "Records of the reads of the chat" above |
+| A past stream stayed open while a connection inside the extension broke and was made again by itself | It stays also after the reads have started. It goes together with the "Records of the reads of the chat" |
+| The check was cut off, for example because the browser or the tab closed | Not by itself, and the records of that page stay as well. Removing the extension deletes them |
+
+On a page with a read whose result could not be confirmed, a video ID that is still there stays together with the records of that page.
 
 ## What is not kept
 
