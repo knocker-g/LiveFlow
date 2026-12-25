@@ -110,6 +110,9 @@
   "movingUnknown": {
     "message": "Chat status unknown. If this video has a chat, reload the page."
   },
+  "movingStarting": {
+    "message": "Waiting for the stream to start. If it has started and no danmaku appears, reload the page."
+  },
   "movingNone": {
     "message": "Chat unavailable"
   },

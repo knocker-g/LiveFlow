@@ -182,6 +182,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
    // The attempt is spent, so one more step changes nothing but the bar, which says it at once. A page that changed meanwhile is ordinary.
    if(next.state!=='STALE_GENERATION'){log.start(why);wake();}
   }
+  if(next.state==='WAIT_BROADCAST')log.waits(why);
   if(stopped||next.state!=='ADMITTED')return;
   if(!channel||channel.closed){
     reconciler.abandon(next.candidate);

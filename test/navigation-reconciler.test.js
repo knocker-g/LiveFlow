@@ -22,16 +22,17 @@ function fromHome(opened = null, answer = 'POLICY_DENIED') {
         }
     };
     const navigation = createNavigationReadiness(authority, realm);
-    let wakes = 0;
+    let wakes = 0, during = null; const told = [];
     const reconciler = createReconciler({
-        authority, realm, navigation, wake() { wakes++; }, sourceOpportunity: () => changes, dataOpportunity: () => null,
+        authority, realm, navigation, notice: (_, key) => told.push([now, key]), wake() { wakes++; }, sourceOpportunity: () => changes, dataOpportunity: () => null,
         dataChannel: {
             route: { tabId: 1, frameId: 0, documentId: 'd' }, connection: () => connection, available: () => true, cancelData() {},
-            async request(operation) { asked.push({ operation, at: now }); return { kind: answer }; }
+            async request(operation, scope, source, ...rest) { asked.push({ operation, source, waitedFrom: rest[6], at: now }); during?.(); return { kind: typeof answer === 'function' ? answer(asked.length) : answer }; }
         }
     });
     return {
-        asked, video, reconciler,
+        asked, video, reconciler, told, timers,
+        during(run) { during = run; },
         open(next) { target = next; },
         chat(place) { chat = place; },
         change() { changes++; },
@@ -183,4 +184,64 @@ test('another video during the wait starts a wait of its own, and the first one 
     await page.step();
     await page.until(60000);
     assert.equal(page.asked.length, 1);
+});
+
+// A broadcast that has not started: the page says so itself. Later looks are single requests in a chain, and they come to an end.
+const LOOKS = [0, 2, 5, 10, 20, 35, 55, 75, 95, ...Array.from({ length: 12 }, (_, i) => 125 + 30 * i)].map(s => s * 1000);
+test('while a broadcast has not started, each look follows the one before, and after twenty there is no other', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    await page.step(); await page.until(7200000);
+    for (let i = 0; i < 5; i++) { page.change(); page.reconciler.modeHint('yt-page-data-updated'); await page.step(); }
+    await page.until(14400000);
+    assert.deepEqual(page.asked.map(row => row.at), LOOKS);
+    assert.equal(new Set(page.asked.map(row => row.operation)).size, 21, 'no request is used again');
+    assert.deepEqual(page.asked.map(row => row.waitedFrom), [undefined, ...page.asked.slice(0, -1).map(row => row.operation)]);
+    assert.equal(new Set(page.asked.map(row => row.source)).size, 1, 'one attempt, never begun anew');
+    assert.equal(page.told.at(-1)[1], 'movingUnknown');
+    assert.equal((await page.step()).state, 'ATTEMPT_SPENT_DENY');
+});
+test('the bar tells of the wait after ten seconds, while the looks go on', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST'), said = () => page.told.filter(([, key]) => key.startsWith('moving'));
+    await page.step(); await page.until(9999);
+    assert.deepEqual(said(), []);
+    await page.until(10000);
+    assert.deepEqual(said()[0], [10000, 'movingStarting']);
+    await page.until(60000);
+    assert.equal(said().some(([, key]) => key === 'movingUnknown'), false);
+});
+test('any other answer ends the looks at once', async () => {
+    for (const kind of ['POLICY_DENIED', 'TRANSPORT_UNKNOWN', 'WAIT_SOURCE']) {
+        const page = fromHome('AAAAAAAAAAA', n => n < 3 ? 'WAIT_BROADCAST' : kind);
+        await page.step(); await page.until(3600000); page.change(); await page.step(); await page.until(7200000);
+        assert.equal(page.asked.length, 3, kind);
+    }
+});
+test('no look is made while the video is paused or out of view, and none is lost by it', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    await page.step(); page.waiting(true); await page.step(); await page.until(600000); await page.step();
+    assert.equal(page.asked.length, 1);
+    page.waiting(false); await page.step();
+    assert.deepEqual(page.asked.map(row => row.at), [0, 600000]);
+});
+test('a video that stops at the moment of the answer does not end the wait', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    page.during(() => page.waiting(true)); await page.step(); page.during(null);
+    await page.until(60000); page.waiting(false); await page.step();
+    assert.equal(page.asked.length, 2);
+});
+test('a page that says it changed is looked at one second later, and its hints cannot add looks', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    await page.step(); await page.until(11000);
+    for (let i = 0; i < 50; i++) page.reconciler.modeHint('yt-page-data-updated');
+    await page.until(11999); assert.equal(page.asked.length, 4);
+    await page.until(12000); assert.equal(page.asked.length, 5);
+    for (let t = 12100; t < 40 * 60000; t += 700) { page.reconciler.modeHint('yt-page-data-updated'); await page.until(t); }
+    assert.equal(page.asked.length, 21);
+});
+test('another video ends the looks at the first one, and so does the end of the page', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    await page.step(); page.open('BBBBBBBBBBB'); page.hint('yt-navigate-finish'); page.hint('yt-page-data-updated'); await page.step(); await page.until(15000);
+    const own = page.asked.slice(1); assert.ok(own.length > 1); assert.equal(own[0].waitedFrom, undefined); assert.notEqual(own[0].source, page.asked[0].source);
+    page.reconciler.dispose(); const n = page.asked.length;
+    assert.equal(page.timers.size, 0); await page.until(3600000); assert.equal(page.asked.length, n);
 });

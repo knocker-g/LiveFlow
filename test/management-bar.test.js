@@ -192,3 +192,15 @@ test('OFF needs a click of the viewer, hides the state, keeps the choice and tou
     assert.equal(v.store[settings.STORAGE_KEY].displayEnabled, false);
     assert.equal(v.store[settings.STORAGE_KEY].showAvatars, true);
 });
+
+test('a wait for the start says so in both languages, offers a reload and ends with a reader', async () => {
+    for (const [language, words] of [['ja', /始まるのを待っています.*再読み込みしてください$/], ['en', /^Waiting for the stream to start\..*reload the page\.$/]]) {
+        const v = await open(language);
+        v.ui.notice('video-a', 'movingStarting'); await v.settle();
+        assert.equal(v.bar.dataset.state, 'unknown');
+        assert.match(v.state.getAttribute('aria-label'), words);
+        v.state.fire('click'); assert.equal(v.bar.dataset.reload, 'true'); assert.equal(v.calls.reload, 0);
+        v.ui.notice('video-a', 'movingUnknown'); await v.settle();
+        assert.doesNotMatch(v.state.getAttribute('aria-label'), words);
+    }
+});
