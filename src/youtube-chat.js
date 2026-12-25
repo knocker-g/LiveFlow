@@ -438,12 +438,15 @@
             }));
         }
 
+        // A box of a known size inside the overlay. What is seen of it tells how the player is scaled, whoever scales it and wherever.
+        const rulerLength = 1000, rulers = new WeakMap();
         function attachOverlay(player, productLease) {
             if (rendererCleanupDepth.get(document)) return false;
             if (!player) return false;
 
             if (state.overlayRoot?.isConnected && state.overlayRoot.parentElement === player &&
-                state.overlaySurface?.isConnected && state.overlaySurface.parentElement === state.overlayRoot) return true;
+                state.overlaySurface?.isConnected && state.overlaySurface.parentElement === state.overlayRoot &&
+                rulers.get(state.overlayRoot)?.parentElement === state.overlayRoot) return true;
             if (state.overlayRoot) {
                 if (typeof withPresentationCleanup === 'function' && productLease) cleanupPresentation(productLease);
                 else cleanupOverlay();
@@ -456,6 +459,10 @@
             state.overlaySurface.id = 'liveflow-danmaku-surface';
             state.overlaySurface.style.cssText = 'position:absolute;pointer-events:none;overflow:hidden;contain:layout paint;';
             state.overlaySurface.style.opacity = String((state.runtimeSettings.opacityPercent ?? 80) / 100);
+            const ruler = document.createElement('div');
+            ruler.style.cssText = `position:absolute;left:0;top:0;width:${rulerLength}px;height:${rulerLength}px;visibility:hidden;pointer-events:none;`;
+            rulers.set(state.overlayRoot, ruler);
+            state.overlayRoot.appendChild(ruler);
             state.overlayRoot.appendChild(state.overlaySurface);
             player.appendChild(state.overlayRoot);
             ensureSubtitleGeometryObservers(player);
@@ -468,15 +475,11 @@
         const surfaceTolerance = 1 / 64;
         const appliedSurfaces = new WeakMap();
 
-        // The player as the boxes around it show it now. `width` in a computed style is the length inside it, whatever is scaled around it.
+        // The player as the boxes around it show it now, measured with the ruler that lies in the overlay itself.
         function readPlayerSpace(player) {
-            const rect = player.getBoundingClientRect(), style = window.getComputedStyle(player);
-            const length = name => Number.parseFloat(style?.[name]) || 0;
-            const own = (size, ...edges) => !length(size) ? 0 : length(size) +
-                (style.boxSizing === 'border-box' ? 0 : edges.reduce((sum, name) => sum + length(name), 0));
-            const space = overlayCore.createPlayerSpace(rect,
-                own('width', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'),
-                own('height', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'));
+            const root = state.overlayRoot, ruler = rulers.get(root);
+            if (!root?.isConnected || root.parentElement !== player || ruler?.parentElement !== root) return null;
+            const rect = player.getBoundingClientRect(), space = overlayCore.createPlayerSpace(rect, ruler.getBoundingClientRect(), rulerLength);
             return space && { rect, toLocal: space.toLocal };
         }
         function readVideoSurface(media, space = readPlayerSpace(media.player)) {
@@ -588,7 +591,9 @@
             if (!media || !geometryCore) {
                 return Object.freeze({ state: 'UNKNOWN', exclusionRegions: Object.freeze([]), capabilityAvailable: false });
             }
-            const space = readPlayerSpace(media.player);
+            // Before there is an overlay nothing can be drawn. Its attachment has this read again, then with the scale.
+            const attached = state.overlayRoot?.isConnected && state.overlayRoot.parentElement === media.player;
+            const space = attached ? readPlayerSpace(media.player) : { toLocal: rect => rect };
             if (!space) return Object.freeze({ state: 'UNKNOWN', exclusionRegions: Object.freeze([]), capabilityAvailable: false });
             const videoRect = space.toLocal(media.video.getBoundingClientRect());
             const selectors = '.ytp-caption-segment, .ytp-caption-window-container .captions-text';
@@ -735,10 +740,10 @@
             const normalized = overlayCore.normalizeDanmakuMessage(entry.payload.message);
             if (!normalized) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             entry.payload.settingsSnapshot = state.runtimeSettings;
+            if (!attachOverlay(media.player) || !state.overlaySurface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const space = readPlayerSpace(media.player);
             const surface = surfaceInUse(readVideoSurface(media, space));
             if (!surface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            if (!attachOverlay(media.player) || !state.overlaySurface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             if (!applyOverlaySurfaceRect(surface)) {
                 noteSurface();
                 return { blockedReason: state.activeDanmaku.size > 0 ? 'SURFACE_RECT_MISMATCH' : 'CANDIDATE_GEOMETRY_INVALID' };
@@ -915,7 +920,7 @@
             }
             const renderedRect = space.toLocal(node.getBoundingClientRect());
             // An image may come while the player is shown at another size than now. The comment is then read in the same way again.
-            if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player).toLocal(node.getBoundingClientRect())); } catch { /* Text only. */ }
+            if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
             const baseDurationMs = overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth);

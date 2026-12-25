@@ -635,10 +635,13 @@
     // A rectangle that the browser reports is what is seen on the screen, with every scaling of the boxes around the player in it. Lengths in a
     // style, movements, text sizes and gaps are lengths inside the player. The two are the same only while nothing around the player is scaled.
     // This is the one place where the first becomes the second. Positions stay relative to the corner of the player on the screen.
-    function createPlayerSpace(playerRect, layoutWidth, layoutHeight) {
-        if (!playerRect || ![playerRect.left, playerRect.top, playerRect.width, playerRect.height].every(Number.isFinite)) return null;
-        const scale = (seen, own) => !Number.isFinite(own) || own <= 0 || seen <= 0 || Math.abs(seen - own) < 1 / 16 ? 1 : seen / own;
-        const x = scale(playerRect.width, layoutWidth), y = scale(playerRect.height, layoutHeight);
+    // The scale is measured, never assumed: `ruler` is what is seen of a box that is `length` wide and high inside the player. Without it there
+    // is no answer, because a wrong one puts the comments at a wrong place.
+    function createPlayerSpace(playerRect, ruler, length) {
+        if (!playerRect || !ruler || ![playerRect.left, playerRect.top, playerRect.width, playerRect.height, ruler.width, ruler.height].every(Number.isFinite) ||
+            !(ruler.width > 0 && ruler.height > 0 && length > 0)) return null;
+        const scale = seen => Math.abs(seen - length) < 1 / 16 ? 1 : seen / length;
+        const x = scale(ruler.width), y = scale(ruler.height);
         if (x === 1 && y === 1) return Object.freeze({ x, y, toLocal: rect => rect });
         return Object.freeze({ x, y, toLocal(rect) {
             const left = playerRect.left + (rect.left - playerRect.left) / x, top = playerRect.top + (rect.top - playerRect.top) / y;
