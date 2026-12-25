@@ -468,6 +468,21 @@
         const surfaceTolerance = 1 / 64;
         const appliedSurfaces = new WeakMap();
 
+        // The player as the boxes around it show it now. `width` in a computed style is the length inside it, whatever is scaled around it.
+        function readPlayerSpace(player) {
+            const rect = player.getBoundingClientRect(), style = window.getComputedStyle(player);
+            const length = name => Number.parseFloat(style?.[name]) || 0;
+            const own = (size, ...edges) => !length(size) ? 0 : length(size) +
+                (style.boxSizing === 'border-box' ? 0 : edges.reduce((sum, name) => sum + length(name), 0));
+            const space = overlayCore.createPlayerSpace(rect,
+                own('width', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'),
+                own('height', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'));
+            return space && { rect, toLocal: space.toLocal };
+        }
+        function readVideoSurface(media, space = readPlayerSpace(media.player)) {
+            return space && overlayCore.calculateVideoSurfaceRect(space.toLocal(space.rect), space.toLocal(media.video.getBoundingClientRect()));
+        }
+
         // The browser may round a length when it serializes it. The numbers decide
         // whether the surface moved; the text read back after the write only shows
         // whether another writer changed the style since then.
@@ -488,7 +503,7 @@
         function movedSurface() {
             const applied = state.activeDanmaku.size > 0 && state.overlayRoot?.isConnected ? appliedSurfaces.get(state.overlaySurface) : null;
             const media = applied && !rendererCleanupDepth.get(document) ? getCurrentMainMedia() : null;
-            const rect = media ? overlayCore.calculateVideoSurfaceRect(media.player.getBoundingClientRect(), media.video.getBoundingClientRect()) : null;
+            const rect = media ? readVideoSurface(media) : null;
             return rect && surfaceApart(applied.rect, rect) ? rect : null;
         }
         // One timer at most. A size that still changes is looked at again, ten times at most.
@@ -550,13 +565,13 @@
             return true;
         }
 
-        function snapshotActiveGeometry(surfaceBounds) {
+        function snapshotActiveGeometry(surfaceBounds, space) {
             const result = [];
             for (const record of state.activeDanmaku.values()) {
                 if (record.productAttempt && !record.productAttempt.visibleActive) continue;
                 const { node, trajectory, occlusionEpisodes, occlusionHistoryKnown } = record;
                 if (!node?.isConnected || !trajectory) return null;
-                const rect = node.getBoundingClientRect();
+                const rect = space.toLocal(node.getBoundingClientRect());
                 if (![rect.left, rect.top, rect.width, rect.height, trajectory.velocity].every(Number.isFinite) ||
                     rect.width <= 0 || rect.height <= 0 || trajectory.velocity <= 0) return null;
                 result.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
@@ -573,13 +588,15 @@
             if (!media || !geometryCore) {
                 return Object.freeze({ state: 'UNKNOWN', exclusionRegions: Object.freeze([]), capabilityAvailable: false });
             }
-            const videoRect = media.video.getBoundingClientRect();
+            const space = readPlayerSpace(media.player);
+            if (!space) return Object.freeze({ state: 'UNKNOWN', exclusionRegions: Object.freeze([]), capabilityAvailable: false });
+            const videoRect = space.toLocal(media.video.getBoundingClientRect());
             const selectors = '.ytp-caption-segment, .ytp-caption-window-container .captions-text';
             const candidates = Array.from(media.player.querySelectorAll(selectors)).map((element) => {
                 const style = window.getComputedStyle(element);
                 return {
                     visible: element.isConnected && style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0,
-                    rect: element.getBoundingClientRect()
+                    rect: space.toLocal(element.getBoundingClientRect())
                 };
             });
             return geometryCore.computeSubtitleGeometry({
@@ -718,16 +735,15 @@
             const normalized = overlayCore.normalizeDanmakuMessage(entry.payload.message);
             if (!normalized) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             entry.payload.settingsSnapshot = state.runtimeSettings;
-            const playerRect = media.player.getBoundingClientRect();
-            const videoRect = media.video.getBoundingClientRect();
-            const surface = surfaceInUse(overlayCore.calculateVideoSurfaceRect(playerRect, videoRect));
+            const space = readPlayerSpace(media.player);
+            const surface = surfaceInUse(readVideoSurface(media, space));
             if (!surface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             if (!attachOverlay(media.player) || !state.overlaySurface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             if (!applyOverlaySurfaceRect(surface)) {
                 noteSurface();
                 return { blockedReason: state.activeDanmaku.size > 0 ? 'SURFACE_RECT_MISMATCH' : 'CANDIDATE_GEOMETRY_INVALID' };
             }
-            const surfaceBounds = state.overlaySurface.getBoundingClientRect();
+            const surfaceBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
             const probe = createDanmakuNode(normalized, entry.payload.settingsSnapshot, null,
                 planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true));
             if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
@@ -741,7 +757,7 @@
                 probe.remove();
                 return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             }
-            const measured = probe.getBoundingClientRect();
+            const measured = space.toLocal(probe.getBoundingClientRect());
             probe.remove();
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, measured.width);
             const width = metrics?.renderedWidth;
@@ -762,7 +778,7 @@
                 phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
-            const activeComments = snapshotActiveGeometry(surfaceBounds);
+            const activeComments = snapshotActiveGeometry(surfaceBounds, space);
             if (!activeComments) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const captionsEnabled = isCaptionTrackEnabled(media.player);
             const reservedBottomLaneStart = captionsEnabled ? Math.max(0, laneCount - 2) : laneCount;
@@ -854,7 +870,8 @@
                 } catch { /* Text only. */ }
             }
 
-            const surfaceRect = surfaceInUse(overlayCore.calculateVideoSurfaceRect(player.getBoundingClientRect(), video.getBoundingClientRect()));
+            const space = readPlayerSpace(player);
+            const surfaceRect = surfaceInUse(readVideoSurface(media, space));
             if (!surfaceRect) return { status: 'drop' };
             if (!applyOverlaySurfaceRect(surfaceRect)) return { status: 'drop' };
 
@@ -896,8 +913,9 @@
                 node.remove();
                 return { status: 'drop' };
             }
-            const renderedRect = node.getBoundingClientRect();
-            if (productAttempt) try { dependencies.images?.measured(node, renderedRect); } catch { /* Text only. */ }
+            const renderedRect = space.toLocal(node.getBoundingClientRect());
+            // An image may come while the player is shown at another size than now. The comment is then read in the same way again.
+            if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player).toLocal(node.getBoundingClientRect())); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
             const baseDurationMs = overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth);
@@ -914,10 +932,10 @@
             const speed = window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseSpeed, commentWidth, surfaceRect.width,
                 phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
             const commitAt = performance.now();
-            const currentBounds = state.overlaySurface.getBoundingClientRect();
+            const currentBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
             const commitRectangle = { ...launchProof?.rectangle, snapshotAt: commitAt / 1000, occlusionHistoryKnown: true };
             const refreshedGeometry = state.subtitleGeometryAdapter?.refresh();
-            const activeGeometry = snapshotActiveGeometry(currentBounds);
+            const activeGeometry = snapshotActiveGeometry(currentBounds, space);
             const allowanceClass = window.LiveFlowSchedulerFoundations.getDensityVisualPolicy(launchProof?.density)?.collisionAllowanceClass;
             const allowance = phase5Tuning.collisionAllowances[allowanceClass];
             if (!launchProof?.rectangle || !launchProof.surfaceBounds || !allowance || !activeGeometry ||

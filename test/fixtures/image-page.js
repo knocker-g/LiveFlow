@@ -40,7 +40,7 @@ function page(o={}){
   getBoundingClientRect(){if(this===doc.root)return rect(0,0,1280,720);
    if(this.tag==='img'){let d=this;while(d&&d.born===undefined)d=d.parentNode;return rect(1300-(now-(d?.born??now))*w.speed,4,w.shown??28,w.shown??28)}
    if(w.moving&&this.born!==undefined)return rect(w.moving-(now-this.born)*w.speed,0,100+(this.all('img').length?w.grow:0),32);
-   return rect(0,0,100+(this.all('img').length?w.grow:0),32)}
+   return rect(0,0,(100+(this.all('img').length?w.grow:0))*(w.scale??1),32*(w.scale??1))}
   all(t){return this.childNodes.flatMap(c=>[...(c.tag===t?[c]:[]),...c.all(t)])}
   get text(){return this.tag==='#text'?this.data:this.childNodes.map(c=>c.text).join('')}}
  const doc={hidden:false,createElement:t=>new Node(t),addEventListener:(k,f)=>{w.on[k]=f},removeEventListener:k=>{delete w.on[k]}};doc.root=new Node('root');
@@ -76,7 +76,8 @@ function page(o={}){
     if(run.type==='image'&&plan.framed(run)){const box=new Node('span'),hold=new Node('span'),small=plan.compact(run);if(small){hold.style.visibility='hidden';box.setAttribute('role','img');box.setAttribute('aria-label',t.data)}hold.appendChild(t);box.appendChild(hold);span.appendChild(box);slots.push({run,box,hold,compact:small});if(small)compact++}else{span.appendChild(t);if(run.type==='image')slots.push({run})}}
    const x={node,compact,avatar:plan.avatar,text:node.text,scope:w.scope,record:{},association:{pendingOwner:{}},image:null,live:current};
    images.offer(node,again,slots,plan);
-   if(size)images.measured(node,node.getBoundingClientRect());
+   // As the renderer reads a comment: in the lengths of the player, whatever it is scaled to at that moment.
+   const read=()=>{const r=node.getBoundingClientRect(),k=w.scale??1;return {width:r.width/k,height:r.height/k}};if(size)images.measured(node,read(),read);
    images.launched(x,()=>({current:x.live,active:node.isConnected,launchConfirmed:confirm,settings:w.settings}));
    x.end=()=>{x.live=false;x.image?.release();node.remove()};x.images=()=>node.all('img').length;
    // What a reader sees: text, and the number of the image in place of its text.

@@ -312,7 +312,7 @@ test('rich text uses sharp strokes and special cards keep opaque white flexible 
     assert.match(runtimeSource, /liveflow-danmaku-amount \{ flex: 0 0 auto; white-space: nowrap/);
     assert.doesNotMatch(runtimeSource, /liveflow-danmaku-amount[^}]*text-overflow:\s*ellipsis/);
     assert.match(runtimeSource, /liveflow-danmaku-special \.liveflow-danmaku-author[^}]*overflow: visible[^}]*text-overflow: clip[^}]*white-space: nowrap/);
-    assert.match(runtimeSource, /const renderedRect = node\.getBoundingClientRect\(\)[^]*?createRenderedTextMetrics\(normalized\.text, renderedRect\.width\)[^]*?const commentWidth = metrics\?\.renderedWidth[^]*?calculateCompensatedDanmakuDuration\(surfaceRect\.width, commentWidth\)/);
+    assert.match(runtimeSource, /const renderedRect = space\.toLocal\(node\.getBoundingClientRect\(\)\)[^]*?createRenderedTextMetrics\(normalized\.text, renderedRect\.width\)[^]*?const commentWidth = metrics\?\.renderedWidth[^]*?calculateCompensatedDanmakuDuration\(surfaceRect\.width, commentWidth\)/);
 });
 
 test('runtime smoothing uses one-shot Phase 3 pacing without response-boundary reset or burst credit', () => {
