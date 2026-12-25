@@ -23,6 +23,9 @@ function createNavigationReadiness(authority, realm) {
     if(first&&initial.home)first.home=true;
     return {sample,hint,observed:()=>continuous?current:null};
 }
+// Can the picture of the video before still be in the player? Only in a tab that came from another video, and only until the player showed
+// its slate, or began to load something, after the address changed. A page that was opened directly never asks.
+const leftover=nav=>typeof nav?.previousWatch?.target==='string'&&nav.previousWatch.target!==nav.target&&nav.playerMoved!==true;
 function createReconciler({notice,readUnsettled,authority,realm,dataChannel,retirement,readSettled,navigation,sourceOpportunity,dataOpportunity,wake,onEnded}){
  const route=dataChannel?.route;if(!route||typeof dataChannel.request!=='function')throw Error('BROWSER_ROUTE_DENIED');
  let active=null,activeNavigation=null,pending=null,attempt=null,retired=null;
@@ -86,7 +89,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  // ledger counts; none of them starts a READ. They are made only while the video plays in view, and there are at most as many as delays
  // for one navigation. After noticeAt the bar says that it waits and offers a reload, while the looks go on.
  // No delay is near a multiple of 30 seconds: an idle Worker is ended by the browser then, and a look that falls on that moment is lost.
- const broadcast={delays:[2,3,5,10,15,20,20,...Array(13).fill(45)],hinted:1000,noticeAt:10000};
+ const broadcast={delays:[2,3,5,10,15,20,20,...Array(13).fill(45)],hinted:1000,noticeAt:10000,slateAgain:5000};
  function dropBroadcast(row){
   const wait=row?.broadcast;
   if(!wait)return;
@@ -116,6 +119,12 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  function broadcastWait(row){
   const wait=row.broadcast,now=recoveryClock();
   if(now===null||now<wait.at){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
+  // While the player itself shows that it waits, as over a trailer, that is no fault to tell of, and a look would be spent on nothing.
+  if(lastSnapshot?.slate===true){
+   row.navigation.broadcastSince=now;wait.due=Math.max(wait.due,now+broadcast.slateAgain);
+   if(!timeBroadcast(row,wait,now)){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
+   return {state:'WAIT_BROADCAST'};
+  }
   if(now-row.navigation.broadcastSince>=broadcast.noticeAt)notice?.(row.identity.targetId,'movingStarting');
   if(now>=wait.due)return null;
   if(wait.timer===null&&!timeBroadcast(row,wait,now)){dropBroadcast(row);row.stage='RECOVERY';return {state:'ATTEMPT_SPENT_DENY'};}
@@ -262,6 +271,12 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   },Math.ceil(due-now));}catch{row.open=true;return false;}
   return true;
  }
+ // The player began to load. Other videos of the page, as the previews beside it, do not count.
+ function loadHint(target){
+  if(disposed||!target||authority.observe(realm,route).value?.video!==target)return;
+  const nav=navigation.sample(authority.observeTarget(realm));
+  if(nav)nav.playerMoved=true;
+ }
  function modeHint(type,target){
   if(!disposed)hintBroadcast(type);
   if(!disposed&&target&&typeof target==='object'&&(type==='playing'||type==='canplay')){
@@ -346,6 +361,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    if(disposed)return {state:'STALE_GENERATION'};
    const observed=observeWithSnapshot();
    const navigationState=navigation.sample(lastSnapshot.target);
+   if(navigationState&&lastSnapshot.slate===true)navigationState.playerMoved=true;
    if(deferred&&deferred.nav!==navigationState)clearDeferred();
    checkDiscovery();
    const transition=modeTransition?.owner===active?modeTransition:null;
@@ -603,7 +619,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
      if(candidateAttempt.stage==='INITIAL')authority.consumeLocalInitial(candidateAttempt.cleanOwner);
     }
     const outcome=await dataChannel.request(operationId,candidateAttempt.identity,sourceId,candidateAttempt.stage==='INITIAL'&&dataChannel.connection()===candidateAttempt.connection?candidateAttempt.predecessor:undefined,candidateAttempt.transition?.binding.operationId,candidateAttempt.discovery&&(candidateAttempt.stage==="INITIAL"||candidateAttempt.discoveryChild),
-     candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom,candidateAttempt.waitedFrom),latest=observeWithSnapshot();
+     candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom,candidateAttempt.waitedFrom,leftover(navigationState)),latest=observeWithSnapshot();
        if(candidateAttempt.cleanFrom)candidateAttempt.inFlight=false;
     candidateAttempt.waiting=outcome.kind==='WAIT_DATA_BUDGET';candidateAttempt.hold=outcome.hold===true;
    candidateAttempt.finished=!candidateAttempt.waiting;
@@ -720,7 +736,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
     // Keep attempt intact. Losing the Port never recreates spent DATA.
     return true;
  }
- return Object.freeze({step,route,abandon,restarting,modeHint,checkClean,checkDiscovery,invalidateDiscovery,
+ return Object.freeze({step,route,abandon,restarting,modeHint,loadHint,checkClean,checkDiscovery,invalidateDiscovery,
     observation(candidate,channel){
      if(disposed||candidate!==active)return 'INVALID';
       if(modeTransition?.owner===candidate&&modeTransition.cued){return 'INVALID';}

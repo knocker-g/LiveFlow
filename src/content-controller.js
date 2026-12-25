@@ -247,6 +247,7 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
  for(const event of ['yt-navigate-start','yt-navigate-finish','yt-page-data-updated'])listen(realm,event,()=>{navigation.hint(event);sourceWake(event);});
  for(const type of ['loadeddata','canplay','playing','pause','seeking','seeked','ratechange','ended'])
    listen(document,type,event=>sourceWake(type,event));
+ listen(document,'loadstart',event=>{if(event?.isTrusted===true)reconciler?.loadHint(event.target);});
  // The browser may keep the page in memory and bring it back. Its connections do not come back, so they are lost like any
  // other. That is said before the page counts as visible again: a tab that lost its connection while hidden can go on.
  const sourceWakeOnline=()=>sourceWake('online');
