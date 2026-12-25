@@ -7,7 +7,7 @@ const FIELDS = Object.freeze([
     'browserVersion', 'osName', 'osVersion', 'screenDensityFloat',
     'screenHeightPoints', 'screenPixelDensity', 'screenWidthPoints'
 ]);
-const MAIN_ERRORS = Object.freeze(['SOURCE_NOT_READY', 'ABSENT_CONTEXT', 'INVALID_SOURCE', 'ACCESSOR_FORBIDDEN',
+const MAIN_ERRORS = Object.freeze(['SOURCE_NOT_READY', 'BROADCAST_WAITING', 'ABSENT_CONTEXT', 'INVALID_SOURCE', 'ACCESSOR_FORBIDDEN',
     'PROTOTYPE_EXHAUSTED', 'INVALID_CONTEXT', 'INVALID_CONTINUATION', 'INVALID_TARGET',
     'INVALID_MODE', 'INVALID_STRING', 'PRECHECK_LIMIT', 'EXTRACTION_EXCEPTION']);
 const ERRORS = Object.freeze({ MAIN: MAIN_ERRORS,

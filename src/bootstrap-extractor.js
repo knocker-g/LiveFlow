@@ -158,39 +158,47 @@ function extractBootstrap(nativeMode) {
         if (!c3) stop('ABSENT_CONTEXT');
         return { source: 'C3', context: c3 };
     }
+    // Is the video on air? Only positive facts say so. Every refusal has a word of its own, and only the words of a broadcast that is
+    // announced and has not ended, for this very video, may lead to a later look (see WAITING in bootstrap-coordinator.js).
     function sampleLivePlayer(root, watch, target) {
     function own(receiver, key) {
         const property = Object.getOwnPropertyDescriptor(receiver, key);
-        if (property && !Object.prototype.hasOwnProperty.call(property, 'value')) throw 'IS_MODE_MISSING';
+        if (property && !Object.prototype.hasOwnProperty.call(property, 'value')) throw 'IS_MODE_ACCESSOR';
         return property;
     }
-    function child(receiver, key) {
-        const value = own(receiver, key)?.value;
-        if (value === null || typeof value !== 'object' || Array.isArray(value)) throw 'IS_MODE_MISSING';
+    function child(receiver, key, missing) {
+        const property = own(receiver, key), value = property?.value;
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) throw property ? 'IS_MODE_INVALID' : missing;
         return value;
     }
-    function optional(receiver, key, expected) {
+    // true, false or absent. Nothing else is a fact.
+    function flag(receiver, key) {
         const property = own(receiver, key);
-        if (property && property.value !== expected) throw 'IS_MODE_MISSING';
-        return !!property;
+        if (property && property.value !== true && property.value !== false) throw 'IS_MODE_INVALID';
+        return property?.value;
     }
 
-    const internal = child(root, '__data');
-    const player = child(internal, 'playerData');
-    const details = child(player, 'videoDetails');
-    const microformat = child(player, 'microformat');
-    const format = child(microformat, 'playerMicroformatRenderer');
-    const broadcast = child(format, 'liveBroadcastDetails');
-    if (own(details, 'videoId')?.value !== target ||
-        own(details, 'isLive')?.value !== true ||
-        own(broadcast, 'isLiveNow')?.value !== true) throw 'IS_MODE_MISSING';
-    const upcoming = optional(details, 'isUpcoming', false);
-    const dvr = optional(details, 'isPostLiveDvr', false);
+    const internal = child(root, '__data', 'IS_MODE_PLAYER_MISSING');
+    const player = child(internal, 'playerData', 'IS_MODE_PLAYER_MISSING');
+    const details = child(player, 'videoDetails', 'IS_MODE_PLAYER_MISSING');
+    if (own(details, 'videoId')?.value !== target) throw 'IS_MODE_OTHER_VIDEO';
+    const live = flag(details, 'isLive'), upcoming = flag(details, 'isUpcoming'), dvr = flag(details, 'isPostLiveDvr');
     // It tells a stream (true) from an uploaded video (false), not whether something is on air. A premiere is an uploaded video that is
-    // on air: false is accepted here, only together with both positive facts above. Anything but a plain Boolean is still refused.
-    const content = own(details, 'isLiveContent');
-    if (content && content.value !== true && content.value !== false) throw 'IS_MODE_MISSING';
-    const liveContent = content?.value;
+    // on air: false is accepted here, only together with both positive facts below.
+    const liveContent = flag(details, 'isLiveContent');
+    if (dvr === true) throw 'IS_MODE_DVR';
+    const microformat = child(player, 'microformat', 'IS_MODE_BROADCAST_MISSING');
+    const format = child(microformat, 'playerMicroformatRenderer', 'IS_MODE_BROADCAST_MISSING');
+    const broadcast = child(format, 'liveBroadcastDetails', 'IS_MODE_BROADCAST_MISSING');
+    const now = flag(broadcast, 'isLiveNow');
+    if (live !== true || now !== true || upcoming === true) {
+        if (own(broadcast, 'endTimestamp')) throw 'IS_MODE_ENDED';
+        if (upcoming === true) throw live === true && now === true ? 'IS_MODE_UPCOMING_LIVE' : 'IS_MODE_UPCOMING';
+        if (live === true) throw 'IS_MODE_LIVE_ONLY';
+        if (now === true) throw 'IS_MODE_NOW_ONLY';
+        const start = own(broadcast, 'startTimestamp')?.value;
+        throw typeof start === 'string' && start ? 'IS_MODE_SCHEDULED' : 'IS_MODE_NOT_LIVE';
+    }
 
     // The existing root.data lookup can use the one permitted inherited
     // getter. Compare an own descriptor when available, without calling that
@@ -245,7 +253,7 @@ function extractBootstrap(nativeMode) {
         result.mode = replay ? 'replay' : 'live'; result.continuation = continuation; result.context = chosen.context;
         return result;
     } catch (code) {
-        const codes = [...["IS_FIRST_CONTINUATION_MISSING","IS_VIDEO_ENDPOINT_MISSING","IS_WATCH_ENDPOINT_MISSING","IS_VIDEO_ID_MISSING","IS_CONTENTS_MISSING","IS_WATCH_NEXT_MISSING","IS_CONVERSATION_BAR_MISSING","IS_CHAT_RENDERER_MISSING","IS_CONTINUATIONS_MISSING","IS_RELOAD_SEED_MISSING","IS_CONTINUATION_MISSING","IS_LOOKUP_NON_OBJECT","IS_CONTEXT_SELECTION_STATE","IS_YTCFG_NOT_OBJECT","IS_YTCFG_DATA_NOT_OBJECT","IS_WATCH_ROOT_ABSENT","IS_WATCH_ROOT_WRONG_DOCUMENT","IS_WATCH_ROOT_DISCONNECTED","IS_WATCH_DATA_MISSING","IS_MODE_MISSING","IS_DOCUMENT_CHANGED","IS_WATCH_ROOT_CHANGED","IS_WATCH_ROOT_OWNER_CHANGED","IS_WATCH_ROOT_DETACHED"], 'ABSENT_CONTEXT', 'INVALID_SOURCE', 'ACCESSOR_FORBIDDEN', 'PROTOTYPE_EXHAUSTED',
+        const codes = [...["IS_FIRST_CONTINUATION_MISSING","IS_VIDEO_ENDPOINT_MISSING","IS_WATCH_ENDPOINT_MISSING","IS_VIDEO_ID_MISSING","IS_CONTENTS_MISSING","IS_WATCH_NEXT_MISSING","IS_CONVERSATION_BAR_MISSING","IS_CHAT_RENDERER_MISSING","IS_CONTINUATIONS_MISSING","IS_RELOAD_SEED_MISSING","IS_CONTINUATION_MISSING","IS_LOOKUP_NON_OBJECT","IS_CONTEXT_SELECTION_STATE","IS_YTCFG_NOT_OBJECT","IS_YTCFG_DATA_NOT_OBJECT","IS_WATCH_ROOT_ABSENT","IS_WATCH_ROOT_WRONG_DOCUMENT","IS_WATCH_ROOT_DISCONNECTED","IS_WATCH_DATA_MISSING","IS_MODE_MISSING","IS_MODE_ACCESSOR","IS_MODE_INVALID","IS_MODE_PLAYER_MISSING","IS_MODE_BROADCAST_MISSING","IS_MODE_OTHER_VIDEO","IS_MODE_DVR","IS_MODE_ENDED","IS_MODE_NOT_LIVE","IS_MODE_UPCOMING","IS_MODE_UPCOMING_LIVE","IS_MODE_LIVE_ONLY","IS_MODE_NOW_ONLY","IS_MODE_SCHEDULED","IS_DOCUMENT_CHANGED","IS_WATCH_ROOT_CHANGED","IS_WATCH_ROOT_OWNER_CHANGED","IS_WATCH_ROOT_DETACHED"], 'ABSENT_CONTEXT', 'INVALID_SOURCE', 'ACCESSOR_FORBIDDEN', 'PROTOTYPE_EXHAUSTED',
             'INVALID_CONTEXT', 'INVALID_CONTINUATION', 'INVALID_TARGET', 'INVALID_MODE',
             'INVALID_STRING', 'PRECHECK_LIMIT', 'EXTRACTION_EXCEPTION'];
         const result = Object.create(null);

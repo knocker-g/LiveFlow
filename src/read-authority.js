@@ -636,6 +636,7 @@ function bindOwner(c,owner){const v=candidates.get(c);if(!v||v.owner)return fals
 function classifyEnvelope(result) {
     if (result.status==='OK') return {kind:'VALID_DATA',result};
     if (result.stage==='MAIN' && result.code==='SOURCE_NOT_READY') return {kind:'WAIT_SOURCE'};
+    if (result.stage==='MAIN' && result.code==='BROADCAST_WAITING') return {kind:'WAIT_BROADCAST'};
     if (result.code==='INJECTION_FAILED') return {kind:'TRANSPORT_UNKNOWN'};
     if (result.code==='INVALID_SOURCE') return {kind:'POLICY_DENIED',invalidSource:true};
     return {kind:'POLICY_DENIED'};
@@ -766,7 +767,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal,explain){
        // The browser closes the port of a page that it takes into memory before it delivers a last word there. A message of its own arrives.
        const binding=capture(),delay=waits.get(generation);
        if(binding)try{void Promise.resolve(api.runtime.sendMessage({kind:'D_PAGE_KEPT',generation,epoch:binding.epoch,binding:binding.id,...(delay===undefined?{}:{delay})})).catch(()=>{});}catch{}
-      }});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
+      }});},cancelData(operationId){if(!closed)try{port.postMessage({kind:'D_DATA_CANCEL',operationId});}catch{}},request(operationId,scope,sourceId,predecessorId,transitionFrom,discovery,postOwner,expectedAck,cleanFrom,waitedFrom){ if(closed||used.has(operationId)){return Promise.resolve({kind:closed?'TRANSPORT_UNKNOWN':'POLICY_DENIED'});}used.add(operationId);return new Promise(done=>{pending.set(operationId,{done,scope,predecessorId,expectedAck:expectedAck===true,discovery:discovery===true&&operationId===sourceId,postOwner:!!postOwner&&operationId===sourceId});try{port.postMessage({kind:'D_DATA',operationId,sourceId,targetId:scope.targetId,...(predecessorId===undefined?{}:{predecessorId}),...(transitionFrom===undefined?{}:{transitionFrom}),...(discovery===true?{discovery:true}:{}),...(postOwner?{postOwner}:{}),...(cleanFrom?{cleanFrom}:{}),...(waitedFrom?{waitedFrom}:{})});}catch{pending.delete(operationId);done({kind:'TRANSPORT_UNKNOWN'});}});}});
     channelControls.set(channel,{port,eligible,admissions,enrollments,bindings,waits,post(packet){if(closed)return false;try{port.postMessage(packet);return true;}catch{return false;}}});
     openSignal?.removeEventListener('abort',closeLocal);resolve(channel);return;
    }

@@ -25,6 +25,11 @@ test('a start that fails is told by a listed word alone', () => {
     log.start('IS_MODE_MISSING'); log.start('IS_MODE_MISSING'); log.start('LEDGER_DENIED');
     assert.deepEqual(lines, [['[LiveFlow]', 'START', 'IS_MODE_MISSING'], ['[LiveFlow]', 'START', 'LEDGER_DENIED']]);
 });
+test('what a waiting broadcast says is told once until it changes', () => {
+    const lines = [], log = create({ console: { info: (...parts) => lines.push(parts.slice(1).join(' ')) } });
+    for (const word of ['IS_MODE_UPCOMING', 'IS_MODE_UPCOMING', 'IS_MODE_LIVE_ONLY', 'IS_MODE_ENDED', 'a title', null]) log.waits(word);
+    assert.deepEqual(lines, ['WAIT IS_MODE_UPCOMING', 'WAIT IS_MODE_LIVE_ONLY']);
+});
 test('every word the page function, the coordinator and the Worker can end with is listed', () => {
     const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
     const words = new Set(read('bootstrap-coordinator.js').match(/"(?:IS_)?[A-Z]+(?:_[A-Z]+)+"/g).map(x => x.slice(1, -1)));
