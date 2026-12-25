@@ -275,3 +275,9 @@ test('the transport takes the two chat reads only, without credentials', async (
     await assert.rejects(v.config.transport(url, { ...good, body: { ...good.body, params: 'x' } }), /BODY_INVALID/);
     assert.deepEqual(v.requests, []);
 });
+test('a picture that may be left over is told to the Worker, and nothing is said otherwise', async () => {
+    const w = world(), page = w.page(1), channel = await A.connectDataChannel(page.api, page.document);
+    const ask = (n, leftover) => { void channel.request(op(n), { targetId: w.target }, op(n), undefined, undefined, undefined, undefined, undefined, undefined, undefined, leftover); return w.sent.filter(m => m.kind === 'D_DATA').at(-1); };
+    assert.equal(ask(1, true).leftover, true);
+    for (const [i, no] of [false, undefined, 'x'].entries()) assert.equal(Object.hasOwn(ask(2 + i, no), 'leftover'), false);
+});

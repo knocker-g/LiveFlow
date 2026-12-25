@@ -163,6 +163,8 @@ function extractBootstrap(nativeMode) {
     // runs and no slate over it (before the start there is none to run), no advertisement, and the title of this very video, with its address
     // where the player gives one. A picture that runs, a chat or the clock alone never counts. Only the document is read: nothing of the page
     // is called. null: not shown, or not certain.
+    // 'leftover' comes from the extension: the tab came from another video, and nothing has shown yet that its picture left the player.
+    // A player that gives no address cannot be told from that one then, so it is not certain. It only ever refuses.
     function shownOnAir(root, details, target) {
         try {
             const one = (from, selector) => { const found = from.querySelectorAll(selector); return found.length === 1 ? found[0] : null; };
@@ -173,7 +175,7 @@ function extractBootstrap(nativeMode) {
             for (const slate of player.querySelectorAll('.ytp-offline-slate')) if (slate.getClientRects().length !== 0) return null;
             if (video.paused !== false || video.ended !== false || video.seeking !== false || !(video.readyState >= 2) || !(video.currentTime > 0)) return null;
             const address = /[?&]v=([^&#]*)/.exec(link.getAttribute('href') ?? '');
-            if (words(link.textContent) !== title || address && address[1] !== target) return null;
+            if (words(link.textContent) !== title || (address ? address[1] !== target : nativeMode === 'leftover')) return null;
             return [player, video, link, title];
         } catch { return null; }
     }
@@ -252,7 +254,7 @@ function extractBootstrap(nativeMode) {
         const mode = lookup(renderer, 'isReplay', 2, false, false, 'CHAT_RENDERER');
         let livePlayer;
         if (!mode.present && nativeMode !== 'live' && nativeMode !== 'replay') {
-            if (nativeMode !== undefined) stop('IS_MODE_MISSING');
+            if (nativeMode !== undefined && nativeMode !== 'leftover') stop('IS_MODE_MISSING');
             livePlayer = sampleLivePlayer(root, watch, targetId);
         }
         const replay = mode.present ? mode.value : nativeMode === 'replay';

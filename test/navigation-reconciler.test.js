@@ -27,7 +27,7 @@ function fromHome(opened = null, answer = 'POLICY_DENIED') {
         authority, realm, navigation, notice: (_, key) => told.push([now, key]), wake() { wakes++; }, sourceOpportunity: () => changes, dataOpportunity: () => null,
         dataChannel: {
             route: { tabId: 1, frameId: 0, documentId: 'd' }, connection: () => connection, available: () => true, cancelData() {},
-            async request(operation, scope, source, ...rest) { asked.push({ operation, source, waitedFrom: rest[6], at: now }); during?.(); return { kind: typeof answer === 'function' ? answer(asked.length) : answer }; }
+            async request(operation, scope, source, ...rest) { asked.push({ operation, source, waitedFrom: rest[6], leftover: rest[7], at: now }); during?.(); return { kind: typeof answer === 'function' ? answer(asked.length) : answer }; }
         }
     });
     return {
@@ -259,4 +259,37 @@ test('another video ends the looks at the first one, and so does the end of the 
     const own = page.asked.slice(1); assert.ok(own.length > 1); assert.equal(own[0].waitedFrom, undefined); assert.notEqual(own[0].source, page.asked[0].source);
     page.reconciler.dispose(); const n = page.asked.length;
     assert.equal(page.timers.size, 0); await page.until(3600000); assert.equal(page.asked.length, n);
+});
+// The picture of the video before can still be in the player. The look is told so, until the player showed something of its own.
+async function moved(before = () => {}) {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    await page.step(); page.open('BBBBBBBBBBB'); page.hint('yt-navigate-finish'); page.hint('yt-page-data-updated'); before(page); await page.step(); await page.until(30000);
+    return page;
+}
+const last = page => page.asked.at(-1).leftover;
+test('a page that was opened directly, or from the home page, never doubts its picture', async () => {
+    const direct = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST'); await direct.step(); await direct.until(60000);
+    const home = fromHome(null, 'WAIT_BROADCAST'); home.open('AAAAAAAAAAA'); home.hint('yt-navigate-finish'); home.hint('yt-page-data-updated'); await home.step(); await home.until(60000);
+    for (const page of [direct, home]) { assert.ok(page.asked.length > 1); assert.ok(page.asked.every(row => row.leftover === false)); }
+});
+test('after another video the picture is in doubt, however long it takes, and no hint of the page or of another video changes that', async () => {
+    const page = await moved(), n = page.asked.length;
+    assert.equal(page.asked[0].leftover, false); assert.ok(n > 2); assert.ok(page.asked.slice(1).every(row => row.leftover === true));
+    for (const hint of ['yt-page-data-updated', 'loadeddata', 'playing', 'canplay', 'seeked']) page.reconciler.modeHint(hint, page.video);
+    page.reconciler.loadHint({}); page.reconciler.loadHint(null); page.reconciler.loadHint(undefined);
+    await page.until(3600000); assert.ok(page.asked.length > n); assert.equal(last(page), true); assert.equal(page.asked.length, 22, 'the same limit');
+});
+test('the slate, or a new load in the player, ends the doubt for this video alone', async () => {
+    for (const shown of [async page => { page.slate(true); await page.step(); page.slate(false); }, async page => page.reconciler.loadHint(page.video)]) {
+        const page = await moved(); assert.equal(last(page), true);
+        await shown(page); await page.until(120000); assert.equal(last(page), false);
+        page.open('AAAAAAAAAAA'); page.hint('yt-navigate-finish'); page.hint('yt-page-data-updated'); await page.step(); await page.until(150000);
+        assert.equal(last(page), true, 'the next video is in doubt again');
+    }
+});
+test('a load before the address changed says nothing about the next video', async () => {
+    const page = fromHome('AAAAAAAAAAA', 'WAIT_BROADCAST');
+    await page.step(); page.reconciler.loadHint(page.video); page.open('BBBBBBBBBBB'); page.hint('yt-navigate-finish'); page.hint('yt-page-data-updated'); await page.step(); await page.until(30000);
+    assert.equal(last(page), true);
+    page.reconciler.dispose(); page.reconciler.loadHint(page.video);
 });

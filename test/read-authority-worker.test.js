@@ -246,3 +246,11 @@ test('a later look needs that very answer: nothing else opens it', async () => {
     assert.equal((await look(w, pair, 3))[0], 0, 'the ordinary second request');
     assert.deepEqual(await look(w, pair, 4, 1), [1, 'BROADCAST_WAITING'], 'the right one still can');
 });
+test('the word of a picture that may be left over is true or absent, goes to the look, and opens nothing', async () => {
+    const w = world(), pair = w.port(DATA, w.sender(1)); w.answer = upcoming;
+    for (const leftover of [false, null, 'true', 1, {}]) assert.equal((await look(w, pair, 1, undefined, { leftover }))[0], 0, String(leftover));
+    assert.deepEqual(await look(w, pair, 1, undefined, { leftover: true }), [1, 'BROADCAST_WAITING']); assert.deepEqual(w.args, ['leftover']);
+    assert.deepEqual(await look(w, pair, 2, 1), [1, 'BROADCAST_WAITING']); assert.equal(w.args, undefined);
+    assert.equal((await look(w, pair, 3, 1, { leftover: true }))[0], 0, 'an answer is not followed twice');
+    assert.equal((await look(w, pair, 4, undefined, { leftover: true }))[0], 0, 'and it is no other way in');
+});
