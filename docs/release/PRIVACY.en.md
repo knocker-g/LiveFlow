@@ -19,8 +19,8 @@ Chat and image requests omit cookies, login credentials and the `Referer` header
 | What | Where | How to remove it |
 |---|---|---|
 | Settings | Storage of the extension | "Reset settings" brings back the defaults. Removing the extension deletes them |
-| Number and size of picture requests, as numbers per minute | The same | Removing the extension. A reset of the settings does not |
-| Records of the reads of the chat: order, result and waiting time, the number of the tab, the number the browser gives the page, and throwaway numbers and keys that match the records with each other | Database of the extension | Each start of the reads makes one set, and only the last two reads of a set are kept. The records of pages that ended properly go when you open YouTube after the next start of the browser and the browser confirms that they are gone. Removing the extension deletes all of them. A reset of the settings does not |
+| Number and size of picture requests, as numbers per minute, and the state of the rest after a picture request was refused | The same | Removing the extension. A reset of the settings does not |
+| Records of the reads of the chat: order, result and waiting time, the number of the tab, the number the browser gives the page, and throwaway numbers and keys that match the records with each other | Database of the extension | Each start of the reads makes one set, and only the last two reads of a set are kept. The records of pages that ended properly go when you open YouTube after the next start of the browser and the browser confirms that they are gone. Without that confirmation they stay. Removing the extension deletes all of them. A reset of the settings does not |
 | The video ID that is checked when the reads of a video start | The same | Normally it goes as soon as the check ends. "When a video ID stays" below lists when it does not |
 | A mark made at each start of the browser, a number without a meaning | Memory of the browser | Closing the browser |
 
@@ -33,10 +33,10 @@ When the reads of a video start, LiveFlow writes down the video ID to check whic
 | When it stays | When it goes |
 |---|---|
 | The chat was not ready. The stream or premiere had not started. The page was still changing over from the video before. No chat information was found | At the next check of the same video. Without a next one, together with the "Records of the reads of the chat" above |
-| A past stream stayed open while a connection inside the extension broke and was made again by itself | It stays also after the reads have started. It goes together with the "Records of the reads of the chat" |
+| The reads of a video that stayed open in the same page were handed over to a new connection inside the extension. This happens mainly with past streams, for example when you watch one to the end and play it again in the same page, or when a broken connection is made again by itself | It stays after the hand-over, whether the reads start or not. It goes together with the "Records of the reads of the chat" |
 | The check was cut off, for example because the browser or the tab closed | Not by itself, and the records of that page stay as well. Removing the extension deletes them |
 
-On a page with a read whose result could not be confirmed, a video ID that is still there stays together with the records of that page.
+When more than one case applies, the video ID stays until the last of them is gone. On a page with a read whose result could not be confirmed, a video ID that is still there stays together with the records of that page.
 
 ## What is not kept
 
