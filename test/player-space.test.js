@@ -11,7 +11,7 @@ const density = require('../src/opportunity-aware-density.js');
 // A layout that can be scaled from outside of the player, as the page or another program may do. `own` is what the boxes measure inside the
 // player; getBoundingClientRect gives what is seen on the screen. The renderer, the proof, the lanes and the collision rules are the real ones.
 const PLAYER = { width: 684, height: 384.75 }, VIDEO = { left: 40, top: 12, width: 604, height: 360 };
-function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, textWidth = 120 } = {}) {
+function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, textWidth = 120, rulerBox = { width: 1000, height: 1000 } } = {}) {
     const view = { scale, scaleY, left, top }, animations = [], timers = [];
     let now = 1000;
     class Node {
@@ -27,6 +27,7 @@ function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, t
         get scrollWidth() { return textWidth; }
         get own() {
             if (this.box) return this.box;
+            if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, ...rulerBox };
             const length = name => Number.parseFloat(this.style[name]) || 0;
             if (this.id === 'liveflow-danmaku-surface') return { left: length('left'), top: length('top'), width: length('width'), height: length('height') };
             const area = this.parentElement.own, run = animations.findLast(item => item.node === this);
@@ -73,16 +74,23 @@ const SCALES = [1, 0.9, 0.75, 0.533, 0.5];
 
 test('a rectangle of an unscaled player is used as it is, also with the noise of the arithmetic', () => {
     const rect = { left: 3, top: 4, width: 684.02, height: 384.75 }, seen = { left: 10, top: 20, width: 30, height: 40 };
-    for (const [width, height] of [[684, 384.75], [NaN, NaN], [0, 0], [undefined, undefined]]) {
-        const space = overlayCore.createPlayerSpace(rect, width, height);
+    for (const ruler of [{ width: 1000, height: 1000 }, { width: 1000.015, height: 999.99 }]) {
+        const space = overlayCore.createPlayerSpace(rect, ruler, 1000);
         assert.equal(space.toLocal(seen), seen); assert.deepEqual([space.x, space.y], [1, 1]);
     }
-    assert.equal(overlayCore.createPlayerSpace(null, 1, 1), null);
-    assert.equal(overlayCore.createPlayerSpace({ ...rect, left: NaN }, 684, 384), null);
+});
+
+test('a scale that cannot be measured is no scale of one: there is no answer', () => {
+    const rect = { left: 3, top: 4, width: 684, height: 384 }, ruler = { width: 1000, height: 1000 };
+    for (const bad of [null, undefined, { width: 0, height: 0 }, { width: 1000, height: 0 }, { width: NaN, height: 1000 }, {}])
+        assert.equal(overlayCore.createPlayerSpace(rect, bad, 1000), null);
+    assert.equal(overlayCore.createPlayerSpace(null, ruler, 1000), null);
+    assert.equal(overlayCore.createPlayerSpace({ ...rect, left: NaN }, ruler, 1000), null);
+    assert.equal(overlayCore.createPlayerSpace(rect, ruler, 0), null);
 });
 
 test('a rectangle of a scaled player is brought back once, each direction by its own scale', () => {
-    const space = overlayCore.createPlayerSpace({ left: 160, top: 56, width: 342, height: 96 }, 684, 384);
+    const space = overlayCore.createPlayerSpace({ left: 160, top: 56, width: 342, height: 96 }, { width: 500, height: 250 }, 1000);
     assert.deepEqual([space.x, space.y], [0.5, 0.25]);
     assert.deepEqual(space.toLocal({ left: 180, top: 66, width: 100, height: 20 }), { x: 200, y: 96, left: 200, top: 96, width: 200, height: 80, right: 400, bottom: 176 });
 });
@@ -138,7 +146,7 @@ test('subtitles keep their rows and their margin in the lengths of the player', 
     const region = shown => {
         const f = page({ scale: shown }), line = { isConnected: true, getBoundingClientRect: null };
         line.getBoundingClientRect = () => ({ left: 100 * shown, top: 56 + 300 * shown, width: 200 * shown, height: 40 * shown, x: 100 * shown, y: 56 + 300 * shown });
-        f.subtitles.push(line);
+        f.launch(); f.subtitles.push(line);
         return f.renderer.readSubtitleGeometry().exclusionRegions[0];
     };
     const whole = region(1), small = region(0.5);
@@ -146,10 +154,24 @@ test('subtitles keep their rows and their margin in the lengths of the player', 
     assert.equal(whole.height, 56);
 });
 
-test('padding and borders of the player are no scale, and an unreadable style is none either', () => {
-    const inner = box => ({ width: `${box.width - 24}px`, height: `${box.height - 6}px`, paddingLeft: '10px', paddingRight: '10px', borderLeftWidth: '2px', borderRightWidth: '2px', paddingTop: '6px' });
-    const edge = box => ({ width: `${box.width}px`, height: `${box.height}px`, boxSizing: 'border-box', paddingLeft: '10px', borderLeftWidth: '2px' });
-    const none = () => ({ width: 'auto', height: 'auto', paddingLeft: '10px' });
-    for (const styleOf of [inner, edge, none, () => ({}), () => null]) assert.equal(page({ styleOf }).launch().from, VIDEO.width);
-    near(page({ styleOf: inner, scale: 0.5 }).launch().from, VIDEO.width);
+test('the scale does not depend on what the styles of the player say', () => {
+    const seen = scale => box => ({ width: `${box.width * scale}px`, height: `${box.height * scale}px` });
+    for (const scale of [1, 0.533]) for (const styleOf of [() => ({}), () => null, () => ({ width: 'auto', height: 'auto' }), () => ({ width: '0px', height: '0px' }), seen(scale)]) {
+        const f = page({ scale, styleOf, left: 160 }), run = f.launch();
+        near(run.from, VIDEO.width); near(run.node.getBoundingClientRect().left, f.video.getBoundingClientRect().right);
+    }
+});
+
+test('nothing is drawn while the ruler cannot be read, and drawing goes on when it can', () => {
+    const rulerBox = { width: 0, height: 0 }, f = page({ scale: 0.533, rulerBox });
+    assert.equal(f.launch(), 'CANDIDATE_GEOMETRY_INVALID'); assert.equal(f.animations.length, 0);
+    Object.assign(rulerBox, { width: 1000, height: 1000 });
+    near(f.launch().from, VIDEO.width);
+});
+
+test('an overlay that lost its ruler is built again', () => {
+    const f = page({ scale: 0.533 }); f.launch();
+    const root = f.state.overlayRoot; root.children.find(node => node !== f.state.overlaySurface).remove();
+    assert.equal(f.launch(), 'CANDIDATE_GEOMETRY_INVALID');
+    near(f.launch().from, VIDEO.width); assert.notEqual(f.state.overlayRoot, root);
 });
