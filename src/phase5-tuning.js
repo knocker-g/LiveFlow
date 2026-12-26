@@ -30,8 +30,16 @@
         normalOverlapPolicy: overlap.C
     });
 
-    // The whole card of a Super Chat with a long text. It may be wider than the video: the text goes over it once, as that of any comment.
-    const SUPER_CHAT_MAXIMUM_WIDTH_PX = 2200;
+    // The whole card of a Super Chat with a text. It may be wider than the video: the text goes over it once, as that of any comment.
+    const SUPER_CHAT_MAXIMUM_WIDTH_PX = 5760;
+    // The highest speed of such a card at the normal rate, by the length of its text in sizes of its letters. Up to 40 it is that of any comment.
+    const SUPER_CHAT_MAXIMUM_SPEEDS = Object.freeze([[40, CURRENT.maximumSpeed], [80, 360], [120, 400], [160, 440], [Infinity, 480]].map(Object.freeze));
+
+    function superChatMaximumSpeed(textWidth, fontSize) {
+        if (![textWidth, fontSize].every(Number.isFinite) || textWidth < 0 || fontSize <= 0) return null;
+        // Boxes are measured in steps of 1/64 px and through the scale of the player. That noise does not make a text longer.
+        return SUPER_CHAT_MAXIMUM_SPEEDS.find(([length]) => textWidth / fontSize <= length + 0.001)[1];
+    }
 
     function applyLengthAwareVelocity(baseVelocity, measuredWidth, surfaceWidth, policy, maximumSpeed) {
         if (![baseVelocity, measuredWidth, surfaceWidth, maximumSpeed].every(Number.isFinite) || baseVelocity <= 0 || measuredWidth <= 0 || surfaceWidth <= 0 || maximumSpeed <= 0 || !policy) return null;
@@ -132,7 +140,7 @@
                 COLLISION_BLOCKED: high.collisionBlockedCount, NO_SAFE_LANE: high.noSafeLaneCount, OTHER: 0 }) });
     }
 
-    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
+    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.LiveFlowPhase5Tuning = api;
 })(typeof window !== 'undefined' ? window : globalThis);

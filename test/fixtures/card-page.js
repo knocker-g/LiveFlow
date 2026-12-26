@@ -29,9 +29,14 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         querySelectorAll() { return captions.lines; }
         get text() { return this.textContent ?? this.children.map(node => node.text).join(''); }
         get card() { return this.classList.contains('liveflow-danmaku-special'); }
+        // Set by itself, or taken from the parent as in a browser.
+        get fontSize() {
+            const own = this.style.fontSize || /font:([\d.]+px)/.exec(this.style.cssText ?? '')?.[1], value = Number.parseFloat(own);
+            return !own ? this.parentElement?.fontSize ?? 28 : own.endsWith('em') ? value * (this.parentElement?.fontSize ?? 28) : value;
+        }
         // The width that the text needs, without a limit from outside.
         get content() {
-            const size = Number.parseFloat(this.style.fontSize) || 28;
+            const size = this.fontSize;
             if (this.classList.contains('liveflow-danmaku-special-header')) return this.children.reduce((sum, node) => sum + node.content, 6 * (this.children.length - 1));
             if (this.classList.contains('liveflow-danmaku-special-body')) return this.children[0].content;
             return widthOf(this.text, size) + (this.classList.contains('liveflow-danmaku-amount') ? 10 : 0);
@@ -48,6 +53,7 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
             const length = name => Number.parseFloat(this.style[name]) || 0;
             if (this.id === 'liveflow-danmaku-surface') return { left: length('left'), top: length('top'), width: length('width'), height: length('height') };
+            if (this.classList.contains('liveflow-danmaku-message') && this.parentElement.parentElement?.card) return box({ left: 8, top: 34, width: this.content, height: 32 }, this);
             const area = this.parentElement.own, run = animations.findLast(item => item.node === this);
             return box({ left: area.left + (run ? run.from + (run.to - run.from) * Math.min(1, (now - run.at) / run.duration) : 0), top: area.top + length('top'),
                 width: this.outer, height: this.card ? 68 : 32 }, this);
@@ -69,7 +75,7 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         runtimeSettings: Object.freeze({ opacityPercent: 80, showUsernames: true, ...settings }), currentChatMode: mode,
         subtitleGeometryAdapter: { markDirty() {}, refresh: () => ({ geometry: { state: 'KNOWN_EMPTY' }, revision: 1 }) } };
     const renderer = createRenderer({ state, document: { createElement: tag => new Node(tag), createTextNode: text => Object.assign(new Node('#text'), { textContent: text }) },
-        window: { getComputedStyle: node => node === player ? { width: `${width}px`, height: `${height}px` } : { fontSize: node.style.fontSize || '28px', display: 'block', visibility: 'visible', opacity: '1' },
+        window: { getComputedStyle: node => node === player ? { width: `${width}px`, height: `${height}px` } : { fontSize: `${node.fontSize}px`, display: 'block', visibility: 'visible', opacity: '1' },
             LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density },
         performance: { now: () => now }, overlayCore, schedulerFoundations, geometryCore, phase5Tuning: tuning.CURRENT, PHASE3_UNTUNED_RUNTIME: { subtitleMargin: 8 },
         isEffectiveDisplayActive: () => true, getCurrentMainMedia: () => ({ player, video }), ensureSubtitleGeometryObservers() {}, disconnectSubtitleGeometryObservers() {},

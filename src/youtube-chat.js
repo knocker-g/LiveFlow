@@ -704,6 +704,9 @@
                 }
             }
             if (hasBody) body.appendChild(content);
+            // Beside a text the amount is the smaller one.
+            if (card && hasBody && normalized.messageType === 'superChat') for (const node of header.childNodes)
+                if (node.className === 'liveflow-danmaku-amount') node.style.fontSize = '0.8em';
             if (!hasBody && (!card || !normalized.purchaseAmountText?.trim())) return null;
             if (card) {
                 if (header.childNodes.length) node.appendChild(header);
@@ -713,7 +716,7 @@
             return node;
         }
 
-        function applySpecialFit(node, surfaceWidth, measureCard) {
+        function applySpecialFit(node, surfaceWidth, measure) {
             if (!node?.classList?.contains('liveflow-danmaku-special')) return { result: 'FIT' };
             const header = node.querySelector('.liveflow-danmaku-special-header');
             const body = node.querySelector('.liveflow-danmaku-special-body');
@@ -721,36 +724,50 @@
             if ((!header && !body) || !Number.isFinite(surfaceWidth) || surfaceWidth <= 0) return null;
             const maximumWidth = Math.min(surfaceWidth * phase5Tuning.specialMaximumWidthFraction, phase5Tuning.specialMaximumWidthPx);
             node.style.maxWidth = 'none';
+            if (node.dataset.messageType === 'superChat' && message) return fitSuperChatText({ node, header, body, message, maximumWidth, measure });
             if (message) message.style.fontSize = '';
             const baseBodyFontSize = Number.parseFloat(window.getComputedStyle(message || body || header).fontSize);
-            const computeFit = () => schedulerFoundations.computeSpecialSingleLineFit({
+            const fit = schedulerFoundations.computeSpecialSingleLineFit({
                 headerNaturalWidth: header?.scrollWidth ?? 0,
                 bodyNaturalWidth: body?.scrollWidth ?? 0,
                 maximumWidth,
                 baseBodyFontSize,
                 minimumBodyFontSize: Math.min(baseBodyFontSize, phase5Tuning.specialMinimumBodyFontSize)
             });
-            const fit = computeFit();
-            if (fit?.result === 'UNREPRESENTABLE_SPECIAL' && node.dataset.messageType === 'superChat' && message)
-                return fitLongSuperChat({ node, header, body, message, maximumWidth, computeFit, measureCard }) || fit;
             if (!fit || fit.result === 'UNREPRESENTABLE_SPECIAL') return fit;
             node.style.maxWidth = `${maximumWidth}px`;
             if (fit.result === 'SCALED' && message) message.style.fontSize = `${fit.bodyFontSize}px`;
             return fit;
         }
 
-        // A Super Chat that found no place because of its text. The letters become smaller down to the same limit; what is still longer goes
-        // over the video in a longer card. Its box has no other limit, so the box that is measured holds the whole text.
-        function fitLongSuperChat({ node, header, body, message, maximumWidth, computeFit, measureCard }) {
+        // A Super Chat with a text has the letters of any other comment and goes over the video in one card, which may be longer than the video.
+        // Its box has no other limit, so the box that is measured holds the whole text. The length of the text gives its highest speed.
+        function fitSuperChatText({ node, header, body, message, maximumWidth, measure }) {
             // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
             if (header) header.style.alignSelf = 'flex-start';
-            const fit = computeFit();
-            if (!fit) return null;
-            message.style.fontSize = `${fit.bodyFontSize}px`;
-            const card = measureCard();
-            if (!schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth: body.scrollWidth, maximumWidth,
-                cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX })) return null;
-            return fit.result === 'UNREPRESENTABLE_SPECIAL' ? Object.freeze({ ...fit, result: 'WIDE' }) : fit;
+            const bodyFontSize = Number.parseFloat(window.getComputedStyle(message).fontSize), card = measure(node), bodyNaturalWidth = body.scrollWidth;
+            // The box of the words alone: without the edges of the card and never as wide as a longer header.
+            const maximumSpeed = window.LiveFlowPhase5Tuning.superChatMaximumSpeed(measure(message)?.width, bodyFontSize);
+            const accepted = maximumSpeed !== null && schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth, maximumWidth,
+                cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX });
+            return Object.freeze(accepted ? { result: bodyNaturalWidth <= maximumWidth ? 'FIT' : 'WIDE', bodyFontSize, scale: 1, maximumSpeed }
+                : { result: 'UNREPRESENTABLE_SPECIAL', bodyFontSize, scale: 1 });
+        }
+
+        // The speed for the place that is looked for and for the launch. A card may have its own highest speed; the rate of a replay counts once.
+        function speedOf(width, surfaceWidth, video, specialFit) {
+            const replay = state.currentChatMode === 'replay', playbackRate = replay ? video.playbackRate : 1;
+            const duration = overlayCore.calculateCompensatedDanmakuDuration(surfaceWidth, width);
+            const factor = replay ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
+            const maximumSpeed = (specialFit.maximumSpeed ?? phase5Tuning.maximumSpeed) * playbackRate;
+            const baseSpeed = overlayCore.calculateDanmakuSpeed({
+                overlayWidth: surfaceWidth,
+                commentWidth: width,
+                targetDurationMs: duration && factor ? duration * factor : null,
+                minSpeed: phase5Tuning.minimumSpeed * playbackRate,
+                maxSpeed: maximumSpeed
+            });
+            return window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseSpeed, width, surfaceWidth, phase5Tuning.lengthVelocity, maximumSpeed);
         }
 
         // Comments that hold a place on the surface, as the launch counts them.
@@ -777,7 +794,7 @@
                 planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true));
             if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             state.overlaySurface.appendChild(probe);
-            const specialFit = applySpecialFit(probe, surface.width, () => space.toLocal(probe.getBoundingClientRect()));
+            const specialFit = applySpecialFit(probe, surface.width, node => space.toLocal(node.getBoundingClientRect()));
             if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
                 probe.remove();
                 return { unrepresentableSpecial: true };
@@ -793,18 +810,7 @@
             const height = measured.height;
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const laneCount = overlayCore.calculateLaneCount(surface.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
-            const playbackRate = state.currentChatMode === 'replay' ? media.video.playbackRate : 1;
-            const baseDuration = overlayCore.calculateCompensatedDanmakuDuration(surface.width, width);
-            const factor = state.currentChatMode === 'replay' ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
-            const baseVelocity = overlayCore.calculateDanmakuSpeed({
-                overlayWidth: surface.width,
-                commentWidth: width,
-                targetDurationMs: baseDuration && factor ? baseDuration * factor : null,
-                minSpeed: phase5Tuning.minimumSpeed * playbackRate,
-                maxSpeed: phase5Tuning.maximumSpeed * playbackRate
-            });
-            const velocity = window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseVelocity, width, surface.width,
-                phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
+            const velocity = speedOf(width, surface.width, media.video, specialFit);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
             const activeComments = snapshotActiveGeometry(surfaceBounds, space);
@@ -939,7 +945,7 @@
             }
             const special = normalized.messageType === 'superChat' || normalized.messageType === 'superSticker';
             state.overlaySurface.appendChild(node);
-            const specialFit = applySpecialFit(node, surfaceRect.width, () => space.toLocal(node.getBoundingClientRect()));
+            const specialFit = applySpecialFit(node, surfaceRect.width, node => space.toLocal(node.getBoundingClientRect()));
             if (!specialFit || specialFit.result === 'UNREPRESENTABLE_SPECIAL') {
                 node.remove();
                 return { status: 'drop' };
@@ -949,19 +955,7 @@
             if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
-            const baseDurationMs = overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth);
-            const playbackRate = state.currentChatMode === 'replay' ? video.playbackRate : 1;
-            const replayFactor = state.currentChatMode === 'replay' ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
-            const targetDurationMs = baseDurationMs && replayFactor ? baseDurationMs * replayFactor : null;
-            const baseSpeed = overlayCore.calculateDanmakuSpeed({
-                overlayWidth: surfaceRect.width,
-                commentWidth,
-                targetDurationMs,
-                minSpeed: phase5Tuning.minimumSpeed * playbackRate,
-                maxSpeed: phase5Tuning.maximumSpeed * playbackRate
-            });
-            const speed = window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseSpeed, commentWidth, surfaceRect.width,
-                phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
+            const speed = speedOf(commentWidth, surfaceRect.width, video, specialFit);
             const commitAt = performance.now();
             const currentBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
             const commitRectangle = { ...launchProof?.rectangle, snapshotAt: commitAt / 1000, occlusionHistoryKnown: true };

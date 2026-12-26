@@ -382,7 +382,7 @@
             bodyFontSize: baseBodyFontSize * requestedScale, scale: requestedScale });
     }
 
-    // Whether a Super Chat that the fit above refuses may go over the video as one longer card. The sizes are read from the card as it is drawn.
+    // Whether a Super Chat with a text may go over the video as one card, however long. The sizes are read from the card as it is drawn.
     function acceptWideCard({ headerNaturalWidth, bodyNaturalWidth, maximumWidth, cardWidth, cardHeight, maximumCardWidth } = {}) {
         return [headerNaturalWidth, bodyNaturalWidth, maximumWidth, cardWidth, cardHeight, maximumCardWidth].every(Number.isFinite) &&
             headerNaturalWidth >= 0 && headerNaturalWidth <= maximumWidth && bodyNaturalWidth > 0 && cardHeight > 0 &&
