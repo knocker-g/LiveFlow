@@ -1,0 +1,93 @@
+'use strict';
+// A page whose boxes are as wide as their text. The renderer, the fit of a card, the proof, the lanes and the collision rules are the real ones.
+// The width of a letter is a part of the font size: 1 for a full-width letter, 0.56 for a Latin one or a digit, 1.37 for an emoji. These
+// are the averages of a bold Japanese font and of an emoji font for Windows. They are no measurement of a browser.
+const { createRenderer } = require('../../src/youtube-chat.js');
+const overlayCore = require('../../src/overlay-core.js'), schedulerFoundations = require('../../src/scheduler-foundations.js');
+const geometryCore = require('../../src/geometry-adapter.js'), tuning = require('../../src/phase5-tuning.js');
+const overlap = require('../../src/normal-overlap-policy.js'), density = require('../../src/opportunity-aware-density.js');
+
+const letter = text => /\p{Extended_Pictographic}/u.test(text) ? 1.37 : /^[\u0000-\u00ff]/.test(text) ? 0.56 : 1;
+const widthOf = (text, fontSize = 28) => overlayCore.segmentGraphemes(text).reduce((sum, part) => sum + letter(part), 0) * fontSize;
+const TEXTS = { japanese: '配信いつもありがとう', latin: 'Thanks for the show ', emoji: '😀', mixed: '応援してます GG 10😀' };
+const textOf = (kind, count) => { const parts = overlayCore.segmentGraphemes(TEXTS[kind]); return Array.from({ length: count }, (_, i) => parts[i % parts.length]).join(''); };
+const superChat = (text, more = {}) => ({ id: 'id', messageType: 'superChat', message: text, authorRole: 'guest', authorName: 'fixture', purchaseAmountText: '¥1,000',
+    messageRuns: [{ type: 'text', text }], colors: { bodyBackgroundColor: 0xFFE62117, headerBackgroundColor: 0xFFD00000 }, ...more });
+
+function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode = 'live', rate = 1, settings = {}, box = value => value } = {}) {
+    let now = 1000;
+    const animations = [], captions = { on: false, lines: [] };
+    class Node {
+        constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.dataset = {}; this.parentElement = null; this.className = '';
+            this.classList = { contains: name => this.className.split(' ').includes(name), add: name => { this.className += ` ${name}`; } }; }
+        get childNodes() { return this.children; }
+        get isConnected() { return this === player || Boolean(this.parentElement?.isConnected); }
+        appendChild(node) { node.parentElement = this; this.children.push(node); return node; }
+        remove() { const all = this.parentElement?.children; if (all) all.splice(all.indexOf(this), 1); this.parentElement = null; }
+        querySelector(name) { if (name.startsWith('.ytp-')) return captions.on ? this : null;
+            return this.children.find(node => node.classList.contains(name.slice(1))) || this.children.map(node => node.querySelector(name)).find(Boolean) || null; }
+        querySelectorAll() { return captions.lines; }
+        get text() { return this.textContent ?? this.children.map(node => node.text).join(''); }
+        get card() { return this.classList.contains('liveflow-danmaku-special'); }
+        // The width that the text needs, without a limit from outside.
+        get content() {
+            const size = Number.parseFloat(this.style.fontSize) || 28;
+            if (this.classList.contains('liveflow-danmaku-special-header')) return this.children.reduce((sum, node) => sum + node.content, 6 * (this.children.length - 1));
+            if (this.classList.contains('liveflow-danmaku-special-body')) return this.children[0].content;
+            return widthOf(this.text, size) + (this.classList.contains('liveflow-danmaku-amount') ? 10 : 0);
+        }
+        get outer() {
+            if (!this.card) return this.content;
+            const limit = this.style.maxWidth && this.style.maxWidth !== 'none' ? Number.parseFloat(this.style.maxWidth) : Infinity;
+            return Math.min(limit, Math.max(180, 16 + Math.max(...this.children.map(node => node.content))));
+        }
+        // As in a browser: a whole number, and never less than the box itself. Header and body are stretched to the card unless they say otherwise.
+        get scrollWidth() { return Math.round(Math.max(this.content, this.parentElement.card && this.style.alignSelf !== 'flex-start' ? this.parentElement.outer - 16 : 0)); }
+        get own() {
+            if (this === player || this === video) return { left: 0, top: 0, width, height };
+            if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
+            const length = name => Number.parseFloat(this.style[name]) || 0;
+            if (this.id === 'liveflow-danmaku-surface') return { left: length('left'), top: length('top'), width: length('width'), height: length('height') };
+            const area = this.parentElement.own, run = animations.findLast(item => item.node === this);
+            return box({ left: area.left + (run ? run.from + (run.to - run.from) * Math.min(1, (now - run.at) / run.duration) : 0), top: area.top + length('top'),
+                width: this.outer, height: this.card ? 68 : 32 }, this);
+        }
+        getBoundingClientRect() {
+            const own = this.own, x = 24 + own.left * scale, y = 56 + own.top * scaleY;
+            return { x, y, left: x, top: y, width: own.width * scale, height: own.height * scaleY, right: x + own.width * scale, bottom: y + own.height * scaleY };
+        }
+        animate(frames, { duration }) {
+            const [from, to] = frames.map(frame => Number.parseFloat(frame.transform.slice(11)));
+            const run = { node: this, from, to, duration, at: now }; animations.push(run);
+            return { finished: new Promise(done => { run.finish = done; }), cancel() {} };
+        }
+    }
+    const player = new Node('player'), video = new Node('video');
+    player.appendChild(video);
+    Object.assign(video, { paused: false, ended: false, readyState: 4, playbackRate: rate });
+    const state = { overlayRoot: null, overlaySurface: null, laneStates: [], activeDanmaku: new Map(), rendererGeneration: 0, phase3Runtime: null, phase3RuntimeVideo: video,
+        runtimeSettings: Object.freeze({ opacityPercent: 80, showUsernames: true, ...settings }), currentChatMode: mode,
+        subtitleGeometryAdapter: { markDirty() {}, refresh: () => ({ geometry: { state: 'KNOWN_EMPTY' }, revision: 1 }) } };
+    const renderer = createRenderer({ state, document: { createElement: tag => new Node(tag), createTextNode: text => Object.assign(new Node('#text'), { textContent: text }) },
+        window: { getComputedStyle: node => node === player ? { width: `${width}px`, height: `${height}px` } : { fontSize: node.style.fontSize || '28px', display: 'block', visibility: 'visible', opacity: '1' },
+            LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density },
+        performance: { now: () => now }, overlayCore, schedulerFoundations, geometryCore, phase5Tuning: tuning.CURRENT, PHASE3_UNTUNED_RUNTIME: { subtitleMargin: 8 },
+        isEffectiveDisplayActive: () => true, getCurrentMainMedia: () => ({ player, video }), ensureSubtitleGeometryObservers() {}, disconnectSubtitleGeometryObservers() {},
+        logInfo() {}, publishReplaySchedulerDiagnostic() {}, scheduleSurface() {} });
+    function propose(message, level = 'NORMAL') {
+        const entry = { id: message.id, footprint: {}, payload: { message } };
+        return renderer.getCandidateProof(entry, { exclusionRegions: renderer.readSubtitleGeometry?.()?.exclusionRegions ?? [] }, schedulerFoundations.getDensityVisualPolicy(level));
+    }
+    // The first place that the rules of the Scheduler allow, then the real launch.
+    function launch(message, level = 'NORMAL') {
+        const proof = propose(message, level);
+        if (!proof.candidates) return { refused: proof.unrepresentableSpecial ? 'UNREPRESENTABLE_SPECIAL' : proof.blockedReason };
+        const allowance = tuning.CURRENT.collisionAllowances[schedulerFoundations.getDensityVisualPolicy(level).collisionAllowanceClass];
+        const place = proof.candidates.find(item => overlap.prove(item.rectangle, proof.activeComments, allowance, tuning.CURRENT.normalOverlapPolicy, false).safe);
+        if (!place) return { refused: 'COLLISION' };
+        const result = renderer.renderDanmaku(message, state.rendererGeneration, video, { ...place, density: level, geometryRevision: 1 }, state.runtimeSettings);
+        return result.status === 'rendered' ? { ...animations.at(-1), place } : { refused: result.status };
+    }
+    return { state, player, video, animations, captions, propose, launch, renderer, now: () => now, after: ms => { now += ms; } };
+}
+module.exports = { cardPage, superChat, textOf, widthOf };

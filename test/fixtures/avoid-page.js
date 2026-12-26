@@ -49,7 +49,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
         focus() { if (this.disabled) return; const old = document.activeElement; document.activeElement = this; if (old !== this) { old?.on?.filter(x => x.type === 'blur').forEach(x => x.run({ type: 'blur' })); this.on.filter(x => x.type === 'focus').forEach(x => x.run({ type: 'focus' })); } }
         setPointerCapture(id) { this.captured.add(id); }
         releasePointerCapture(id) { if (!this.captured.delete(id)) throw Error('NotFoundError'); if (this.isConnected) dispatch(this, { type: 'lostpointercapture', pointerId: id }); }
-        get scrollWidth() { return textWidth; }
+        get scrollWidth() { return typeof textWidth === 'function' ? textWidth(this) : textWidth; }
         get offsetWidth() { return Math.round(this.own.width); }
         get offsetHeight() { return Math.round(this.own.height); }
         get own() {
@@ -57,7 +57,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
             const px = name => Number.parseFloat(this.style[name]) || 0, up = this.parentElement?.tagName === '#SHADOW' ? this.parentElement.parentElement : this.parentElement;
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
             if (['stage', 'liveflow-overlay-root'].includes(this.id || this.className) || this.style.cssText?.includes('inset:0')) return { left: 0, top: 0, width: player.box.width, height: player.box.height };
-            if (this.className.includes('liveflow-danmaku')) { const run = this.run, area = up.own; return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + px('top'), width: textWidth, height: 32 }; }
+            if (this.className.includes('liveflow-danmaku')) { const run = this.run, area = up.own; return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + px('top'), width: this.scrollWidth, height: typeof textWidth === 'function' && this.className.includes('special') ? 68 : 32 }; }
             return { left: px('left'), top: px('top'), width: px('width'), height: px('height') };
         }
         getBoundingClientRect() {

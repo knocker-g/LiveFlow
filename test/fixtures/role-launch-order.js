@@ -38,7 +38,7 @@ function makeComments({ rate, seconds, every = 2000, seed = 1, shares = { owner:
 }
 
 function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'live', surface = { width: 1280, height: 720 },
-    showRole = true, showColors = true, launchFails = () => false } = {}) {
+    showRole = true, showColors = true, launchFails = () => false, tail = 12000 } = {}) {
     const load = name => require(path.join(sources, name));
     const foundations = load('scheduler-foundations.js'), pending = load('pending-selection.js'), core = load('overlay-core.js');
     const geometry = load('geometry-adapter.js'), tuningCore = load('phase5-tuning.js'), opportunity = load('opportunity-aware-density.js');
@@ -47,6 +47,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
     const video = { x: 0, y: 0, ...surface }, lanePitch = tuning.lineHeight + tuning.laneGap;
     const laneCount = core.calculateLaneCount(surface.height, tuning.lineHeight, tuning.laneGap);
     let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, colorAhead = false, refused = 0;
+    const waitingIds = new Set(), noPlace = new Set(), lost = new Map(), completed = new Set();
     const active = [], launches = [], events = [], facts = [], densities = {}, choices = { paid: 0, single: 0, several: 0, mixed: 0, paidSeveral: 0, paidComparable: 0, paidHigherSecond: 0 };
     const binding = { target: 'fixture', timeline: 'fixed', generation: 1 };
     const adapter = geometry.createSubtitleGeometryAdapter({ authority: geometry.createGeometryAuthority({ epsilon: 1 }),
@@ -68,14 +69,28 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             return chosen;
         } };
     };
+    // Who left the queue without a launch in this step, and why.
+    const news = [];
+    function settle() {
+        if (!news.length) return;
+        const left = new Set(runtime.queue.snapshot().map(item => item.id));
+        for (const id of waitingIds) if (!left.has(id)) {
+            waitingIds.delete(id);
+            if (!launches.some(l => l.id === id)) lost.set(id, noPlace.has(id) ? 'structural' : news.includes('overflow') ? 'overflow' : news.includes('expired') && now - enqueued.get(id) > maxAge ? 'expired' : 'saturation');
+        }
+        news.length = 0;
+    }
+    const enqueued = new Map(), maxAge = live ? core.DANMAKU_LIVE_MAX_WAIT_MS : core.DANMAKU_TARGET_DURATION_MS;
     let runtime;
     try {
         runtime = createSchedulerRuntime({ clock: () => now, generation: () => 1,
             scheduleOneShot(callback, delay) { timer = { callback, due: now + Math.max(0, Math.ceil(delay)) }; return timer; },
             cancelOneShot(value) { if (timer === value) timer = null; },
-            sourceActivityBinding: () => binding, sourceActivityTime: () => now, geometryAdapter: adapter, observe: event => events.push(event),
+            sourceActivityBinding: () => binding, sourceActivityTime: () => now, geometryAdapter: adapter, observe: event => { events.push(event); if (DROPS[event.type]) news.push(DROPS[event.type]); },
             candidateProof(item, state, policy) {
                 evaluations++;
+                // No width: a card that the fit refuses.
+                if (item.payload.width === null) { noPlace.add(item.payload.id); return { unrepresentableSpecial: true }; }
                 const { special, width, velocity, id } = item.payload, height = special ? 68 : tuning.lineHeight;
                 const activeLimit = core.calculateActiveLimit(core.countUsableLanes({ top: 0, laneCount, lanePitch, rowHeight: special ? lanePitch : height }));
                 if (live && active.length >= activeLimit) return { blockedReason: 'ACTIVE_LIMIT' };
@@ -109,12 +124,12 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
                 sourceActivity: { bandThresholdsPerSecond: [1, 2, 4], promotionResidence: 2, releaseDwell: 2 },
                 collisionAllowances: tuning.collisionAllowances, normalOverlapPolicy: tuning.normalOverlapPolicy } });
     } finally { pending.createSpecialPreferencePolicy = makePolicy; }
-    const pacer = core.createArrivalPacer(), due = new Map(), end = (comments.at(-1)?.at ?? 0) + 12000;
+    const pacer = core.createArrivalPacer(), due = new Map(), end = (comments.at(-1)?.at ?? 0) + tail;
     let index = 0;
     for (now = 0; now <= end; now += 10) {
         for (let i = active.length - 1; i >= 0; i--) {
             active[i].x = active[i].startX - active[i].velocity * (now - active[i].startAt) / 1000;
-            if (active[i].x + active[i].width <= 0) active.splice(i, 1);
+            if (active[i].x + active[i].width <= 0) { completed.add(active[i].id); active.splice(i, 1); }
         }
         const answer = [];
         while (index < comments.length && comments[index].at <= now) answer.push(comments[index++]);
@@ -125,20 +140,22 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             let slot = 0;
             for (const comment of answer) {
                 const releaseAt = live && !comment.special ? times[slot++] : undefined;
-                const velocity = tuningCore.applyLengthAwareVelocity(core.calculateDanmakuSpeed({ overlayWidth: surface.width, commentWidth: comment.width,
+                const velocity = comment.width === null ? null : tuningCore.applyLengthAwareVelocity(core.calculateDanmakuSpeed({ overlayWidth: surface.width, commentWidth: comment.width,
                     targetDurationMs: core.calculateCompensatedDanmakuDuration(surface.width, comment.width), minSpeed: tuning.minimumSpeed, maxSpeed: tuning.maximumSpeed }),
                     comment.width, surface.width, tuning.lengthVelocity, tuning.maximumSpeed);
-                due.set(comment.id, releaseAt ?? now);
+                due.set(comment.id, releaseAt ?? now); enqueued.set(comment.id, now); waitingIds.add(comment.id);
                 runtime.enqueue({ id: comment.id, special: comment.special, sticker: comment.sticker, color: comment.color, width: comment.width, velocity,
                     message: { authorRole: showRole ? comment.role : 'guest', colors: showColors ? colorsOf(comment.color) : {} } }, { id: comment.id, enqueuedAt: now, releaseAt, footprint: {},
                     rendererType: comment.sticker ? 'liveChatPaidStickerRenderer' : comment.special ? 'liveChatPaidMessageRenderer' : 'liveChatTextMessageRenderer' });
                 facts.push({ mediaTimeMs: now, displayable: true, temporalClass: 'CURRENT_WINDOW' });
+                settle();
             }
         }
         if (now % 200 === 0) runtime.observeSourceActivity({ eventBinding: binding, mediaTimeMs: now, windowStartMs: Math.max(0, now - 10000), windowEndMs: now, facts: facts.splice(0) });
         if (timer && timer.due <= now) {
             const { callback } = timer, before = launches.length; timer = null; evaluations = 0; ahead = false; colorAhead = false;
             callback();
+            settle();
             most = Math.max(most, evaluations);
             if (launches.length - before > 1) throw new Error('more than one launch at one opportunity');
             densities[runtime.status().density] = (densities[runtime.status().density] || 0) + 1;
@@ -158,8 +175,10 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
     // Super Chats by color, and the paid comments that are never compared.
     const colors = Object.fromEntries([...COLORS.map(([name], index) => [name, summary(comments.filter(c => c.special && !c.sticker && c.color === index))]),
         ['other', summary(comments.filter(c => c.special && (c.sticker || c.color === null)))]]);
-    return { launches, colorAhead: launches.filter(l => l.colorAhead).length, drops, groups, colors, densities, choices, refused, waiting: left.size, mostEvaluations: most,
+    // `lost` has a reason for each comment without a launch, `completed` those whose end has left the picture.
+    return { lost, completed, due, left, launches, colorAhead: launches.filter(l => l.colorAhead).length, drops, groups, colors, densities, choices, refused, waiting: left.size, mostEvaluations: most,
         ahead: launches.filter(l => l.ahead).length, order: launches.map(l => ({ ...byId.get(l.id), launchedAt: l.at, ahead: l.ahead, colorAhead: l.colorAhead })),
         unaccounted: comments.length - launches.length - left.size - Object.values(drops).reduce((a, b) => a + b, 0) };
 }
+const DROPS = { STALE_PRUNED: 'expired', CAPACITY_DROPPED: 'saturation', EMERGENCY_PENDING_DROPPED: 'overflow', STRUCTURAL_DROPPED: 'structural' };
 module.exports = { ROLES, COLORS, colorsOf, makeComments, run };

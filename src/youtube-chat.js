@@ -713,7 +713,7 @@
             return node;
         }
 
-        function applySpecialFit(node, surfaceWidth) {
+        function applySpecialFit(node, surfaceWidth, measureCard) {
             if (!node?.classList?.contains('liveflow-danmaku-special')) return { result: 'FIT' };
             const header = node.querySelector('.liveflow-danmaku-special-header');
             const body = node.querySelector('.liveflow-danmaku-special-body');
@@ -723,17 +723,34 @@
             node.style.maxWidth = 'none';
             if (message) message.style.fontSize = '';
             const baseBodyFontSize = Number.parseFloat(window.getComputedStyle(message || body || header).fontSize);
-            const fit = schedulerFoundations.computeSpecialSingleLineFit({
+            const computeFit = () => schedulerFoundations.computeSpecialSingleLineFit({
                 headerNaturalWidth: header?.scrollWidth ?? 0,
                 bodyNaturalWidth: body?.scrollWidth ?? 0,
                 maximumWidth,
                 baseBodyFontSize,
                 minimumBodyFontSize: Math.min(baseBodyFontSize, phase5Tuning.specialMinimumBodyFontSize)
             });
+            const fit = computeFit();
+            if (fit?.result === 'UNREPRESENTABLE_SPECIAL' && node.dataset.messageType === 'superChat' && message)
+                return fitLongSuperChat({ node, header, body, message, maximumWidth, computeFit, measureCard }) || fit;
             if (!fit || fit.result === 'UNREPRESENTABLE_SPECIAL') return fit;
             node.style.maxWidth = `${maximumWidth}px`;
             if (fit.result === 'SCALED' && message) message.style.fontSize = `${fit.bodyFontSize}px`;
             return fit;
+        }
+
+        // A Super Chat that found no place because of its text. The letters become smaller down to the same limit; what is still longer goes
+        // over the video in a longer card. Its box has no other limit, so the box that is measured holds the whole text.
+        function fitLongSuperChat({ node, header, body, message, maximumWidth, computeFit, measureCard }) {
+            // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
+            if (header) header.style.alignSelf = 'flex-start';
+            const fit = computeFit();
+            if (!fit) return null;
+            message.style.fontSize = `${fit.bodyFontSize}px`;
+            const card = measureCard();
+            if (!schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth: body.scrollWidth, maximumWidth,
+                cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX })) return null;
+            return fit.result === 'UNREPRESENTABLE_SPECIAL' ? Object.freeze({ ...fit, result: 'WIDE' }) : fit;
         }
 
         // Comments that hold a place on the surface, as the launch counts them.
@@ -760,7 +777,7 @@
                 planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true));
             if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             state.overlaySurface.appendChild(probe);
-            const specialFit = applySpecialFit(probe, surface.width);
+            const specialFit = applySpecialFit(probe, surface.width, () => space.toLocal(probe.getBoundingClientRect()));
             if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
                 probe.remove();
                 return { unrepresentableSpecial: true };
@@ -922,7 +939,7 @@
             }
             const special = normalized.messageType === 'superChat' || normalized.messageType === 'superSticker';
             state.overlaySurface.appendChild(node);
-            const specialFit = applySpecialFit(node, surfaceRect.width);
+            const specialFit = applySpecialFit(node, surfaceRect.width, () => space.toLocal(node.getBoundingClientRect()));
             if (!specialFit || specialFit.result === 'UNREPRESENTABLE_SPECIAL') {
                 node.remove();
                 return { status: 'drop' };
