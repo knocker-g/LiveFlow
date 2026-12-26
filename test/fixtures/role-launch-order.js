@@ -1,0 +1,154 @@
+// Offline runs of the real Scheduler, queue, lanes, collision, density and arrival pacer with the settings of the product.
+// Made up here: the clock, the comments, their widths and the start of an animation. `sources` can name an older copy to compare with.
+const path = require('node:path');
+const ROLES = ['owner', 'moderator', 'member', 'guest'];
+const WIDTHS = [90, 140, 180, 260, 340, 480];
+
+function random(seed) {
+    let value = seed >>> 0;
+    return () => {
+        value = (value + 0x6D2B79F5) >>> 0;
+        let t = Math.imul(value ^ (value >>> 15), 1 | value);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+// The same comments for every compared run: `rate` a second, in one answer every `every` ms.
+function makeComments({ rate, seconds, every = 2000, seed = 1, shares = { owner: .02, moderator: .06, member: .25 }, paid = .02, streams = [] }) {
+    const next = random(seed), comments = [];
+    for (let at = 0; at < seconds * 1000; at += every) {
+        const count = Math.floor(rate * (at + every) / 1000) - Math.floor(rate * at / 1000);
+        for (let i = 0; i < count; i++) {
+            const pick = next();
+            let role = pick < shares.owner ? 'owner' : pick < shares.owner + shares.moderator ? 'moderator'
+                : pick < shares.owner + shares.moderator + shares.member ? 'member' : 'guest';
+            const special = next() < paid, width = special ? 520 : WIDTHS[Math.floor(next() * WIDTHS.length)];
+            const stream = streams.find(s => at >= s.from && at < s.to);
+            if (stream && !special && next() < stream.share) role = stream.role;
+            comments.push({ id: `c${comments.length}`, at, role, special, width });
+        }
+    }
+    return comments;
+}
+
+function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'live', surface = { width: 1280, height: 720 },
+    showRole = true, launchFails = () => false } = {}) {
+    const load = name => require(path.join(sources, name));
+    const foundations = load('scheduler-foundations.js'), pending = load('pending-selection.js'), core = load('overlay-core.js');
+    const geometry = load('geometry-adapter.js'), tuningCore = load('phase5-tuning.js'), opportunity = load('opportunity-aware-density.js');
+    const overlap = load('normal-overlap-policy.js'), { createSchedulerRuntime } = load('scheduler-runtime.js');
+    const tuning = tuningCore.CURRENT, live = mode === 'live';
+    const video = { x: 0, y: 0, ...surface }, lanePitch = tuning.lineHeight + tuning.laneGap;
+    const laneCount = core.calculateLaneCount(surface.height, tuning.lineHeight, tuning.laneGap);
+    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, refused = 0;
+    const active = [], launches = [], events = [], facts = [], densities = {}, choices = { paid: 0, single: 0, several: 0, mixed: 0 };
+    const binding = { target: 'fixture', timeline: 'fixed', generation: 1 };
+    const adapter = geometry.createSubtitleGeometryAdapter({ authority: geometry.createGeometryAuthority({ epsilon: 1 }),
+        readGeometry: () => ({ state: 'KNOWN_EMPTY', exclusionRegions: [], capabilityAvailable: true }) });
+    // Seen from outside: whether the chosen one is not the first candidate although no paid comment is among them.
+    const makePolicy = pending.createSpecialPreferencePolicy;
+    pending.createSpecialPreferencePolicy = () => {
+        const policy = makePolicy();
+        return { select(candidates, ...rest) {
+            const chosen = policy.select(candidates, ...rest);
+            // How often there was anything to compare: several safe candidates of one period, and among the first two an author of each kind.
+            const kinds = candidates.slice(0, 2).map(c => ['owner', 'moderator'].includes(c.item.payload.message.authorRole));
+            choices[chosen?.item.semanticClass === 'SPECIAL' ? 'paid' : candidates.length < 2 ? 'single' : kinds[1] && !kinds[0] ? 'mixed' : 'several']++;
+            ahead = Boolean(chosen) && chosen !== candidates[0] && chosen.item.semanticClass !== 'SPECIAL';
+            return chosen;
+        } };
+    };
+    let runtime;
+    try {
+        runtime = createSchedulerRuntime({ clock: () => now, generation: () => 1,
+            scheduleOneShot(callback, delay) { timer = { callback, due: now + Math.max(0, Math.ceil(delay)) }; return timer; },
+            cancelOneShot(value) { if (timer === value) timer = null; },
+            sourceActivityBinding: () => binding, sourceActivityTime: () => now, geometryAdapter: adapter, observe: event => events.push(event),
+            candidateProof(item, state, policy) {
+                evaluations++;
+                const { special, width, velocity, id } = item.payload, height = special ? 68 : tuning.lineHeight;
+                const activeLimit = core.calculateActiveLimit(core.countUsableLanes({ top: 0, laneCount, lanePitch, rowHeight: special ? lanePitch : height }));
+                if (live && active.length >= activeLimit) return { blockedReason: 'ACTIVE_LIMIT' };
+                const generated = geometry.generateDensityLaneCandidates({ videoRect: video, renderedWidth: width, renderedHeight: height,
+                    actualVelocity: velocity, footprint: item.footprint, lineHeight: tuning.lineHeight, laneGap: tuning.laneGap, densityPolicy: policy,
+                    laneBandFractions: tuning.laneBandFractions, interleavedAnchorStride: tuning.interleavedAnchorStride, exclusionRegions: [], special });
+                const paidRows = live && !special && laneCount >= 8 && runtime.queue.snapshot().some(other =>
+                    other.semanticClass === 'SPECIAL' && now - other.enqueuedAt >= 1000) ? 3 : 0;
+                const stamp = list => list.filter(c => c.lane + c.laneSpan <= laneCount && c.lane >= paidRows).map(c => ({ ...c,
+                    rectangle: { ...c.rectangle, snapshotAt: now / 1000, occlusionHistoryKnown: true } }));
+                const ranked = tuningCore.rankDensityRescuePlacements(stamp(generated.baseCandidates), stamp(generated.interleavedCandidates),
+                    stamp(generated.expansionCandidates), active, id, policy.density, false);
+                if (!ranked.length) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };
+                return { candidates: opportunity.select({ candidates: ranked, active, density: policy.density, config: tuning, activeLimit }).candidates, activeComments: active };
+            },
+            launch(payload, proof) {
+                if (launchFails(payload, now)) { refused++; return false; }
+                const record = { ...proof.rectangle, startX: proof.rectangle.x, startAt: now, id: payload.id };
+                const episodes = overlap.recordEpisodes(record, active, now / 1000);
+                record.occlusionEpisodes = episodes[0]; record.occlusionHistoryKnown = true;
+                active.forEach((other, i) => { other.occlusionHistoryKnown = overlap.historyKnown(other, active.filter(a => a !== other)); other.occlusionEpisodes = episodes[i + 1]; });
+                active.push(record);
+                launches.push({ id: payload.id, at: now, lane: proof.lane, ahead });
+                return true;
+            },
+            config: { maxPendingAge: live ? core.DANMAKU_LIVE_MAX_WAIT_MS : core.DANMAKU_TARGET_DURATION_MS, retainSaturated: live,
+                maxPendingCount: core.DANMAKU_MAX_RENDER_QUEUE, pendingPressureCapacity: core.DANMAKU_MAX_RENDER_QUEUE,
+                scanDepth: 5, cohortMaximumItems: 5, cohortMaximumSpan: core.DANMAKU_MAX_BATCH_SPREAD_MS,
+                pacing: { userBaseInterval: core.DANMAKU_DEFAULT_LAUNCH_CADENCE_MS, minimumInterval: core.DANMAKU_MIN_LAUNCH_CADENCE_MS, maximumRescueFraction: .75 },
+                density: { attackThresholds: [.5, .75, .9], releaseThresholds: [.2, .35, .5], minimumAttackResidence: 2, releaseDwell: 4 },
+                sourceActivity: { bandThresholdsPerSecond: [1, 2, 4], promotionResidence: 2, releaseDwell: 2 },
+                collisionAllowances: tuning.collisionAllowances, normalOverlapPolicy: tuning.normalOverlapPolicy } });
+    } finally { pending.createSpecialPreferencePolicy = makePolicy; }
+    const pacer = core.createArrivalPacer(), due = new Map(), end = (comments.at(-1)?.at ?? 0) + 12000;
+    let index = 0;
+    for (now = 0; now <= end; now += 10) {
+        for (let i = active.length - 1; i >= 0; i--) {
+            active[i].x = active[i].startX - active[i].velocity * (now - active[i].startAt) / 1000;
+            if (active[i].x + active[i].width <= 0) active.splice(i, 1);
+        }
+        const answer = [];
+        while (index < comments.length && comments[index].at <= now) answer.push(comments[index++]);
+        if (answer.length) {
+            const waiting = runtime.queue.snapshot();
+            const times = live ? pacer.plan({ now, count: answer.filter(c => !c.special).length, waiting: waiting.length,
+                heldUntil: waiting.reduce((latest, item) => Math.max(latest, item.releaseAt ?? now), now) }) : [];
+            let slot = 0;
+            for (const comment of answer) {
+                const releaseAt = live && !comment.special ? times[slot++] : undefined;
+                const velocity = tuningCore.applyLengthAwareVelocity(core.calculateDanmakuSpeed({ overlayWidth: surface.width, commentWidth: comment.width,
+                    targetDurationMs: core.calculateCompensatedDanmakuDuration(surface.width, comment.width), minSpeed: tuning.minimumSpeed, maxSpeed: tuning.maximumSpeed }),
+                    comment.width, surface.width, tuning.lengthVelocity, tuning.maximumSpeed);
+                due.set(comment.id, releaseAt ?? now);
+                runtime.enqueue({ id: comment.id, special: comment.special, width: comment.width, velocity,
+                    message: { authorRole: showRole ? comment.role : 'guest' } }, { id: comment.id, enqueuedAt: now, releaseAt, footprint: {},
+                    rendererType: comment.special ? 'liveChatPaidMessageRenderer' : 'liveChatTextMessageRenderer' });
+                facts.push({ mediaTimeMs: now, displayable: true, temporalClass: 'CURRENT_WINDOW' });
+            }
+        }
+        if (now % 200 === 0) runtime.observeSourceActivity({ eventBinding: binding, mediaTimeMs: now, windowStartMs: Math.max(0, now - 10000), windowEndMs: now, facts: facts.splice(0) });
+        if (timer && timer.due <= now) {
+            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; ahead = false;
+            callback();
+            most = Math.max(most, evaluations);
+            if (launches.length - before > 1) throw new Error('more than one launch at one opportunity');
+            densities[runtime.status().density] = (densities[runtime.status().density] || 0) + 1;
+        }
+    }
+    const byId = new Map(comments.map(c => [c.id, c])), launched = new Map(launches.map(l => [l.id, l]));
+    const left = new Set(runtime.queue.snapshot().map(item => item.id));
+    const counted = type => events.filter(e => e.type === type).reduce((sum, e) => sum + e.count, 0);
+    const drops = { expired: counted('STALE_PRUNED'), saturation: counted('CAPACITY_DROPPED'), overflow: counted('EMERGENCY_PENDING_DROPPED'), structural: counted('STRUCTURAL_DROPPED') };
+    const groups = {};
+    for (const key of [...ROLES, 'special']) {
+        const members = comments.filter(c => (c.special ? 'special' : c.role) === key);
+        const waits = members.filter(c => launched.has(c.id)).map(c => launched.get(c.id).at - due.get(c.id)).sort((a, b) => a - b);
+        groups[key] = { received: members.length, shown: waits.length, dropped: members.filter(c => !launched.has(c.id) && !left.has(c.id)).length,
+            meanWait: waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null,
+            p95Wait: waits.length ? waits[Math.min(waits.length - 1, Math.floor(waits.length * .95))] : null };
+    }
+    return { launches, drops, groups, densities, choices, refused, waiting: left.size, mostEvaluations: most,
+        ahead: launches.filter(l => l.ahead).length, order: launches.map(l => ({ ...byId.get(l.id), launchedAt: l.at, ahead: l.ahead })),
+        unaccounted: comments.length - launches.length - left.size - Object.values(drops).reduce((a, b) => a + b, 0) };
+}
+module.exports = { ROLES, makeComments, run };

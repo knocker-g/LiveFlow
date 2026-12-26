@@ -20,4 +20,8 @@ Only the relief candidate search changed. Safe launch selection, bounded tempora
 - Independent emergency hard count drops an oldest Owner before a newer Guest. Existing SPECIAL emergency/stale guards remain valid.
 - Existing Source Activity/density, one-opportunity, NORMAL progress, SPECIAL preference/protection, READ-only and Safety guards pass. This is deterministic policy evidence; no new real-browser/density visual claim is made.
 
+## Later change: launch order
+
+The parity of the launch order described above was the state before role preference. Now, among the safe candidates of the bounded temporal cohort and without a SPECIAL one, only the first two of the existing scan are compared: an Owner or Moderator in second place passes an ordinary NORMAL in first place. After such a confirmed launch, the next confirmed NORMAL launch uses the existing order; a SPECIAL launch in between, a refused launch or an old token changes nothing. Member, Guest and unknown roles are equal. Scan range, cohort, retention, drops, pacing, density and collision are unchanged, and display is not guaranteed: with a long queue the scan seldom holds two candidates of one cohort, so the preference then has little effect. Guard: `test/role-launch-order.test.js`.
+
 Role normalization and styling are separate responsibilities. No next issue was started.

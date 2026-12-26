@@ -327,7 +327,7 @@ test('physical saturation protects normalized roles after ordinary NORMAL and cl
     assert.equal(5 - h.launched.length - explicit - h.runtime.status().pendingCount, 0, 'lostUnaccounted=0');
 });
 
-test('normalized roles have existing launch parity, shared stale expiry and emergency oldest drop', () => {
+test('normalized roles have bounded launch preference, shared stale expiry and emergency oldest drop', () => {
     const roles = ['guest', 'member', 'moderator', 'owner'];
     const safe = harness({ config: { scanDepth: 10, cohortMaximumItems: 10 } });
     roles.forEach((role) => safe.enqueue(role, undefined, 100, role));
@@ -335,7 +335,8 @@ test('normalized roles have existing launch parity, shared stale expiry and emer
     const ordinary = harness({ config: { scanDepth: 10, cohortMaximumItems: 10 } });
     roles.forEach((role) => ordinary.enqueue(role));
     roles.forEach(() => ordinary.fire());
-    assert.deepEqual(safe.launched, ordinary.launched, 'roles do not change existing NORMAL launch order');
+    assert.deepEqual(ordinary.launched, ['guest', 'moderator', 'member', 'owner']);
+    assert.deepEqual(safe.launched, ['guest', 'moderator', 'owner', 'member'], 'only the owner passes one ordinary comment');
     assert.equal(safe.runtime.status().pendingCount, 0);
     const events = [];
     const stale = harness({ safe: false, observe: (event) => events.push(event) });

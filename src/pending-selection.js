@@ -4,6 +4,8 @@
         : global.LiveFlowSchedulerFoundations;
 
     const SEMANTIC_CLASSES = Object.freeze({ SPECIAL: 'SPECIAL', NORMAL: 'NORMAL' });
+    // The streamer and the moderators, equal to each other. Launch order only; `relieveSaturation` keeps its own rule.
+    const isStreamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
     const privateQueues = new WeakMap();
 
     function clonePendingOwner(value) {
@@ -44,9 +46,13 @@
 
     function createSpecialPreferencePolicy() {
         return Object.freeze({
-            select(candidates) {
+            // While `roleTurn` is true, the second candidate may pass the first one, and only that one, if its author alone is on the stream side.
+            select(candidates, roleTurn = false) {
                 if (!Array.isArray(candidates) || candidates.length === 0) return null;
-                return candidates.find((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL) || candidates[0];
+                const special = candidates.find((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL);
+                if (special) return special;
+                const [first, second] = candidates;
+                return roleTurn === true && second && !isStreamSide(first.item) && isStreamSide(second.item) ? second : first;
             }
         });
     }
@@ -66,6 +72,9 @@
         let successfulLaunchSequence = 0;
         let scanRotationCursor = 0;
         let selectionNonce = 0;
+        // After a comment went ahead for its author, the next NORMAL launch takes the usual order.
+        let roleTurn = true;
+        let roleAheadNonce = null;
 
         function enqueue(item) {
             if (itemObserver) itemObserver.assertMutable();
@@ -169,9 +178,10 @@
                 return null;
             }
             const cohortSafe = safeCandidates.filter((candidate) => candidate.inTemporalCohort);
-            const selected = cohortSafe.length ? policy.select(cohortSafe) : createFifoPolicy().select(safeCandidates);
+            const selected = cohortSafe.length ? policy.select(cohortSafe, roleTurn) : createFifoPolicy().select(safeCandidates);
             if (!selected || !safeCandidates.includes(selected)) return null;
             selectionNonce += 1;
+            if (roleTurn && selected === cohortSafe[1] && selected.item.semanticClass === SEMANTIC_CLASSES.NORMAL) roleAheadNonce = selectionNonce;
             return Object.freeze({
                 token: Object.freeze({ nonce: selectionNonce, sequence: successfulLaunchSequence, item: selected.item }),
                 item: selected.item,
@@ -188,6 +198,8 @@
             const removed = items.splice(index, 1);
             successfulLaunchSequence += 1;
             scanRotationCursor = 0;
+            // Only a confirmed NORMAL launch changes the turn. A paid comment in between does not.
+            if (removed[0].semanticClass === SEMANTIC_CLASSES.NORMAL) roleTurn = token.nonce !== roleAheadNonce;
             if (itemObserver) itemObserver.deliverItem(removed[0], 'ITEM_REMOVED', 'CONFIRMED_LAUNCH', token);
             return true;
         }
