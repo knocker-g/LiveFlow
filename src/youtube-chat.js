@@ -474,6 +474,10 @@
         // A layout unit. Smaller differences are arithmetic noise, not a resize.
         const surfaceTolerance = 1 / 64;
         const appliedSurfaces = new WeakMap();
+        // The size of the letters and rows belongs to the surface as it was placed, and is never changed under running comments.
+        let surfaceSize = 'USUAL';
+        // One source for the candidate and for the launch. A size chosen by hand is what the user chose, on every surface.
+        const metricsOf = settings => surfaceSize === 'SMALL' && settings?.fontSizeMode !== 'manual' ? window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS : phase5Tuning;
 
         // The player as the boxes around it show it now, measured with the ruler that lies in the overlay itself.
         function readPlayerSpace(player) {
@@ -565,6 +569,7 @@
                 surfaceRect.width <= 0 || surfaceRect.height <= 0) return false;
             // Never move the surface under active danmaku.
             if (state.activeDanmaku.size > 0) return isAppliedSurfaceCurrent(surfaceRect);
+            surfaceSize = window.LiveFlowPhase5Tuning?.nextSurfaceSize(surfaceRect.height, surfaceSize) ?? 'USUAL';
             const rect = {}, style = {};
             for (const key of surfaceKeys) {
                 rect[key] = surfaceRect[key];
@@ -633,8 +638,9 @@
             node.className = 'liveflow-danmaku';
             node.dataset.authorRole = normalized.authorRole;
             const fontScale = settingsSnapshot.fontSizeMode === 'manual' ? settingsSnapshot.fontScalePercent / 100 : 1;
-            const fontSize = phase5Tuning.fontSize * fontScale;
-            const lineHeight = phase5Tuning.lineHeight * fontScale;
+            const { fontSize: usualFontSize, lineHeight: usualLineHeight } = metricsOf(settingsSnapshot);
+            const fontSize = usualFontSize * fontScale;
+            const lineHeight = usualLineHeight * fontScale;
             node.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;font:' +
                 fontSize + 'px/' + lineHeight + 'px sans-serif;font-weight:600;will-change:transform;pointer-events:none;';
             if (card) {
@@ -808,7 +814,8 @@
             const width = metrics?.renderedWidth;
             const height = measured.height;
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            const laneCount = overlayCore.calculateLaneCount(surface.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
+            const rows = metricsOf(entry.payload.settingsSnapshot);
+            const laneCount = overlayCore.calculateLaneCount(surface.height, rows.lineHeight, rows.laneGap);
             const velocity = speedOf(width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, width), media.video, specialFit);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
@@ -816,7 +823,7 @@
             if (!activeComments) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const captionsEnabled = isCaptionTrackEnabled(media.player);
             const reservedBottomLaneStart = captionsEnabled ? Math.max(0, laneCount - 2) : laneCount;
-            const lanePitch = phase5Tuning.lineHeight + phase5Tuning.laneGap;
+            const lanePitch = rows.lineHeight + rows.laneGap;
             const hardExclusions = geometryState.exclusionRegions.slice();
             if (reservedBottomLaneStart < laneCount) hardExclusions.push({
                 x: surfaceBounds.left,
@@ -835,8 +842,8 @@
                 renderedHeight: height,
                 actualVelocity: velocity,
                 footprint: entry.footprint,
-                lineHeight: phase5Tuning.lineHeight,
-                laneGap: phase5Tuning.laneGap,
+                lineHeight: rows.lineHeight,
+                laneGap: rows.laneGap,
                 densityPolicy,
                 laneBandFractions: phase5Tuning.laneBandFractions,
                 interleavedAnchorStride: phase5Tuning.interleavedAnchorStride,
@@ -911,7 +918,8 @@
             // Drawing only. It has no answer, and no effect on this launch.
             try { dependencies.surfaceReady?.(state.overlaySurface, space, seenRect); } catch { /* The comment is drawn without a mask. */ }
 
-            const laneCount = overlayCore.calculateLaneCount(surfaceRect.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
+            const rows = metricsOf(settingsSnapshot), lanePitch = rows.lineHeight + rows.laneGap;
+            const laneCount = overlayCore.calculateLaneCount(surfaceRect.height, rows.lineHeight, rows.laneGap);
             if (laneCount <= 0) return { status: 'drop' };
             const anchorCount = Math.max(1, laneCount * 2 - 1);
             if (state.laneStates.length !== anchorCount) {
@@ -1012,7 +1020,7 @@
                 node.remove();
                 return { status: 'drop' };
             }
-            node.style.top = `${launchProof.lane * (phase5Tuning.lineHeight + phase5Tuning.laneGap)}px`;
+            node.style.top = `${launchProof.lane * lanePitch}px`;
             if (productAttempt) {
                 if (!productAttempt.current()) return { status: 'drop' };
                 productAttempt.started = true;
@@ -1053,7 +1061,7 @@
                 node,
                 visualFootprint: Object.freeze({ width: commentWidth, height: renderedRect.height, anchorLane: launchProof.lane, logicalLaneSpan: 1 }),
                 trajectory: Object.freeze({ startTimeMs: now, startX: currentBounds.right,
-                    y: currentBounds.top + launchProof.lane * (phase5Tuning.lineHeight + phase5Tuning.laneGap),
+                    y: currentBounds.top + launchProof.lane * lanePitch,
                     width: commentWidth, height: renderedRect.height, velocity: speed, anchorIndex,
                     semanticClass: special ? 'SPECIAL' : 'NORMAL' })
             };

@@ -7,6 +7,8 @@ const { acceptWideCard, computeSpecialSingleLineFit } = require('../src/schedule
 const { CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed } = require('../src/phase5-tuning.js');
 
 const SURFACES = [[480, 270], [760, 428], [1280, 720], [1920, 1080]], LENGTHS = [40, 80, 120, 140, 160, 200, 250, 300], KINDS = ['japanese', 'latin', 'emoji', 'mixed'];
+// The size of the letters and the height of a row, as the height of the video gives them.
+const sizeOf = height => height < 432 ? 25 : 28, rowOf = height => height < 432 ? 28 : 32;
 const LIMIT = 5760, near = (actual, expected, limit = 0.05) => assert.ok(Math.abs(actual - expected) <= limit, `${actual} is not ${expected}`);
 // What is expected, written here again: the letters of any other comment, one line, and a highest speed by the length of the text in letters.
 const fastest = length => length <= 40 ? 340 : length <= 80 ? 360 : length <= 120 ? 400 : length <= 160 ? 440 : 480;
@@ -15,16 +17,16 @@ const speedOf = run => (run.from - run.to) / run.duration * 1000;
 for (const mode of ['live', 'replay']) for (const [width, height] of SURFACES) test(`${mode}, ${width} wide: each Super Chat up to the limit goes over the video whole, from the right edge until its last letter has left`, () => {
     let long = 0;
     for (const kind of KINDS) for (const count of LENGTHS) {
-        const text = textOf(kind, count), f = cardPage({ width, height, mode }), run = f.launch(superChat(text)), name = `${kind} ${count}`;
-        if (widthOf(text) + 16 > LIMIT) { assert.equal(run.refused, 'UNREPRESENTABLE_SPECIAL', name); assert.equal(f.animations.length, 0); continue; }
+        const text = textOf(kind, count), f = cardPage({ width, height, mode }), run = f.launch(superChat(text)), name = `${kind} ${count}`, size = sizeOf(height);
+        if (widthOf(text, size) + 16 > LIMIT) { assert.equal(run.refused, 'UNREPRESENTABLE_SPECIAL', name); assert.equal(f.animations.length, 0); continue; }
         assert.equal(run.refused, undefined, name);
         const words = run.node.querySelector('.liveflow-danmaku-message'), card = run.node.own;
-        assert.equal(words.text, text, name); assert.equal(words.fontSize, 28, name);
+        assert.equal(words.text, text, name); assert.equal(words.fontSize, size, name);
         // The box that was looked for a place is the box that is drawn.
         assert.equal(run.place.rectangle.width, card.width); assert.equal(run.place.rectangle.height, card.height);
-        near(card.width, widthOf(text) + 16); assert.equal(run.node.style.maxWidth, 'none'); if (card.width > width) long++;
+        near(card.width, widthOf(text, size) + 16); assert.equal(run.node.style.maxWidth, 'none'); if (card.width > width) long++;
         assert.equal(run.from, width); assert.equal(run.to, -card.width);
-        const limit = fastest(widthOf(text) / 28); assert.ok(speedOf(run) <= limit + 1e-9, name); if (card.width > 2 * width) near(speedOf(run), limit, 0.1);
+        const limit = fastest(widthOf(text, size) / size); assert.ok(speedOf(run) <= limit + 1e-9, name); if (card.width > 2 * width) near(speedOf(run), limit, 0.1);
         assert.equal(run.place.rectangle.velocity <= limit, true);
         // The last letter is still to come when the card begins, is inside of the video later, and has left it at the end.
         const end = () => run.node.own.left + card.width;
@@ -66,8 +68,8 @@ test('the limit counts the whole card: 5760 goes over the video, the next larger
     assert.equal(acceptWideCard(), false);
     // 205 full-width letters are 5740 wide; one more is too many. Smaller letters are no way out.
     for (const [width, height] of SURFACES) {
-        near(cardPage({ width, height }).launch(superChat(textOf('japanese', 205))).node.own.width, 5756);
-        assert.equal(cardPage({ width, height }).launch(superChat(textOf('japanese', 206))).refused, 'UNREPRESENTABLE_SPECIAL');
+        near(cardPage({ width, height }).launch(superChat(textOf('japanese', height < 432 ? 229 : 205))).node.own.width, height < 432 ? 5741 : 5756);
+        assert.equal(cardPage({ width, height }).launch(superChat(textOf('japanese', height < 432 ? 230 : 206))).refused, 'UNREPRESENTABLE_SPECIAL');
     }
 });
 
@@ -75,7 +77,7 @@ test('300 letters are read as one text, 301 stay outside as before', () => {
     const family = '👩‍👩‍👧';
     for (const [width, height] of SURFACES) {
         const run = cardPage({ width, height }).launch(superChat(textOf('latin', 300)));
-        assert.equal(run.node.querySelector('.liveflow-danmaku-message').text, textOf('latin', 300)); near(run.node.own.width, 300 * 0.56 * 28 + 16); near(speedOf(run), 480, 0.1);
+        assert.equal(run.node.querySelector('.liveflow-danmaku-message').text, textOf('latin', 300)); near(run.node.own.width, 300 * 0.56 * sizeOf(height) + 16); near(speedOf(run), 480, 0.1);
         assert.equal(cardPage({ width, height }).launch(superChat(textOf('latin', 301))).refused, 'CANDIDATE_GEOMETRY_INVALID');
         // One picture of several signs is one letter: 149 of them are 5716 wide.
         assert.equal(cardPage({ width, height }).launch(superChat(family.repeat(149))).place.specialFit.result, 'WIDE');
@@ -103,7 +105,7 @@ test('color, amount and author change nothing; stickers, long headers, cards wit
 
 test('the letters of the card are those of the other comments at each size that can be chosen, and the amount has 80 % of it', () => {
     for (const percent of [70, 80, 100, 120, 150]) for (const count of [10, 100, 120, 121]) {
-        const settings = percent === 100 ? {} : { fontSizeMode: 'manual', fontScalePercent: percent }, size = 28 * percent / 100, text = textOf('japanese', count);
+        const settings = { fontSizeMode: 'manual', fontScalePercent: percent }, size = 28 * percent / 100, text = textOf('japanese', count);
         const run = cardPage({ width: 480, height: 270, settings }).launch(superChat(text)), other = cardPage({ settings }).launch(superChat(text, { messageType: 'text' }));
         const of = name => run.node.querySelector('.liveflow-danmaku-' + name).fontSize;
         near(of('message'), size, 1e-9); assert.equal(of('message'), other.node.fontSize); near(of('author'), size, 1e-9); near(of('amount'), size * 0.8, 1e-9);
@@ -178,9 +180,9 @@ test('the whole length of the card keeps its rows: what follows does not run int
 
 test('the long card keeps away from the rows of the subtitles', () => {
     for (const [width, height] of SURFACES) {
-        const f = cardPage({ width, height }), lines = Math.floor(height / 32);
+        const f = cardPage({ width, height }), row = rowOf(height), lines = Math.floor(height / row);
         f.captions.on = true;
-        for (let i = 0; i < 12; i++) { const run = f.launch(superChat(textOf('japanese', 200), { id: 's' + i }), 'MAX_READABLE'); if (!run.refused) assert.ok(run.node.own.top + 68 <= (lines - 2) * 32); f.after(1500); }
+        for (let i = 0; i < 12; i++) { const run = f.launch(superChat(textOf('japanese', 200), { id: 's' + i }), 'MAX_READABLE'); if (!run.refused) assert.ok(run.node.own.top + 68 <= (lines - 2) * row); f.after(1500); }
         assert.ok(f.animations.length > 0);
     }
 });

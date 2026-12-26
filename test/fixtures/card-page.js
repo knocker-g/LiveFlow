@@ -34,6 +34,8 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             const own = this.style.fontSize || /font:([\d.]+px)/.exec(this.style.cssText ?? '')?.[1], value = Number.parseFloat(own);
             return !own ? this.parentElement?.fontSize ?? 28 : own.endsWith('em') ? value * (this.parentElement?.fontSize ?? 28) : value;
         }
+        // The rows of the text have the height that the comment was given: 32, or 28 on a small picture.
+        get row() { const own = /px\/([\d.]+)px/.exec(this.style.cssText ?? '')?.[1]; return own ? Number(own) : this.parentElement?.row ?? 32; }
         // The width that the text needs, without a limit from outside.
         get content() {
             const size = this.fontSize;
@@ -56,10 +58,10 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
             const length = name => Number.parseFloat(this.style[name]) || 0;
             if (this.id === 'liveflow-danmaku-surface') return { left: length('left'), top: length('top'), width: length('width'), height: length('height') };
-            if (this.classList.contains('liveflow-danmaku-message') && this.parentElement.parentElement?.card) return box({ left: 8, top: 34, width: this.content, height: 32 }, this);
+            if (this.classList.contains('liveflow-danmaku-message') && this.parentElement.parentElement?.card) return box({ left: 8, top: 34, width: this.content, height: this.row }, this);
             const area = this.parentElement.own, run = animations.findLast(item => item.node === this);
             return box({ left: area.left + (run ? run.from + (run.to - run.from) * Math.min(1, (now - run.at) / run.duration) : 0), top: area.top + length('top'),
-                width: this.outer, height: this.card ? 68 : 32 }, this);
+                width: this.outer, height: this.card ? 68 : this.row }, this);
         }
         getBoundingClientRect() {
             const own = this.own, x = 24 + own.left * scale, y = 56 + own.top * scaleY;
@@ -71,6 +73,7 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             return { finished: new Promise(done => { run.finish = done; }), cancel() {} };
         }
     }
+    function size(next) { ({ width = width, height = height, scale = scale, scaleY = next.scale ?? scaleY } = next); }
     const player = new Node('player'), video = new Node('video');
     player.appendChild(video);
     Object.assign(video, { paused: false, ended: false, readyState: 4, playbackRate: rate });
@@ -97,6 +100,6 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         const result = renderer.renderDanmaku(message, state.rendererGeneration, video, { ...place, density: level, geometryRevision: 1 }, state.runtimeSettings);
         return result.status === 'rendered' ? { ...animations.at(-1), place } : { refused: result.status };
     }
-    return { state, player, video, animations, captions, propose, launch, renderer, now: () => now, after: ms => { now += ms; } };
+    return { state, player, video, animations, captions, size, propose, launch, renderer, now: () => now, after: ms => { now += ms; } };
 }
 module.exports = { cardPage, superChat, textOf, widthOf };

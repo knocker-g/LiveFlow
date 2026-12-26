@@ -57,7 +57,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
             const px = name => Number.parseFloat(this.style[name]) || 0, up = this.parentElement?.tagName === '#SHADOW' ? this.parentElement.parentElement : this.parentElement;
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
             if (['stage', 'liveflow-overlay-root'].includes(this.id || this.className) || this.style.cssText?.includes('inset:0')) return { left: 0, top: 0, width: player.box.width, height: player.box.height };
-            if (this.className.includes('liveflow-danmaku')) { const run = this.run, area = up.own; return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + px('top'), width: this.scrollWidth, height: typeof textWidth === 'function' && this.className.includes('special') ? 68 : 32 }; }
+            if (this.className.includes('liveflow-danmaku')) { const run = this.run, area = up.own; return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + px('top'), width: this.scrollWidth, height: typeof textWidth === 'function' && this.className.includes('special') ? 68 : Number(/px\/([\d.]+)px/.exec(this.style.cssText ?? '')?.[1] ?? 32) }; }
             return { left: px('left'), top: px('top'), width: px('width'), height: px('height') };
         }
         getBoundingClientRect() {

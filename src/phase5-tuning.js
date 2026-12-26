@@ -41,6 +41,21 @@
         return SUPER_CHAT_MAXIMUM_SPEEDS.find(([length]) => textWidth / fontSize <= length + 0.001)[1];
     }
 
+    // The letters and their rows on a small picture, while the user leaves their size to the program.
+    const SMALL_SURFACE_METRICS = Object.freeze({ fontSize: 25, lineHeight: 28, laneGap: 0 });
+
+    // Which size a surface of this height has. The height is that of the picture in lengths of the player, so a scale around the player counts
+    // once. Below 432 it is small, from 464 it is usual, and between them it stays what it was. From 224 to 256 a smaller row would be the
+    // eighth one and give three rows to paid comments, so it stays usual there; it leaves that part only by eight more pixels.
+    function nextSurfaceSize(height, before = 'USUAL') {
+        if (!Number.isFinite(height) || height <= 0) return before;
+        const seen = Math.round(height * 64) / 64;
+        if (seen >= 464) return 'USUAL';
+        if (seen >= 432) return before === 'SMALL' ? 'SMALL' : 'USUAL';
+        if (seen >= 224 && seen < 256) return 'KEPT';
+        return before === 'KEPT' && seen >= 216 && seen < 264 ? 'KEPT' : 'SMALL';
+    }
+
     function applyLengthAwareVelocity(baseVelocity, measuredWidth, surfaceWidth, policy, maximumSpeed) {
         if (![baseVelocity, measuredWidth, surfaceWidth, maximumSpeed].every(Number.isFinite) || baseVelocity <= 0 || measuredWidth <= 0 || surfaceWidth <= 0 || maximumSpeed <= 0 || !policy) return null;
         const ratio = measuredWidth / surfaceWidth;
@@ -140,7 +155,7 @@
                 COLLISION_BLOCKED: high.collisionBlockedCount, NO_SAFE_LANE: high.noSafeLaneCount, OTHER: 0 }) });
     }
 
-    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
+    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.LiveFlowPhase5Tuning = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -101,14 +101,14 @@ for (const mode of ['live', 'replay']) for (const [width, height] of [[480, 270]
     for (const look of ['CARD', 'NORMAL_APPEARANCE']) for (const count of [1, 20, 60, 100, 160]) {
         const w = await start(), f = cardPage({ width, height, mode, images: w.images, settings: { emojiImages: true, showAvatars: true, specialPresentationMode: look } });
         const run = f.launch(paid(['応援 ', ...Array.from({ length: count }, (_, i) => i + 1)], { author: av(1), alt: () => 'e' }));
-        const text = widthOf('応援 ') + count * 1.2 * 28;
+        const size = height < 432 ? 25 : 28, text = widthOf('応援 ', size) + count * 1.2 * size;
         assert.equal(run.refused, undefined, `${look} ${count}`);
         assert.equal(run.place.rectangle.width, run.node.own.width);
         assert.equal(run.place.rectangle.height, run.node.own.height);
         if (look !== 'CARD') continue;
         near(run.node.own.width, Math.max(16 + text, run.node.querySelector('.liveflow-danmaku-special-header').content + 16, 180));
-        assert.equal(run.place.specialFit.maximumSpeed, superChatMaximumSpeed(text, 28));
-        assert.ok(speedOf(run) <= superChatMaximumSpeed(text, 28) + 1e-9);
+        assert.equal(run.place.specialFit.maximumSpeed, superChatMaximumSpeed(text, size));
+        assert.ok(speedOf(run) <= superChatMaximumSpeed(text, size) + 1e-9);
         assert.equal(run.to, -run.node.own.width);
     }
 });
