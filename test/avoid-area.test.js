@@ -6,7 +6,7 @@ const { open, message, flush } = require('./fixtures/avoid-page.js');
 const { pictureOf, visiblePart, largeEnough, judge, moved, stretched, handlesOf, videoKey, fadeOf, maskImage } = require('../src/avoid-area.js');
 
 const near = (actual, expected, limit = 0.002) => { assert.equal(actual?.length ?? 1, expected.length ?? 1); [].concat(actual).forEach((n, i) => assert.ok(Math.abs(n - [].concat(expected)[i]) <= limit, `${actual} is not ${expected}`)); };
-const label = w => w.part('area').textContent;
+const label = w => w.part('area').getAttribute('aria-label');
 const some = n => Array.from({ length: n }, (_, i) => message('m' + i));
 async function playing(options) { const w = await open(options); w.feed(some(3)); await w.pass(1500); return w; }
 
@@ -339,6 +339,30 @@ test('only the layer of the comments is masked, and its opacity is untouched', a
     const w = await playing(); await w.choose(.1, .2, .4, .6);
     assert.equal(w.surface.style.opacity, '0.8'); assert.equal(w.surface.style.maskComposite, 'add');
     for (const node of [w.player, w.film, w.surface.parentNode, ...w.surface.childNodes]) assert.equal(node.style.maskImage, undefined);
+});
+
+test('the button is a picture whose sign, colour, name and tooltip follow the state', async () => {
+    for (const language of ['ja', 'en']) {
+        const w = await playing({ language }), button = w.part('area'), look = () => [w.bar.dataset.areaState, button.getAttribute('aria-label'), button.getAttribute('title'), button.getAttribute('aria-expanded')], text = key => w.words[key].message;
+        const [picture] = button.childNodes; assert.equal(button.childNodes.length, 1); assert.equal(button.textContent, '');
+        assert.deepEqual([picture.tagName, picture.getAttribute('aria-hidden'), picture.childNodes.map(n => n.getAttribute('class'))], ['SVG', 'true', [null, 'liveflow-area-on', 'liveflow-area-rest']]);
+        assert.deepEqual(look(), ['none', text('avoidArea'), text('avoidArea'), 'false']);
+        await w.click('area'); assert.deepEqual(look(), ['none', text('avoidArea'), text('avoidArea'), 'true']);
+        await w.drag(.1, .1, .3, .3); await w.click('area-apply'); assert.deepEqual(look(), ['on', text('avoidAreaActive'), text('avoidAreaActive'), 'false']);
+        w.classes('ad-showing', true); await flush(2); assert.deepEqual(look(), ['rest', text('avoidAreaPaused'), text('avoidAreaPaused'), 'false']);
+    }
+});
+
+test('main and side buttons are told apart, keep 44 pixels and share one accent with the layer over the video', async () => {
+    const w = await playing(), kinds = name => w.part(name).className.split(' ').filter(x => /primary|secondary/.test(x)).join();
+    assert.deepEqual(['area-apply', 'area-cancel', 'area-clear'].map(kinds), ['liveflow-primary', 'liveflow-secondary', 'liveflow-secondary']);
+    assert.deepEqual(w.part('reload').childNodes.map(n => n.className), ['liveflow-primary', 'liveflow-secondary']);
+    const css = w.document.getElementById('liveflow-management-bar-style').textContent;
+    assert.match(css, /min-width: 44px;\s*min-height: 44px/); assert.match(css, /\.liveflow-icon \{[^}]*width: 22px;[^}]*pointer-events: none/);
+    assert.match(css, /#liveflow-management-bar, #liveflow-avoid-layer \{ --liveflow-accent: #3ea6ff/); assert.match(css, /:root:not\(\[dark\]\) #liveflow-avoid-layer \{ --liveflow-accent: #065fd4/);
+    // A shorthand would draw the pill over its whole button.
+    assert.doesNotMatch(css, /:(?:hover|active)[^{]*\{[^}]*\bbackground:/);
+    await w.click('area'); assert.equal(w.bar.dataset.areaNote, ''); await w.drag(.6, .1, .61, .2); assert.equal(w.bar.dataset.areaNote, 'reason');
 });
 
 const mixed = Array.from({ length: 60 }, (_, i) => message('c' + i, i % 9 === 4 ? { messageType: 'superChat', purchaseAmountText: '100', colors: {} } : {}));

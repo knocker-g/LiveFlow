@@ -34,7 +34,7 @@ test('the order of the bar is ON/OFF, state, restart, in both languages', async 
     for (const language of ['ja', 'en']) {
         const v = await open(language);
         assert.equal(v.toggle.textContent, 'LiveFlow ON');
-        assert.equal(v.reset.textContent, '↻');
+        assert.deepEqual([v.reset.textContent, v.reset.childNodes.map(node => node.tagName)], ['', ['SVG']]);
         assert.equal(v.reset.getAttribute('aria-label'), v.text('restartMoving'));
         assert.equal(v.state.textContent, '⋯ ' + v.text('shortWait'));
         v.control.moving();

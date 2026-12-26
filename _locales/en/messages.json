@@ -165,19 +165,19 @@
     "message": "Area paused"
   },
   "areaGuide": {
-    "message": "Drag on the video to choose where no danmaku is drawn. Drag inside the frame to move it, or its corners to resize it."
+    "message": "Drag to choose an area. Drag inside to move it, or a corner to resize it."
   },
   "areaSmall": {
-    "message": "Too small. Each side needs at least 5% of the video."
+    "message": "Too small. Make each side at least 5% of the video."
   },
   "areaLarge": {
-    "message": "Too large. The area can cover up to half of the video."
+    "message": "Too large. Use up to half of the video."
   },
   "areaTooSmall": {
-    "message": "The video is shown too small to choose an area. It needs at least 480 × 270."
+    "message": "The video is too small to choose an area (480 × 270 or more)."
   },
   "areaBusy": {
-    "message": "An area cannot be chosen now, for example during an ad or in full screen."
+    "message": "Not available now (for example, during an ad or in full screen)."
   },
   "areaFrame": {
     "message": "Area without danmaku. Arrow keys move it, Shift and arrow keys resize it, Enter applies, Escape cancels."

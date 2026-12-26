@@ -1532,12 +1532,13 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         event.preventDefault();event.stopPropagation();closeArea(area);
     }
     function paintArea(set){
-        const {bar,area:button,areaText,panel,note,modes,areaApply,areaClear}=mounted, area=areaOf(), state=area?.state()??null;
+        const {bar,area:button,panel,note,modes,areaApply,areaClear}=mounted, area=areaOf(), state=area?.state()??null;
         // An editing whose row cannot be shown ends.
         if(!area&&owner?.area?.state().editing)owner.area.interrupt();
         if(!state||areaRow==='edit'&&!state.editing||areaRow==='info'&&areaNote===''){areaRow='';areaNote='';}
-        const now=!state?.area?'avoidArea':state.paused?'avoidAreaPaused':'avoidAreaActive', shown=getUiMessage(now);
-        if(areaText.data!==shown)areaText.data=shown;
+        const [mark,name]=!state?.area?['none','avoidArea']:state.paused?['rest','avoidAreaPaused']:['on','avoidAreaActive'], shown=getUiMessage(name);
+        if(bar.dataset.areaState!==mark)bar.dataset.areaState=mark;
+        set(button,'aria-label',shown);set(button,'title',shown);
         const off=!state||!state.area&&!state.editing&&(!enabled||media==='ad');
         if(button.disabled!==off)button.disabled=off;
         set(button,'aria-expanded',String(!!areaRow));
@@ -1548,6 +1549,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(bar.dataset.area!==areaRow)bar.dataset.area=areaRow;
         const text=!areaRow?'':getUiMessage(areaRow==='info'?areaNote:state.judge==='small'?'areaSmall':state.judge==='large'?'areaLarge':'areaGuide');
         if(note.data!==text)note.data=text;
+        const tone=areaRow==='edit'&&state.judge!=='ok'?'reason':'';
+        if(bar.dataset.areaNote!==tone)bar.dataset.areaNote=tone;
         const invalid=areaRow!=='edit'||state.judge!=='ok';
         if(areaApply.disabled!==invalid)areaApply.disabled=invalid;
         if(areaClear.disabled===!!state?.area)areaClear.disabled=!state?.area;
@@ -1584,11 +1587,11 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         avoidArea:"Avoid area",
         avoidAreaActive:"Area active",
         avoidAreaPaused:"Area paused",
-        areaGuide:"Drag on the video to choose where no danmaku is drawn. Drag inside the frame to move it, or its corners to resize it.",
-        areaSmall:"Too small. Each side needs at least 5% of the video.",
-        areaLarge:"Too large. The area can cover up to half of the video.",
-        areaTooSmall:"The video is shown too small to choose an area. It needs at least 480 × 270.",
-        areaBusy:"An area cannot be chosen now, for example during an ad or in full screen.",
+        areaGuide:"Drag to choose an area. Drag inside to move it, or a corner to resize it.",
+        areaSmall:"Too small. Make each side at least 5% of the video.",
+        areaLarge:"Too large. Use up to half of the video.",
+        areaTooSmall:"The video is too small to choose an area (480 × 270 or more).",
+        areaBusy:"Not available now (for example, during an ad or in full screen).",
         areaApply:"Apply",
         areaClear:"Remove",
         areaMove:"Move",
@@ -1673,7 +1676,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 font: inherit;
                 cursor: pointer;
             }
-            #${MANAGEMENT_BAR_ID} .liveflow-restart { margin-left: auto; font-size: 22px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-restart { margin-left: auto; }
             #${MANAGEMENT_BAR_ID} .liveflow-restart:disabled { opacity:.5; cursor:default; }
             #${MANAGEMENT_BAR_ID} .liveflow-detail {
                 position: absolute;
@@ -1734,7 +1737,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             }
             #${MANAGEMENT_BAR_ID} .liveflow-state-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
             #${MANAGEMENT_BAR_ID} .liveflow-state:disabled { cursor: default; }
-            #${MANAGEMENT_BAR_ID} button:hover:enabled { background: color-mix(in srgb, currentColor 9%, transparent); }
+            #${MANAGEMENT_BAR_ID} button:hover:enabled { background-color: color-mix(in srgb, currentColor 9%, transparent); }
             #${MANAGEMENT_BAR_ID}[data-detail="true"] .liveflow-state { background: color-mix(in srgb, currentColor 14%, transparent); }
             #${MANAGEMENT_BAR_ID} .liveflow-info { display: none; }
             #${MANAGEMENT_BAR_ID}[data-opens="true"] .liveflow-info {
@@ -1758,11 +1761,35 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 gap: 8px;
                 padding-bottom: 6px;
             }
-            #${MANAGEMENT_BAR_ID} .liveflow-reload button { border: 1px solid currentColor; padding: 0 12px; }
             #${MANAGEMENT_BAR_ID} .liveflow-detail, #${MANAGEMENT_BAR_ID} .liveflow-reload { order: 1; }
-            #${MANAGEMENT_BAR_ID} .liveflow-area { font-size: 13px; }
+            /* One accent for the bar and for the frame over the video, in each theme. */
+            #${MANAGEMENT_BAR_ID}, #liveflow-avoid-layer { --liveflow-accent: #3ea6ff; --liveflow-on-accent: #0f0f0f; --liveflow-invalid: #ff8983; }
+            :root:not([dark]) #${MANAGEMENT_BAR_ID}, :root:not([dark]) #liveflow-avoid-layer { --liveflow-accent: #065fd4; --liveflow-on-accent: #fff; --liveflow-invalid: #c00; }
+            #${MANAGEMENT_BAR_ID} .liveflow-restart, #${MANAGEMENT_BAR_ID} .liveflow-area { border-radius: 22px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-icon {
+                display: block;
+                width: 22px;
+                height: 22px;
+                margin: auto;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                pointer-events: none;
+            }
             #${MANAGEMENT_BAR_ID} .liveflow-area:disabled { opacity: .5; cursor: default; }
-            #${MANAGEMENT_BAR_ID} .liveflow-area[aria-expanded="true"] { background: color-mix(in srgb, currentColor 14%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area[aria-expanded="true"] { background-color: color-mix(in srgb, currentColor 14%, transparent); }
+            /* The sign inside the frame tells the state without its colour. */
+            #${MANAGEMENT_BAR_ID} .liveflow-area-on, #${MANAGEMENT_BAR_ID} .liveflow-area-rest { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area-on, #${MANAGEMENT_BAR_ID}[data-area-state="rest"] .liveflow-area-rest { display: inline; }
+            #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area {
+                color: var(--liveflow-accent);
+                background-color: color-mix(in srgb, var(--liveflow-accent) 14%, transparent);
+            }
+            #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area:hover:enabled, #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area[aria-expanded="true"] {
+                background-color: color-mix(in srgb, var(--liveflow-accent) 24%, transparent);
+            }
             #${MANAGEMENT_BAR_ID} .liveflow-area-row { display: none; }
             #${MANAGEMENT_BAR_ID}[data-area="edit"] .liveflow-area-row, #${MANAGEMENT_BAR_ID}[data-area="info"] .liveflow-area-row {
                 display: flex;
@@ -1770,17 +1797,30 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 flex: 1 0 100%;
                 flex-wrap: wrap;
                 align-items: center;
-                gap: 8px;
+                gap: 4px;
                 box-sizing: border-box;
                 max-width: 100%;
-                padding-bottom: 6px;
+                padding-bottom: 4px;
             }
-            #${MANAGEMENT_BAR_ID} .liveflow-area-note { flex: 1 0 100%; font-size: 12px; overflow-wrap: anywhere; }
-            #${MANAGEMENT_BAR_ID} .liveflow-area-row button { border: 1px solid currentColor; padding: 0 12px; }
-            #${MANAGEMENT_BAR_ID} .liveflow-area-row button:disabled { opacity: .5; cursor: default; }
-            #${MANAGEMENT_BAR_ID} .liveflow-area-row button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 24%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-note { flex: 1 1 16em; min-width: 0; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; color: color-mix(in srgb, currentColor 75%, transparent); }
+            #${MANAGEMENT_BAR_ID}[data-area-note="reason"] .liveflow-area-note { color: var(--liveflow-invalid); }
+            /* A pill of 36 pixels inside a button of 44: the rest is a border that nobody sees but every finger finds. */
+            #${MANAGEMENT_BAR_ID} .liveflow-primary, #${MANAGEMENT_BAR_ID} .liveflow-secondary, #${MANAGEMENT_BAR_ID} .liveflow-area-mode {
+                border: solid transparent;
+                border-width: 4px 0;
+                border-radius: 22px;
+                padding: 0 16px;
+                background-clip: padding-box;
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary { color: var(--liveflow-on-accent); background-color: var(--liveflow-accent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:hover:enabled { background-color: color-mix(in srgb, var(--liveflow-accent) 86%, var(--liveflow-on-accent)); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:active:enabled { background-color: color-mix(in srgb, var(--liveflow-accent) 74%, var(--liveflow-on-accent)); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:focus-visible { outline-color: var(--liveflow-accent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:disabled { color: inherit; background-color: color-mix(in srgb, currentColor 14%, transparent); opacity: .5; cursor: default; }
+            #${MANAGEMENT_BAR_ID} .liveflow-secondary:active:enabled, #${MANAGEMENT_BAR_ID} .liveflow-area-mode:active:enabled { background-color: color-mix(in srgb, currentColor 18%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-mode[aria-pressed="true"] { color: var(--liveflow-accent); background-color: color-mix(in srgb, var(--liveflow-accent) 14%, transparent); }
             #${MANAGEMENT_BAR_ID} .liveflow-area-modes { display: none; }
-            #${MANAGEMENT_BAR_ID}[data-area-modes="true"] .liveflow-area-modes { display: flex; flex-wrap: wrap; gap: 8px; }
+            #${MANAGEMENT_BAR_ID}[data-area-modes="true"] .liveflow-area-modes { display: flex; flex-wrap: wrap; gap: 4px; }
             #${MANAGEMENT_BAR_ID}[data-area="info"] .liveflow-area-apply { display: none; }
             #${MANAGEMENT_BAR_ID} .liveflow-area-clear:disabled { display: none; }
             #${MANAGEMENT_BAR_ID}[data-state="flow"] .liveflow-state {
@@ -1817,6 +1857,18 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         write(parent, style, true, () => parent.appendChild(style));
     }
 
+    // A picture on a button, made of our own lines. The name and the state of the button are told by its label.
+    function icon(...lines) {
+        const space='http://www.w3.org/2000/svg', picture=document.createElementNS(space,'svg');
+        for(const [key,value] of [['class','liveflow-icon'],['viewBox','0 0 24 24'],['aria-hidden','true'],['focusable','false']])picture.setAttribute(key,value);
+        for(const [name,shape] of lines){
+            const path=document.createElementNS(space,'path');
+            if(name)path.setAttribute('class',name);
+            path.setAttribute('d',shape);
+            picture.appendChild(path);
+        }
+        return picture;
+    }
     function createBar() {
         const bar = document.createElement('div');
         bar.id = MANAGEMENT_BAR_ID;
@@ -1851,7 +1903,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const reset=document.createElement('button');
         reset.type='button';
         reset.className='liveflow-restart';
-        reset.textContent='↻';
+        reset.append(icon(['','M18.58 14.39A7 7 0 1 1 16.95 7.05L19.5 9.6M19.5 5v4.6h-4.6']));
         reset.title=getUiMessage('restartMoving');
         reset.setAttribute('aria-label',reset.title);
         reset.addEventListener('click',restart);
@@ -1867,6 +1919,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         actions.className='liveflow-reload';
         for(const [button,key,run] of [[confirm,'reloadPage',confirmReload],[cancel,'cancel',cancelReload]]){
             button.type='button';
+            button.className=run===confirmReload?'liveflow-primary':'liveflow-secondary';
             button.textContent=getUiMessage(key);
             button.addEventListener('click',run);
         }
@@ -1879,8 +1932,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             button.addEventListener('click',run);
             return button;
         };
-        const area=press('liveflow-area','',openArea), areaText=document.createTextNode('');
-        area.append(areaText);
+        const area=press('liveflow-area','',openArea);
+        area.append(icon(['','M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3'],
+            ['liveflow-area-on','M8.5 12.2l2.5 2.5 4.6-5.2'],['liveflow-area-rest','M10 9.5v5M14 9.5v5']));
         const panel=document.createElement('span'), noteLine=document.createElement('span'), note=document.createTextNode(''), choice=document.createElement('span');
         panel.className='liveflow-area-row';
         panel.id=MANAGEMENT_BAR_ID+'-area';
@@ -1893,12 +1947,12 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const modes=[['move','areaMove'],['tl','areaTopLeft'],['br','areaBottomRight']].map(([name,key])=>
             [name,press('liveflow-area-mode',key,runArea('mode-'+name,area=>area.mode(name)))]);
         choice.append(...modes.map(([,button])=>button));
-        const areaApply=press('liveflow-area-apply','areaApply',runArea('areaApply',area=>area.confirm()));
-        const areaCancel=press('liveflow-area-cancel','cancel',runArea('areaCancel',area=>closeArea(area)));
-        const areaClear=press('liveflow-area-clear','areaClear',runArea('areaClear',area=>{area.clear();closeArea(area);}));
+        const areaApply=press('liveflow-area-apply liveflow-primary','areaApply',runArea('areaApply',area=>area.confirm()));
+        const areaCancel=press('liveflow-area-cancel liveflow-secondary','cancel',runArea('areaCancel',area=>closeArea(area)));
+        const areaClear=press('liveflow-area-clear liveflow-secondary','areaClear',runArea('areaClear',area=>{area.clear();closeArea(area);}));
         panel.append(noteLine,choice,areaApply,areaCancel,areaClear);
         bar.append(toggle,state,reset,status,actions,area,panel);
-        return {bar,toggle,label,state,stateText,reset,status,text,actions,confirm,cancel,area,areaText,panel,note,modes,areaApply,areaCancel,areaClear,
+        return {bar,toggle,label,state,stateText,reset,status,text,actions,confirm,cancel,area,panel,note,modes,areaApply,areaCancel,areaClear,
             ...Object.fromEntries(modes.map(([name,button])=>['mode-'+name,button]))};
     }
     function paint() {

@@ -76,6 +76,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
     const document = { activeElement: null, hidden: false, fullscreenElement: null, on: [], createTextNode: data => ({ data: String(data), parentNode: null }),
         addEventListener: Node.prototype.addEventListener, removeEventListener: Node.prototype.removeEventListener };
     document.createElement = tag => new Node(tag);
+    document.createElementNS = (_space, tag) => new Node(tag);
     document.documentElement = new Node('html');
     document.head = document.documentElement.appendChild(new Node('head')); document.body = document.documentElement.appendChild(new Node('body'));
     document.activeElement = document.body;
