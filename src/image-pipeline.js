@@ -23,6 +23,10 @@ const retention = Object.freeze({ CUSTOM_EMOJI: Object.freeze({ resources: 700, 
 // `ahead` comments at the head of Pending may have their images asked for; such a wait ends unless it is renewed within `hold` ms.
 const bounds = Object.freeze({ ahead: 24, hold: 3000, waiting: 256, queue: 64, wait: 1200, waitIcon: 2400, next: 2, late: 1200, failed: 2000, tries: 3, again: Object.freeze([60000, 600000]), fade: 160 });
 const settingFor = { AVATAR: 'showAvatars', CUSTOM_EMOJI: 'emojiImages' };
+// Whose member emoji come as pictures: those of a usual comment and of the text of a Super Chat. Icons stay with usual comments, and a
+// Super Sticker has neither.
+const hasEmoji = ({ messageType }) => !messageType || messageType === 'superChat';
+const hasIcon = ({ messageType }) => !messageType;
 const qualified = (kind, url) => qualifiedForms[kind].includes(classifyImageUrl(kind, url));
 // One per Document. Member emoji always come as pictures, icons unless the user turned them off. Each request needs a comment of a current owner, every check of the
 // modules before it, and a grant of the budget that all tabs share. `status` gets one fixed word when images rest or cannot come.
@@ -265,10 +269,10 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     // Images for the comments at the head of Pending, at most `ahead`. Only an order seen now is used, nothing about later.
     function prefetch({ message, normalized, settings }, rank) {
-        if (!message || !normalized || normalized.messageType) return;
+        if (!message || !normalized || !hasEmoji(normalized)) return;
         const wants = [];
         if (allowed(EMOJI, settings)) for (const run of normalized.messageRuns ?? []) if (run?.isCustomEmoji === true) wants.push([EMOJI, run]);
-        if (allowed(AVATAR, settings)) wants.push([AVATAR, normalized]);
+        if (hasIcon(normalized) && allowed(AVATAR, settings)) wants.push([AVATAR, normalized]);
         let mine = ahead.get(message);
         const seen = new Set();
         for (const [kind, source] of wants) {
@@ -524,7 +528,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     const noPlan = Object.freeze({ avatar: false, reason: 'NOT_CURRENT', compact: () => false, framed: () => false });
     function choose(message, normalized, settings) {
         let chosen = noPlan;
-        if (!normalized.messageType && live() && document.hidden !== true) {
+        if (hasEmoji(normalized) && live() && document.hidden !== true) {
             // Images of the video before are of no use here, but a place still gets its final structure.
             const here = place === null || target() === place;
             const fit = new Set(), framed = new Set();
@@ -538,7 +542,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
                 if (known === 'READY' || known === 'QUEUED' || known === 'LOADING' || !known && refusal(EMOJI, keyOf(EMOJI, url)) === '') fit.add(url);
             }
             let reason = here ? 'DENIED' : 'NOT_CURRENT';
-            const photo = here && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
+            const photo = here && hasIcon(normalized) && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
             if (photo !== null && qualified(AVATAR, photo)) reason = store.has(keyOf(AVATAR, photo)) ? '' : refusal(AVATAR, keyOf(AVATAR, photo));
             chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, compact: run => run.isCustomEmoji === true && fit.has(run.url),
                 framed: run => run.isCustomEmoji === true && framed.has(run.url) });
@@ -548,14 +552,14 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     function show(attempt, facts, offer) {
         const { message, slots, plan } = offer;
-        if (message.messageType) return;
+        if (!hasEmoji(message)) return;
         const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, read: offer.read ?? null, launchedAt: now() };
         for (const { run, box, hold, compact, avatar } of slots) {
             if (avatar) comment.avatar = { kind: AVATAR, comment, source: message, box: avatar };
             else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact });
         }
         const list = [...comment.slots];
-        if (message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
+        if (hasIcon(message) && message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
         if (comment.avatar) comment.slots.push(comment.avatar);
         if (!list.length) return;
         const facing = target();
@@ -606,7 +610,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         },
         // A comment was admitted. After all comments of this answer are in, one look at the head of Pending. Nothing is asked for here.
         admitted(message) {
-            if (state !== 'ARMED' || !message || message.messageType) return;
+            if (state !== 'ARMED' || !message || !hasEmoji(message)) return;
             if (head && headTimer === null) headTimer = later(() => { headTimer = null; lookAhead(); }, 0);
         },
         // The head of Pending as the renderer sees it now: each item gives message, normalized and settings. Read only when armed.

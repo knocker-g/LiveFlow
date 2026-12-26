@@ -14,7 +14,7 @@ const textOf = (kind, count) => { const parts = overlayCore.segmentGraphemes(TEX
 const superChat = (text, more = {}) => ({ id: 'id', messageType: 'superChat', message: text, authorRole: 'guest', authorName: 'fixture', purchaseAmountText: '¥1,000',
     messageRuns: [{ type: 'text', text }], colors: { bodyBackgroundColor: 0xFFE62117, headerBackgroundColor: 0xFFD00000 }, ...more });
 
-function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode = 'live', rate = 1, settings = {}, box = value => value } = {}) {
+function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode = 'live', rate = 1, settings = {}, box = value => value, images = null } = {}) {
     let now = 1000;
     const animations = [], captions = { on: false, lines: [] };
     class Node {
@@ -39,6 +39,9 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             const size = this.fontSize;
             if (this.classList.contains('liveflow-danmaku-special-header')) return this.children.reduce((sum, node) => sum + node.content, 6 * (this.children.length - 1));
             if (this.classList.contains('liveflow-danmaku-special-body')) return this.children[0].content;
+            // The place of a member emoji whose picture may come has the size of a letter. Any other place is as wide as what is in it.
+            if (this.style.cssText?.includes('width:1.2em')) return 1.2 * size;
+            if (this.textContent === undefined && this.children.length) return this.children.reduce((sum, node) => sum + node.content, 0);
             return widthOf(this.text, size) + (this.classList.contains('liveflow-danmaku-amount') ? 10 : 0);
         }
         get outer() {
@@ -79,7 +82,7 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density },
         performance: { now: () => now }, overlayCore, schedulerFoundations, geometryCore, phase5Tuning: tuning.CURRENT, PHASE3_UNTUNED_RUNTIME: { subtitleMargin: 8 },
         isEffectiveDisplayActive: () => true, getCurrentMainMedia: () => ({ player, video }), ensureSubtitleGeometryObservers() {}, disconnectSubtitleGeometryObservers() {},
-        logInfo() {}, publishReplaySchedulerDiagnostic() {}, scheduleSurface() {} });
+        logInfo() {}, publishReplaySchedulerDiagnostic() {}, scheduleSurface() {}, images });
     function propose(message, level = 'NORMAL') {
         const entry = { id: message.id, footprint: {}, payload: { message } };
         return renderer.getCandidateProof(entry, { exclusionRegions: renderer.readSubtitleGeometry?.()?.exclusionRegions ?? [] }, schedulerFoundations.getDensityVisualPolicy(level));
