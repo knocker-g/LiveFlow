@@ -57,6 +57,14 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 
 公開試験は、作り物のページと応答だけを使います。実際のYouTubeとブラウザでの動きは、リリースのたびに人が確かめます。通信が切れたあとの再開は、公開試験では部品ごとにしか確かめていません。
 
+### ブランチとタグ
+
+- 製品の正本は `main` だけです。直接Pushせず、Pull Requestと、CIの `deterministic` の成功を経て統合します。Force Pushと削除はできません。承認の人数は0なので、1人でも統合できます。
+- 作業ブランチは `fix/`、`feat/`、`docs/` に、内容の短い名前を続けます。統合すると自動で消えます。
+- 30日動きのない作業ブランチは、続けるか、手元に保存して消すかを決めます。統合していないものは、保存して復元を確かめるまで消しません。
+- リリースと公開候補はタグ `v<版>`、`v<版>-rc.<番号>` で残します。動かさず、消しません。
+- 試験用の候補や検証の記録は、手元に置きます。公開のブランチやタグにはしません。
+
 ### リリース
 
 1. `manifest.json` の `version` と [CHANGELOG.md](../CHANGELOG.md) を合わせます。
@@ -153,6 +161,14 @@ These rules protect YouTube and the account of the viewer. To loosen one is a de
 | The browser uses other words for "this page does not exist" | After a page was closed in the middle of a read, no tab reads any more | `documentGone` in `read-authority-worker` |
 
 The public tests use made-up pages and answers only. The real YouTube and real browsers are checked by a person at each release. Going on after a broken connection is covered by the public tests only part by part.
+
+### Branches and tags
+
+- `main` is the only source of the product. Nothing is pushed to it directly: a change comes in through a pull request with a passing `deterministic` check. It can not be force-pushed or deleted. No approval is required, so one person can merge.
+- A working branch is called `fix/`, `feat/` or `docs/` with a short name of the subject. It is deleted by itself after the merge.
+- When a working branch has not moved for 30 days, decide whether to go on or to keep a copy locally and delete it. Do not delete an unmerged one before the copy was restored as a test.
+- Releases and candidates stay as tags, `v<version>` and `v<version>-rc.<number>`. A tag is never moved or deleted.
+- Trial candidates and records of checks stay on your own computer, not in public branches or tags.
 
 ### Release
 
