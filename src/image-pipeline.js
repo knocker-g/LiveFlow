@@ -2,6 +2,7 @@
 
 const { classifyImageUrl } = require('./image-url-gate.js');
 const { getImageCandidate } = require('./image-candidate.js');
+const { createMissingSign } = require('./missing-image.js');
 const { createImageHelper, limits } = require('./image-helper.js');
 const { createImagePermits } = require('./image-permit.js');
 const { STORAGE_KEY, normalizeSettings } = require('./settings-core.js');
@@ -294,24 +295,20 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     // A place of letter size whose image failed for sure shows a small sign of a missing picture instead of a cut text. Nothing moves.
     // While the image may still come the place stays blank. An ad, the background, the end of the store, a retired owner or a comment
     // that is no longer current leave it blank too: nothing failed there. The box keeps its accessible name (the emoji text) in all cases.
+    // A comment that is only short enough because its emoji are places (`places`) has the sign for every reason: it may consist of nothing else.
     const quietReasons = new Set(['LOST', 'NOT_CURRENT', 'ENDED']);
     let quiet = 0;
     function mark(slot, reason = 'OTHER') {
         if (slot.kind !== EMOJI || slot.marked || slot.comment?.ended && state !== 'CLOSED') return;
-        if (quiet || quietReasons.has(reason)) return;
+        if (!slot.places && (quiet || quietReasons.has(reason))) return;
         // A place of text width shows its text.
         if (!slot.compact || !slot.box) return;
         slot.marked = true;
         try {
-            // A frame with a slash: drawn by CSS in the colour of the text, no glyph, no font and no image.
-            const sign = document.createElement('span');
-            sign.setAttribute?.('aria-hidden', 'true');
-            sign.style.cssText = 'position:absolute;left:50%;top:50%;width:.72em;height:.6em;box-sizing:border-box;transform:translate(-50%,-50%);' +
-                'border:.09em solid currentColor;border-radius:.12em;opacity:.5;pointer-events:none;' +
-                'background:linear-gradient(to top right,transparent calc(50% - .05em),currentColor calc(50% - .05em),currentColor calc(50% + .05em),transparent calc(50% + .05em));';
-            slot.box.appendChild(sign);
+            slot.box.appendChild(createMissingSign(document));
         } catch { /* The place stays empty. */ }
     }
+    function markPlaces(slots) { for (const slot of slots) if (slot.places) mark({ ...slot, kind: EMOJI }); }
     // Emoji first, as before: those on screen, oldest first, then candidates. Icons: the next comments to start, so that they start with
     // their picture, then comments on screen, the last one to start first, then the other candidates, nearest the head of Pending first.
     function pick() {
@@ -443,7 +440,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             element.style.cssText = 'position:absolute;left:50%;top:50%;height:1.1em;width:auto;max-width:none;transform:translate(-50%,-50%);pointer-events:none;';
             // The place was built before the comment was measured. Only the picture is added, and the text is hidden in it.
             const { box, hold } = slot;
-            hold.style.visibility = 'hidden';
+            if (hold) hold.style.visibility = 'hidden';
             box.style.overflow = 'visible';
             box.appendChild(element);
             slot.restore = () => {
@@ -554,9 +551,9 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         const { message, slots, plan } = offer;
         if (!hasEmoji(message)) return;
         const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, read: offer.read ?? null, launchedAt: now() };
-        for (const { run, box, hold, compact, avatar } of slots) {
+        for (const { run, box, hold, compact, places, avatar } of slots) {
             if (avatar) comment.avatar = { kind: AVATAR, comment, source: message, box: avatar };
-            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact });
+            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact, places });
         }
         const list = [...comment.slots];
         if (hasIcon(message) && message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
@@ -601,7 +598,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             return choose(message, normalized, settings);
         },
         offer(node, message, slots, plan) {
-            if (state === 'ARMED' && node) offers.set(node, { message, slots, plan });
+            if (state === 'ARMED' && node) offers.set(node, { message, slots, plan }); else markPlaces(slots);
         },
         // The size the renderer read for this node before its launch, and how it reads it. Only a size of the node offered here is kept.
         measured(node, rect, read) {
@@ -623,7 +620,8 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         // Called after the queue confirmed this exact launch. The animation already runs.
         launched(attempt, facts) {
             const offer = offers.get(attempt.node);
-            if (!offer || !live()) return;
+            if (!offer) return;
+            if (!live()) { markPlaces(offer.slots); return; }
             show(attempt, facts, offer);
         },
         // Ads, navigation, a hidden display and a retired owner end the images. The comments end on their own path.

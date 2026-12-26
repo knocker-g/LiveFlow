@@ -5,6 +5,7 @@
     // Import-only private seam. The browser path below composes this same renderer
     // over its original lexical state, without a lifecycle observer.
     function createRenderer(dependencies) {
+        const { createMissingSign } = require('./missing-image.js');
         const { state: inputState, document, window, performance, overlayCore, schedulerFoundations,
             geometryCore, phase5Tuning, PHASE3_UNTUNED_RUNTIME, isEffectiveDisplayActive,
             getCurrentMainMedia, ensureSubtitleGeometryObservers, disconnectSubtitleGeometryObservers,
@@ -644,6 +645,15 @@
             try { return dependencies.images?.plan(message, normalized, settings, measuring) ?? null; } catch { return null; }
         }
 
+        // What an emoji of a comment stands in: 'LETTER' is a place with the size of a letter, 'NAME' one as wide as its name, '' no place, only the name.
+        // An image that is ready, on its way or may be asked for has the size of a letter, and so has every one of a comment that is
+        // only short enough with such places.
+        function placeOf(run, normalized, plan) {
+            if (run.type !== 'image') return '';
+            if (normalized.emojiPlaces === true && overlayCore.isMemberEmoji(run)) return 'LETTER';
+            return plan?.framed(run) ? plan.compact(run) ? 'LETTER' : 'NAME' : '';
+        }
+
         function createDanmakuNode(normalized, settingsSnapshot = state.runtimeSettings, imageSlots = null, imagePlan = null) {
             const special = normalized.messageType === 'superChat' || normalized.messageType === 'superSticker';
             const card = special && settingsSnapshot.specialPresentationMode !== 'NORMAL_APPEARANCE';
@@ -705,18 +715,23 @@
             for (const run of overlayCore.getRenderableMessageRuns(normalized, settingsSnapshot)) {
                 const displayText = run.type === 'text' ? run.text : run.alt;
                 if (typeof displayText === 'string' && displayText) {
-                    const text = document.createTextNode(displayText);
-                    if (run.type === 'image' && imagePlan?.framed(run)) {
-                        const box = document.createElement('span'), hold = document.createElement('span'), compact = imagePlan.compact(run);
-                        // An image that is ready, on its way or may be asked for has the size of a letter. Otherwise the place keeps the width of its text.
+                    const place = placeOf(run, normalized, imagePlan);
+                    if (place) {
+                        // A name that is never drawn is not built either: a comment may have 200 such places.
+                        const places = normalized.emojiPlaces === true, compact = place === 'LETTER';
+                        const box = document.createElement('span'), hold = places ? null : document.createElement('span');
                         box.style.cssText = compact ? 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;' : 'position:relative;';
-                        if (compact) { hold.style.visibility = 'hidden'; box.setAttribute?.('role', 'img'); box.setAttribute?.('aria-label', displayText); }
-                        hold.appendChild(text);
-                        box.appendChild(hold);
+                        if (compact) { if (hold) hold.style.visibility = 'hidden'; box.setAttribute?.('role', 'img'); box.setAttribute?.('aria-label', displayText); }
+                        if (hold) { hold.appendChild(document.createTextNode(displayText)); box.appendChild(hold); }
                         content.appendChild(box);
-                        imageSlots?.push({ run, box, hold, compact });
+                        if (imagePlan?.framed(run)) imageSlots?.push({ run, box, hold, compact, places });
+                        else if (imageSlots) {
+                            // Nobody will bring a picture here.
+                            box.appendChild(createMissingSign(document));
+                            imageSlots.push({ run });
+                        }
                     } else {
-                        content.appendChild(text);
+                        content.appendChild(document.createTextNode(displayText));
                         if (run.type === 'image') imageSlots?.push({ run });
                     }
                     if (displayText.trim()) hasBody = true;
@@ -807,7 +822,7 @@
         function sizeComesFrom(normalized, plan, surface, space, settings) {
             const { rect } = space, from = [settings, metricsOf(settings), window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
                 surface.left, surface.top, surface.width, surface.height, plan?.avatar === true];
-            for (const run of normalized.messageRuns) if (run.type === 'image') from.push(plan?.framed(run) ? plan.compact(run) ? 2 : 1 : 0);
+            for (const run of normalized.messageRuns) if (run.type === 'image') from.push(placeOf(run, normalized, plan));
             return from;
         }
         const sameSource = (a, b) => a !== null && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));

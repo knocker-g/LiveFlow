@@ -86,18 +86,25 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
     const renderer = createRenderer({ state, document, window,
         performance: { now: () => now }, overlayCore, schedulerFoundations, geometryCore, phase5Tuning: tuning.CURRENT, PHASE3_UNTUNED_RUNTIME: { subtitleMargin: 8 },
         isEffectiveDisplayActive: () => true, getCurrentMainMedia: () => ({ player, video }), ensureSubtitleGeometryObservers() {}, disconnectSubtitleGeometryObservers() {},
-        logInfo() {}, publishReplaySchedulerDiagnostic() {}, scheduleSurface() {}, images });
+        logInfo() {}, publishReplaySchedulerDiagnostic() {}, scheduleSurface() {}, images, isProductCurrent: () => true, resolveProductLease: lease => lease });
+    const lease = { scope: {}, pendingOwner: {}, document };
     function propose(message, level = 'NORMAL') {
         const entry = { id: message.id, footprint: {}, payload: { message } };
         return renderer.getCandidateProof(entry, { exclusionRegions: renderer.readSubtitleGeometry?.()?.exclusionRegions ?? [] }, schedulerFoundations.getDensityVisualPolicy(level));
     }
-    // The first place that the rules of the Scheduler allow, then the real launch.
-    function launch(message, level = 'NORMAL') {
+    // The first place that the rules of the Scheduler allow, then the real launch. `whole`: with the steps of the product around it, which hand the images over.
+    function launch(message, level = 'NORMAL', whole = false) {
         const proof = propose(message, level);
         if (!proof.candidates) return { refused: proof.unrepresentableSpecial ? 'UNREPRESENTABLE_SPECIAL' : proof.blockedReason };
         const allowance = tuning.CURRENT.collisionAllowances[schedulerFoundations.getDensityVisualPolicy(level).collisionAllowanceClass];
         const place = proof.candidates.find(item => overlap.prove(item.rectangle, proof.activeComments, allowance, tuning.CURRENT.normalOverlapPolicy, false).safe);
         if (!place) return { refused: 'COLLISION' };
+        if (whole) {
+            const attempt = renderer.prepareDanmaku(message, state.rendererGeneration, video, { ...place, density: level, geometryRevision: 1 }, state.runtimeSettings, null, lease);
+            if (!attempt.start()) return { refused: 'drop' };
+            attempt.markQueueConfirmed();
+            return { ...animations.at(-1), place };
+        }
         const result = renderer.renderDanmaku(message, state.rendererGeneration, video, { ...place, density: level, geometryRevision: 1 }, state.runtimeSettings);
         return result.status === 'rendered' ? { ...animations.at(-1), place } : { refused: result.status };
     }
