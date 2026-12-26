@@ -681,3 +681,12 @@ test('runtime diagnostic reports subtitle and active-danmaku rejection without r
     assert.ok([...subtitleEvents, ...activeEvents].every((event) =>
         !Object.hasOwn(event, 'candidate') && !Object.hasOwn(event, 'activeComments') && !Object.hasOwn(event, 'geometry')));
 });
+
+test('one look at the queue gives all its comments one mark, the next look another one', () => {
+    const looks = [];
+    const value = harness({ candidateProof: (item, _geometry, _density, step) => { looks.at(-1).push([item.id, step]); return { blockedReason: 'NO_USABLE_LANE' }; } });
+    for (const id of ['a', 'b', 'c']) value.enqueue(id);
+    for (let i = 0; i < 2; i++) { looks.push([]); value.fire(); }
+    for (const look of looks) { assert.ok(look.length > 1); assert.ok(look[0][1] && Object.isFrozen(look[0][1])); assert.equal(new Set(look.map(([, step]) => step)).size, 1); }
+    assert.notEqual(looks[0][0][1], looks[1][0][1]);
+});

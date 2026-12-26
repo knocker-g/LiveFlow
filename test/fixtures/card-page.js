@@ -80,9 +80,10 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
     const state = { overlayRoot: null, overlaySurface: null, laneStates: [], activeDanmaku: new Map(), rendererGeneration: 0, phase3Runtime: null, phase3RuntimeVideo: video,
         runtimeSettings: Object.freeze({ opacityPercent: 80, showUsernames: true, ...settings }), currentChatMode: mode,
         subtitleGeometryAdapter: { markDirty() {}, refresh: () => ({ geometry: { state: 'KNOWN_EMPTY' }, revision: 1 }) } };
-    const renderer = createRenderer({ state, document: { createElement: tag => new Node(tag), createTextNode: text => Object.assign(new Node('#text'), { textContent: text }) },
-        window: { getComputedStyle: node => node === player ? { width: `${width}px`, height: `${height}px` } : { fontSize: `${node.fontSize}px`, display: 'block', visibility: 'visible', opacity: '1' },
-            LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density },
+    const document = { createElement: tag => new Node(tag), createTextNode: text => Object.assign(new Node('#text'), { textContent: text }) };
+    const window = { getComputedStyle: node => node === player ? { width: `${width}px`, height: `${height}px` } : { fontSize: `${node.fontSize}px`, display: 'block', visibility: 'visible', opacity: '1' },
+        LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density };
+    const renderer = createRenderer({ state, document, window,
         performance: { now: () => now }, overlayCore, schedulerFoundations, geometryCore, phase5Tuning: tuning.CURRENT, PHASE3_UNTUNED_RUNTIME: { subtitleMargin: 8 },
         isEffectiveDisplayActive: () => true, getCurrentMainMedia: () => ({ player, video }), ensureSubtitleGeometryObservers() {}, disconnectSubtitleGeometryObservers() {},
         logInfo() {}, publishReplaySchedulerDiagnostic() {}, scheduleSurface() {}, images });
@@ -100,6 +101,6 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         const result = renderer.renderDanmaku(message, state.rendererGeneration, video, { ...place, density: level, geometryRevision: 1 }, state.runtimeSettings);
         return result.status === 'rendered' ? { ...animations.at(-1), place } : { refused: result.status };
     }
-    return { state, player, video, animations, captions, size, propose, launch, renderer, now: () => now, after: ms => { now += ms; } };
+    return { state, document, window, player, video, animations, captions, size, propose, launch, renderer, now: () => now, after: ms => { now += ms; } };
 }
 module.exports = { cardPage, superChat, textOf, widthOf };

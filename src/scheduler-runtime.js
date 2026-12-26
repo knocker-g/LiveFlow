@@ -145,11 +145,11 @@
             try { observe(Object.freeze(event)); } catch {}
         }
 
-        function isSafe(item, densityLevel) {
-            if (!evaluationObserver) return evaluateItem(item, densityLevel, null);
+        function isSafe(item, densityLevel, step) {
+            if (!evaluationObserver) return evaluateItem(item, densityLevel, null, step);
             const evaluation = { outcome: 'NOT_SAFE' };
             try {
-                const result = evaluateItem(item, densityLevel, evaluation);
+                const result = evaluateItem(item, densityLevel, evaluation, step);
                 if (result === true) evaluation.outcome = 'SAFE';
                 else if (result?.discard === true) evaluation.outcome = 'UNREPRESENTABLE_SPECIAL';
                 return result;
@@ -159,7 +159,7 @@
             } finally { evaluationObserver.deliver(item, evaluation.outcome); }
         }
 
-        function evaluateItem(item, densityLevel, evaluation) {
+        function evaluateItem(item, densityLevel, evaluation, step) {
             const itemState = itemStates.get(item) || { evaluated: 0, collisionBlocked: false, safeSeen: false, alreadyStaleOnEnqueue: false };
             itemState.evaluated += 1;
             itemState.surfaceMismatch = false;
@@ -174,7 +174,7 @@
             const densityPolicy = foundations.getDensityVisualPolicy(densityLevel);
             const allowanceClass = densityPolicy?.collisionAllowanceClass;
             const allowance = allowanceClass ? config.collisionAllowances?.[allowanceClass] : null;
-            const proof = candidateProof(item, geometryState, densityPolicy);
+            const proof = candidateProof(item, geometryState, densityPolicy, step);
             if (proof?.unrepresentableSpecial === true) {
                 notify({ type: 'UNREPRESENTABLE_SPECIAL' });
                 return Object.freeze({ discard: true, reason: 'UNREPRESENTABLE_SPECIAL' });
