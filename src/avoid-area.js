@@ -96,11 +96,16 @@ function handlesOf(rect, shown) {
 }
 const holds = (box, x, y, width = HANDLE, height = HANDLE) => x >= box.left && x <= box.left + width && y >= box.top && y <= box.top + height;
 
+// How far outside of the area the comments come back, in lengths of the screen: 1% of the width of the picture that is seen, from 4 to 24.
+const fadeOf = width => clamp(width / 100, 4, 24);
+
 // Two bands laid over each other: one leaves out the columns of the area, the other its rows. Together only the area itself stays empty.
-function maskImage(edges) {
+// Outside, each band comes back over the length of the fade. With a and b of the two bands a point shows a + b - ab of a comment, also at the
+// corners. A fade that is cut off by the edge of the layer keeps its slope.
+function maskImage(edges, fade = { x: 0, y: 0 }) {
     const n = value => `${Math.round(value * 1000) / 1000}px`;
-    const band = (to, a, b) => `linear-gradient(to ${to}, #000 ${n(a)}, transparent ${n(a)}, transparent ${n(b)}, #000 ${n(b)})`;
-    return `${band('right', edges.left, edges.right)}, ${band('bottom', edges.top, edges.bottom)}`;
+    const band = (to, a, b, f) => `linear-gradient(to ${to}, #000 ${n(a - f)}, transparent ${n(a)}, transparent ${n(b)}, #000 ${n(b + f)})`;
+    return `${band('right', edges.left, edges.right, fade.x)}, ${band('bottom', edges.top, edges.bottom, fade.y)}`;
 }
 
 // The end of a gesture that has lost its layer must not reach the video, where it would pause or seek.
@@ -161,7 +166,9 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
         const seen = toScreen(wanted, view.picture), local = at.space.toLocal(seen);
         // The layer keeps its place under running comments, so the place it really has counts.
         const left = local.left - at.space.rect.left - at.left, top = local.top - at.space.rect.top - at.top;
-        const image = maskImage({ left, top, right: left + local.width, bottom: top + local.height });
+        // A length of the screen becomes one of the layer once, each direction by its own scale.
+        const fade = fadeOf(view.shown.width);
+        const image = maskImage({ left, top, right: left + local.width, bottom: top + local.height }, { x: fade / at.space.x, y: fade / at.space.y });
         if (masked?.surface === at.surface && masked.image === image) return true;
         if (masked && masked.surface !== at.surface) unmask();
         Object.assign(at.surface.style, { maskMode: 'alpha', maskComposite: 'add', maskRepeat: 'no-repeat', maskSize: '100% 100%', maskPosition: '0px 0px',
@@ -390,4 +397,4 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
     return Object.freeze({ state, begin, confirm, cancel: end, clear, mode, interrupt: end, schedule, refresh, launching, dispose });
 }
 
-module.exports = Object.freeze({ LIMITS, videoKey, pictureOf, visiblePart, largeEnough, judge, moved, stretched, handlesOf, maskImage, createAvoidArea });
+module.exports = Object.freeze({ LIMITS, videoKey, pictureOf, visiblePart, largeEnough, judge, moved, stretched, handlesOf, fadeOf, maskImage, createAvoidArea });
