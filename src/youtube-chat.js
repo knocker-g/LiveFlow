@@ -586,6 +586,19 @@
             return Object.freeze(result);
         }
 
+        // Whether all of these changes were made by this renderer to its own drawing. They say nothing about the captions. One change by
+        // anyone else among them, also a foreign element in the layer of the comments, and all of them count.
+        function isOwnDrawing(changes) {
+            const { overlayRoot, overlaySurface } = state;
+            const layer = node => node === overlayRoot || node === overlaySurface;
+            const mine = node => rendererResources.get(node) === instance && !layer(node);
+            return Boolean(overlayRoot) && changes?.length > 0 && Array.from(changes).every(({ type, target, addedNodes, removedNodes }) => {
+                if (layer(target)) return type === 'attributes' || [...addedNodes, ...removedNodes].every(mine);
+                for (let node = target; node; node = node.parentNode) if (mine(node)) return true;
+                return false;
+            });
+        }
+
         function readSubtitleGeometry() {
             const media = getCurrentMainMedia();
             if (!media || !geometryCore) {
@@ -1081,7 +1094,7 @@
                 return marked;
             },
             noteSurface,
-            snapshotActiveGeometry, readSubtitleGeometry, isCaptionTrackEnabled,
+            snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, isCaptionTrackEnabled,
             createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
             prepareDanmaku,
             recognizeProof(proof) { const receipt = lifecycleProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
@@ -2264,7 +2277,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         // initialization. Never select a later renderer from a shared pointer.
         const originalRenderer = renderer;
         if (typeof MutationObserver === 'function') {
-            subtitleMutationObserver = new MutationObserver(() => originalRenderer.markSubtitleGeometryDirty(geometryCore.DIRTY_SIGNALS.MUTATION));
+            subtitleMutationObserver = new MutationObserver(changes => {
+                if (!originalRenderer.isOwnDrawing(changes)) originalRenderer.markSubtitleGeometryDirty(geometryCore.DIRTY_SIGNALS.MUTATION);
+            });
             subtitleMutationObserver.observe(player, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-pressed'] });
         }
         if (typeof ResizeObserver === 'function') {
