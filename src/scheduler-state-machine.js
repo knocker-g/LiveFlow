@@ -153,11 +153,13 @@
                     densityProvenance = null;
                 }
             }
+            // Lives as long as this one look at the waiting comments. What was read for it is valid for no other.
+            const step = Object.freeze({});
             const selection = queue.evaluate({
                 scanDepth: config.scanDepth,
                 cohortMaximumItems: config.cohortMaximumItems,
                 cohortMaximumSpan: config.cohortMaximumSpan,
-                isSafe: (item) => isSafe(item, density.level),
+                isSafe: (item) => isSafe(item, density.level, step),
                 policy,
                 now,
                 onDiscard: removal => notify({ type: 'STRUCTURAL_DROPPED', state, ...removal })

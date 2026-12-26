@@ -758,39 +758,74 @@
             return [...state.activeDanmaku.values()].filter(record => !record.productAttempt || record.productAttempt.started).length;
         }
 
-        function getCandidateProof(entry, geometryState, densityPolicy) {
-            const media = getCurrentMainMedia();
+        // A waiting comment is looked at many times. Its normal form is made once, and its box is measured again only when something that its size
+        // comes from is not the same. The launch uses nothing of it: it measures its own node and refuses another size. After a refusal all is
+        // measured again. What is kept for a comment is gone with its entry in the queue.
+        let waiting = new WeakMap();
+        function forgetSizes() { waiting = new WeakMap(); }
+        function normalOf(entry) {
+            const { message } = entry.payload;
+            let kept = waiting.get(entry);
+            if (!kept || kept.message !== message) waiting.set(entry, kept = { message, normalized: overlayCore.normalizeDanmakuMessage(message), from: null, size: null });
+            return kept;
+        }
+        function sizeComesFrom(normalized, plan, surface, space, settings) {
+            const { rect } = space, from = [settings, window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
+                surface.left, surface.top, surface.width, surface.height, plan?.avatar === true];
+            for (const run of normalized.messageRuns) if (run.type === 'image') from.push(plan?.framed(run) ? plan.compact(run) ? 2 : 1 : 0);
+            return from;
+        }
+        const sameSource = (a, b) => a !== null && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+
+        // What all comments of one look at the queue share is read once for it. Without a `step`, and in the next one, it is read again.
+        const steps = new WeakMap();
+        function readerOf(step) {
+            if (!step) return (_name, read) => read();
+            let known = steps.get(step);
+            if (!known) steps.set(step, known = new Map());
+            return (name, read) => { if (!known.has(name)) known.set(name, read()); return known.get(name); };
+        }
+
+        function getCandidateProof(entry, geometryState, densityPolicy, step) {
+            const once = readerOf(step), media = once('media', getCurrentMainMedia);
             if (!media || !overlayCore.isMainContentPlaybackEligible(media.player, media.video)) return { blockedReason: 'OTHER' };
-            const normalized = overlayCore.normalizeDanmakuMessage(entry.payload.message);
+            const kept = normalOf(entry), { normalized } = kept;
             if (!normalized) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             entry.payload.settingsSnapshot = state.runtimeSettings;
             if (!attachOverlay(media.player) || !state.overlaySurface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            const space = readPlayerSpace(media.player);
-            const surface = surfaceInUse(readVideoSurface(media, space));
+            const space = once('space', () => readPlayerSpace(media.player));
+            const surface = once('surface', () => surfaceInUse(readVideoSurface(media, space)));
             if (!surface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             if (!applyOverlaySurfaceRect(surface)) {
                 noteSurface();
                 return { blockedReason: state.activeDanmaku.size > 0 ? 'SURFACE_RECT_MISMATCH' : 'CANDIDATE_GEOMETRY_INVALID' };
             }
-            const surfaceBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
-            const probe = createDanmakuNode(normalized, entry.payload.settingsSnapshot, null,
-                planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true));
-            if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            state.overlaySurface.appendChild(probe);
-            const specialFit = applySpecialFit(probe, surface.width);
-            if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
+            // Before the probe, which would have the positions worked out again.
+            const surfaceBounds = once('bounds', () => space.toLocal(state.overlaySurface.getBoundingClientRect()));
+            const readActive = () => once('active', () => snapshotActiveGeometry(surfaceBounds, space));
+            if (step) readActive();
+            const plan = planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true);
+            const from = sizeComesFrom(normalized, plan, surface, space, entry.payload.settingsSnapshot), fontsLoad = document.fonts?.status === 'loading';
+            if (fontsLoad || !sameSource(kept.from, from)) {
+                kept.from = null;
+                const probe = createDanmakuNode(normalized, entry.payload.settingsSnapshot, null, plan);
+                if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
+                state.overlaySurface.appendChild(probe);
+                const specialFit = applySpecialFit(probe, surface.width);
+                if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
+                    probe.remove();
+                    return { unrepresentableSpecial: true };
+                }
+                if (!specialFit) {
+                    probe.remove();
+                    return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
+                }
+                const { width, height } = space.toLocal(probe.getBoundingClientRect());
                 probe.remove();
-                return { unrepresentableSpecial: true };
+                kept.size = { specialFit, width, height };
+                if (!fontsLoad && width > 0 && height > 0) kept.from = from;
             }
-            if (!specialFit) {
-                probe.remove();
-                return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            }
-            const measured = space.toLocal(probe.getBoundingClientRect());
-            probe.remove();
-            const metrics = overlayCore.createRenderedTextMetrics(normalized.text, measured.width);
-            const width = metrics?.renderedWidth;
-            const height = measured.height;
+            const { specialFit, width, height } = kept.size;
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const laneCount = overlayCore.calculateLaneCount(surface.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
             const playbackRate = state.currentChatMode === 'replay' ? media.video.playbackRate : 1;
@@ -807,9 +842,9 @@
                 phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
-            const activeComments = snapshotActiveGeometry(surfaceBounds, space);
+            const activeComments = readActive();
             if (!activeComments) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            const captionsEnabled = isCaptionTrackEnabled(media.player);
+            const captionsEnabled = once('captions', () => isCaptionTrackEnabled(media.player));
             const reservedBottomLaneStart = captionsEnabled ? Math.max(0, laneCount - 2) : laneCount;
             const lanePitch = phase5Tuning.lineHeight + phase5Tuning.laneGap;
             const hardExclusions = geometryState.exclusionRegions.slice();
@@ -939,6 +974,7 @@
             state.overlaySurface.appendChild(node);
             const specialFit = applySpecialFit(node, surfaceRect.width);
             if (!specialFit || specialFit.result === 'UNREPRESENTABLE_SPECIAL') {
+                forgetSizes();
                 node.remove();
                 return { status: 'drop' };
             }
@@ -980,6 +1016,7 @@
                 !(phase5Tuning.normalOverlapPolicy
                     ? window.LiveFlowNormalOverlapPolicy.prove(commitRectangle, activeGeometry, allowance, phase5Tuning.normalOverlapPolicy, ['DENSE', 'MAX_READABLE'].includes(launchProof.density))
                     : window.LiveFlowSchedulerFoundations.proveBoundedCollisionSafe(launchProof.rectangle, activeGeometry, allowance)).safe) {
+                forgetSizes();
                 node.remove();
                 return { status: 'drop' };
             }
@@ -1104,7 +1141,7 @@
                 if (signal === geometryCore.DIRTY_SIGNALS.RESIZE) noteSurface();
                 return marked;
             },
-            noteSurface,
+            noteSurface, forgetSizes,
             snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, isCaptionTrackEnabled,
             createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
             prepareDanmaku,
@@ -2525,6 +2562,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     listen(document,'fullscreenchange', handleGeometryChange);
     listen(window.visualViewport,'resize', handleGeometryChange);
     listen(window.visualViewport,'scroll', handleGeometryChange);
+    listen(document.fonts, 'loadingdone', () => renderer.forgetSizes());
 
     function bindManagement(restorePresentation = false) {
         if (!live || !session.managementCurrent()) return;
