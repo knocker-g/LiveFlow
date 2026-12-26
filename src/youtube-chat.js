@@ -577,13 +577,13 @@
                 const rect = space.toLocal(node.getBoundingClientRect());
                 if (![rect.left, rect.top, rect.width, rect.height, trajectory.velocity].every(Number.isFinite) ||
                     rect.width <= 0 || rect.height <= 0 || trajectory.velocity <= 0) return null;
-                result.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+                result.push(Object.freeze({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
                     velocity: trajectory.velocity, anchorIndex: trajectory.anchorIndex,
                     exitX: surfaceBounds.left, surfaceRight: surfaceBounds.right,
                     semanticClass: trajectory.semanticClass,
-                    occlusionEpisodes, occlusionHistoryKnown: occlusionHistoryKnown === true });
+                    occlusionEpisodes, occlusionHistoryKnown: occlusionHistoryKnown === true }));
             }
-            return result;
+            return Object.freeze(result);
         }
 
         function readSubtitleGeometry() {

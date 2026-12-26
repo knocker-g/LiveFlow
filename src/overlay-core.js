@@ -28,10 +28,11 @@
     const DANMAKU_MAX_TIMESTAMP_GAP_MS = 450;
     const DANMAKU_MIN_TARGET_DURATION_MS = 6400;
 
+    let segmenter = null;
     function segmentGraphemes(value) {
         if (typeof value !== 'string' || value.length === 0) return Object.freeze([]);
         if (typeof Intl?.Segmenter === 'function') {
-            const segmenter = new Intl.Segmenter('und', { granularity: 'grapheme' });
+            segmenter ??= new Intl.Segmenter('und', { granularity: 'grapheme' });
             return Object.freeze(Array.from(segmenter.segment(value), ({ segment }) => segment));
         }
         // Chrome supports Intl.Segmenter; this fallback keeps code points intact without UTF-16 splitting.
