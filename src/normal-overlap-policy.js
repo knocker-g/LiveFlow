@@ -45,10 +45,13 @@
         return merged;
     }
 
-    function episodeIntervals(subject, neighbours, at) {
+    function futureIntervals(subject, pairs, at) {
         return mergeIntervals([...(subject.occlusionEpisodes || []).filter(i => i[1] >= at).map(i => [...i]),
-            ...neighbours.filter(r => vertical(subject, r) > 0).map(r => pair(subject, r))
-                .filter(p => p.end > p.start).map(p => [at + p.start, at + p.end])]);
+            ...pairs.filter(p => p.end > p.start).map(p => [at + p.start, at + p.end])]);
+    }
+
+    function episodeIntervals(subject, neighbours, at) {
+        return futureIntervals(subject, neighbours.filter(r => vertical(subject, r) > 0).map(r => pair(subject, r)), at);
     }
 
     function recordEpisodes(candidate, active, at) {
@@ -58,10 +61,11 @@
             : Object.freeze([]));
     }
 
-    function aggregate(subject, neighbours, policy, at) {
-        const related = neighbours.filter(r => vertical(subject, r) > 0).map(r => ({ r, p: pair(subject, r) }));
+    // `pairs` holds what was already worked out for this subject against a neighbour.
+    function aggregate(subject, neighbours, policy, at, pairs) {
+        const related = neighbours.filter(r => vertical(subject, r) > 0).map(r => ({ r, p: pairs?.get(r) ?? pair(subject, r) }));
         if (!subject.occlusionHistoryKnown && related.some(({ r }) => intersection(subject, r, 0, true) > 0)) return 'OVERLAP_HISTORY_UNKNOWN';
-        const intervals = episodeIntervals(subject, neighbours, at);
+        const intervals = futureIntervals(subject, related.map(({ p }) => p), at);
         let start = null, end = null;
         for (const interval of intervals) {
             if (start === null || interval[0] > end) { start = interval[0]; end = interval[1]; }
@@ -93,7 +97,31 @@
         return null;
     }
 
+    // The same place, running comments and rules are asked about twice: for the order of the places and for the choice. The second time has the
+    // first answer. Only for objects that cannot change; the answers live as long as the list of the running comments that they are about.
+    const answers = new WeakMap();
+    const fixed = value => typeof value === 'object' && value !== null && Object.isFrozen(value);
     function prove(candidate, active, allowance, policy = C, relax = true) {
+        if (![candidate, active, allowance, policy].every(fixed) || !Array.isArray(active)) return work(candidate, active, allowance, policy, relax);
+        let about = answers.get(active);
+        if (!about) answers.set(active, about = { sides: active.every(fixed) ? [] : null, places: new WeakMap() });
+        if (!about.sides) return work(candidate, active, allowance, policy, relax);
+        const known = about.places.get(candidate);
+        if (known && known.allowance === allowance && known.policy === policy && known.relax === relax) return known.result;
+        const result = work(candidate, active, allowance, policy, relax, about.sides);
+        about.places.set(candidate, { allowance, policy, relax, result });
+        return result;
+    }
+
+    // `sides` holds the edges of the surface for which these running comments are known to be sound.
+    function soundActive(candidate, active, sides) {
+        if (sides?.some(side => side.exitX === candidate.exitX && side.surfaceRight === candidate.surfaceRight)) return true;
+        if (active.some(r => !valid(r) || r.exitX !== candidate.exitX || r.surfaceRight !== candidate.surfaceRight)) return false;
+        if (sides && !sides.length) sides.push({ exitX: candidate.exitX, surfaceRight: candidate.surfaceRight });
+        return true;
+    }
+
+    function work(candidate, active, allowance, policy, relax, sides) {
         const strict = () => foundations.proveBoundedCollisionSafe(candidate, active, allowance);
         if (!policy) return strict();
         const canRelax = relax && candidate?.semanticClass === 'NORMAL';
@@ -103,15 +131,16 @@
             ['maximumVerticalFraction', 'maximumHorizontalFraction', 'maximumPairAreaFraction', 'minimumVisibleFraction', 'minimumClippedVisibleFraction'].some(k => policy[k] < 0 || policy[k] > 1)) {
             return Object.freeze({ safe: false, reason: 'INVALID_OVERLAP_POLICY' });
         }
-        if (!valid(candidate) || !Array.isArray(active) || active.some(r => !valid(r) || r.exitX !== candidate.exitX || r.surfaceRight !== candidate.surfaceRight)) {
+        if (!valid(candidate) || !Array.isArray(active) || !soundActive(candidate, active, sides)) {
             return Object.freeze({ safe: false, reason: 'INVALID_OVERLAP_GEOMETRY' });
         }
-        const affected = [];
+        const affected = [], pairs = new Map();
         const at = Number.isFinite(candidate.snapshotAt) ? candidate.snapshotAt : 0;
         for (const a of active) {
             const v = vertical(candidate, a);
             if (!v) continue;
             const p = pair(candidate, a);
+            pairs.set(a, p);
             const shallow = canRelax && a.semanticClass === 'NORMAL' && v / candidate.height <= policy.maximumVerticalFraction && v / a.height <= policy.maximumVerticalFraction;
             if (!shallow) {
                 const result = foundations.proveBoundedCollisionSafe(candidate, [a], allowance);
@@ -127,7 +156,7 @@
         }
         const objects = [candidate, ...active];
         for (const subject of [...(candidate.semanticClass === 'NORMAL' ? [candidate] : []), ...affected]) {
-            const reason = aggregate(subject, objects.filter(r => r !== subject), policy, at);
+            const reason = aggregate(subject, objects.filter(r => r !== subject), policy, at, subject === candidate ? pairs : null);
             if (reason) return Object.freeze({ safe: false, reason });
         }
         return Object.freeze({ safe: true, reason: 'SAFE' });
