@@ -365,6 +365,42 @@ test('main and side buttons are told apart, keep 44 pixels and share one accent 
     await w.click('area'); assert.equal(w.bar.dataset.areaNote, ''); await w.drag(.6, .1, .61, .2); assert.equal(w.bar.dataset.areaNote, 'reason');
 });
 
+const seen = node => { const r = node.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width, r.height]; };
+test('the frame and the four corners lie where they are taken hold of, 12 pixels to see and 44 to hold', async () => {
+    for (const scale of [1, .5]) {
+        const w = await playing({ width: 1920, height: 1080 }); await w.size({ view: { scale, scaleY: scale } }); await w.click('area'); await w.drag(.1, .1, .4, .5);
+        const box = w.film.getBoundingClientRect(), x = part => box.left + part * box.width, y = part => box.top + part * box.height;
+        near(seen(w.shape), [x(.25), y(.3), .3 * box.width, .4 * box.height], .01);
+        const corners = [[.1, .1], [.4, .1], [.1, .5], [.4, .5]]; w.dots.forEach((dot, i) => near(seen(dot), [x(corners[i][0]), y(corners[i][1]), 12, 12], .01));
+        for (const [dx, held] of [[21, true], [23, false]]) {
+            w.pointer('down', { clientX: x(.4) + dx, clientY: y(.5) + 21 }); assert.equal(w.dots[3].getAttribute('data-look') === 'held', held); w.pointer('up', { clientX: x(.4) + dx, clientY: y(.5) + 21 }); near(w.hole().part, [.1, .1, .4, .5]);
+        }
+    }
+});
+
+test('what is under the pointer, held or not allowed is shown, and nothing of it moves the area', async () => {
+    const w = await playing(); await w.click('area'); await w.drag(.1, .1, .4, .5); const looks = () => w.dots.map(n => n.getAttribute('data-look'));
+    w.host.style = new Proxy({}, { set() { throw Error('the page would see this'); } });
+    w.pointer('move', .4, .5); assert.deepEqual(looks(), ['', '', '', 'near']); assert.equal(w.stage.style.cursor, 'nwse-resize'); assert.equal(w.frames.size, 0);
+    w.pointer('move', .4, .1); assert.deepEqual(looks(), ['', 'near', '', '']); assert.equal(w.stage.style.cursor, 'nesw-resize');
+    w.pointer('leave', .4, .1); assert.deepEqual(looks(), ['', '', '', '']); assert.equal(w.stage.style.cursor, ''); near(w.hole().part, [.1, .1, .4, .5]);
+    w.pointer('down', .1, .1); assert.deepEqual(looks(), ['held', '', '', '']); w.pointer('move', .12, .12); w.frame(); assert.deepEqual(looks(), ['held', '', '', '']); w.pointer('up', .12, .12); assert.ok(!looks().includes('held'));
+    w.pointer('down', .25, .3); assert.equal(w.shape.getAttribute('data-held'), 'true'); w.pointer('up', .25, .3); assert.equal(w.shape.getAttribute('data-held'), 'false');
+    assert.equal(w.stage.getAttribute('data-invalid'), 'false'); await w.drag(.6, .1, .61, .2); assert.equal(w.stage.getAttribute('data-invalid'), 'true');
+    await w.drag(.6, .5, .8, .8); assert.equal(w.stage.getAttribute('data-invalid'), 'false');
+});
+
+test('the look stays in its own tree, leaves the mask a plain rectangle and goes with the editing', async () => {
+    for (const way of ['area-apply', 'area-cancel']) {
+        const w = await playing(); await w.click('area'); await w.drag(.1, .1, .4, .5);
+        const css = w.host.shadow.childNodes[0].textContent, before = w.player.childNodes.length;
+        assert.equal(w.host.id, 'liveflow-avoid-layer'); assert.match(css, /--edge: var\(--liveflow-accent, #3ea6ff\)/); assert.match(css, /border-radius: 4px/); assert.match(css, /@media \(hover: hover\)/); assert.match(css, /\.dot \{[^}]*pointer-events: none/);
+        assert.match(css, /\.frame:focus-visible \{ outline: 2px/); assert.doesNotMatch(css, /animation|transition|url\(/);
+        assert.doesNotMatch(w.surface.style.maskImage, /radial|url/); assert.equal(w.stage.textContent, '', 'no words and no numbers over the video');
+        await w.click(way); assert.equal(w.host, null); assert.equal(w.player.childNodes.length, before - 1); assert.equal(w.document.getElementById('liveflow-avoid-layer'), null);
+    }
+});
+
 const mixed = Array.from({ length: 60 }, (_, i) => message('c' + i, i % 9 === 4 ? { messageType: 'superChat', purchaseAmountText: '100', colors: {} } : {}));
 async function run(options, prepare) {
     const w = await open(options); w.feed(mixed.slice(0, 2)); await w.pass(1000); await prepare(w);

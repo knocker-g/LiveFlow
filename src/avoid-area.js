@@ -4,7 +4,7 @@
 //
 // The area is kept once, as four edges from 0 to 1 of the picture of the video. What is cut off or rounded for one size is never written back.
 const LIMITS = Object.freeze({ width: 480, height: 270, side: 0.05, surface: 0.5 });
-const HANDLE = 44, STEP = 0.01, RULER = 1000;
+const HANDLE = 44, DOT = 12, STEP = 0.01, RULER = 1000;
 const EDGES = Object.freeze(['left', 'top', 'right', 'bottom']);
 const MASK = Object.freeze(['maskImage', 'maskMode', 'maskComposite', 'maskRepeat', 'maskSize', 'maskPosition', 'maskOrigin', 'maskClip']);
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
@@ -98,6 +98,28 @@ const holds = (box, x, y, width = HANDLE, height = HANDLE) => x >= box.left && x
 
 // How far outside of the area the comments come back, in lengths of the screen: 3% of the width of the picture that is seen, from 12 to 48.
 const fadeOf = width => clamp(width * 0.03, 12, 48);
+
+// The look of the editing, inside its own shadow tree. The accent comes from the style of the bar. Nothing of it is part of the mask, and
+// what is only an ornament takes no pointer.
+const LOOK = `
+    .stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; --edge: var(--liveflow-accent, #3ea6ff); }
+    .stage[data-invalid="true"] { --edge: #ff4e45; }
+    .frame {
+        position: absolute; box-sizing: border-box; border: 1.5px solid var(--edge); border-radius: 4px; outline: none; cursor: move; touch-action: none;
+        background: color-mix(in srgb, var(--edge) 12%, transparent);
+        box-shadow: 0 1px 6px rgba(0, 0, 0, .35), 0 0 0 9999px rgba(0, 0, 0, .3);
+    }
+    .stage[data-invalid="true"] .frame { border-style: dashed; }
+    .frame[data-held="true"] { background: color-mix(in srgb, var(--edge) 20%, transparent); }
+    .frame:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    .dot {
+        position: absolute; box-sizing: border-box; border: 2px solid var(--edge); border-radius: 50%; background: #fff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, .4); pointer-events: none;
+    }
+    @media (hover: hover) { .dot[data-look="near"] { transform: scale(1.25); } }
+    .dot[data-look="held"] { transform: scale(1.25); background: var(--edge); border-color: #fff; }
+`;
+const CURSORS = Object.freeze({ tl: 'nwse-resize', br: 'nwse-resize', tr: 'nesw-resize', bl: 'nesw-resize' });
 
 // Two bands laid over each other: one leaves out the columns of the area, the other its rows. Together only the area itself stays empty.
 // Outside, each band comes back over the length of the fade. With a and b of the two bands a point shows a + b - ab of a comment, also at the
@@ -231,14 +253,31 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
         };
         const seen = toScreen(edit.draft, view.picture);
         put(edit.frame, seen);
-        edit.frame.style.borderStyle = edit.judge === 'ok' ? 'solid' : 'dashed';
         edit.handles = handlesOf(seen, view.shown);
         if (!edit.handles) edit.modes = true;
         for (const [name, node] of Object.entries(edit.dots)) {
             node.style.display = edit.handles && !edit.mode ? 'block' : 'none';
-            if (edit.handles) put(node, { left: edit.handles[name].left + 14, top: edit.handles[name].top + 14, width: 16, height: 16 });
+            if (edit.handles) put(node, { left: edit.handles[name].left + (HANDLE - DOT) / 2, top: edit.handles[name].top + (HANDLE - DOT) / 2, width: DOT, height: DOT });
         }
+        dress();
         return true;
+    }
+    // Shows what is held or under the pointer. It reads and changes no place.
+    function dress() {
+        const { stage, frame: shape, dots, drag: held, near, judge: now } = edit;
+        const mark = (node, name, value) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
+        mark(stage, 'data-invalid', String(now !== 'ok'));
+        mark(shape, 'data-held', String(held?.kind === 'move'));
+        for (const [name, node] of Object.entries(dots)) mark(node, 'data-look', held?.kind === name ? 'held' : !held && near === name ? 'near' : '');
+        const cursor = CURSORS[held?.kind ?? near] ?? '';
+        if (stage.style.cursor !== cursor) stage.style.cursor = shape.style.cursor = cursor;
+    }
+    const cornerAt = (x, y) => edit.handles && !edit.mode ? Object.keys(edit.handles).reverse().find(name => holds(edit.handles[name], x, y)) ?? null : null;
+    function hover(event) {
+        const near = event.type === 'pointerleave' ? null : cornerAt(event.clientX, event.clientY);
+        if (edit.drag || near === edit.near) return;
+        edit.near = near;
+        dress();
     }
     function begin() {
         if (disposed || edit || !current() || !displayActive() || document.fullscreenElement || !supported()) return 'busy';
@@ -248,20 +287,22 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
         if (!largeEnough(view.shown)) { if (!area) watch(null); return 'size'; }
         const node = (tag, css) => { const made = document.createElement(tag); made.style.cssText = css; return made; };
         const host = node('div', 'position:absolute;inset:0;z-index:3000;pointer-events:auto;touch-action:none;cursor:crosshair;user-select:none;');
-        const root = host.attachShadow({ mode: 'closed' });
+        host.id = 'liveflow-avoid-layer';
+        const root = host.attachShadow({ mode: 'closed' }), sheet = document.createElement('style');
+        sheet.textContent = LOOK;
         const ruler = node('div', `position:absolute;left:0;top:0;width:${RULER}px;height:${RULER}px;visibility:hidden;pointer-events:none;`);
         // The ruler is larger than a small player. Nothing of it may widen the page.
-        const box = node('div', 'position:absolute;inset:0;overflow:hidden;touch-action:none;');
-        const shape = node('div', 'position:absolute;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 1px #000,inset 0 0 0 1px #000;background:rgba(255,255,255,.12);cursor:move;outline:none;touch-action:none;');
+        const box = node('div', ''), shape = node('div', '');
+        box.className = 'stage'; shape.className = 'frame';
         shape.tabIndex = 0;
         shape.setAttribute('role', 'group');
         shape.setAttribute('aria-label', label());
         const dots = {};
-        for (const name of ['tl', 'tr', 'bl', 'br']) dots[name] = node('div', 'position:absolute;box-sizing:border-box;border:2px solid #000;background:#fff;border-radius:50%;pointer-events:none;');
+        for (const name of ['tl', 'tr', 'bl', 'br']) { dots[name] = node('div', ''); dots[name].className = 'dot'; }
         box.append(ruler, shape, ...Object.values(dots));
-        root.append(box);
+        root.append(sheet, box);
         const bounds = boundsOf(view.picture, view.shown);
-        edit = { host, frame: shape, ruler, dots, key: now, player: view.player, sign: sign(view), view, draft: null, valid: null, judge: 'ok',
+        edit = { host, stage: box, frame: shape, near: null, ruler, dots, key: now, player: view.player, sign: sign(view), view, draft: null, valid: null, judge: 'ok',
             pointers: new Set(), drag: null, blocked: false, point: null, handles: null, mode: null, modes: false, removers: [] };
         set(area ? { ...area } : { left: (bounds.left + bounds.right) / 2, top: (bounds.top + bounds.bottom) / 2, right: bounds.right, bottom: bounds.bottom });
         const mine = edit, on = (target, type, run) => {
@@ -272,11 +313,9 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
         // While the layer is there the page gets nothing of a pointer over the video.
         for (const type of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'touchend', 'touchcancel'])
             on(host, type, event => { event.stopPropagation(); if (type === 'contextmenu') event.preventDefault(); });
-        for (const [type, run] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', lost], ['lostpointercapture', lost]])
+        for (const [type, run] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', lost], ['lostpointercapture', lost], ['pointerleave', hover]])
             on(host, type, event => { event.stopPropagation(); if (event.isTrusted === true) run(event); });
         on(host, 'keydown', press);
-        on(shape, 'focus', () => { shape.style.outline = '3px solid #3ea6ff'; });
-        on(shape, 'blur', () => { shape.style.outline = 'none'; });
         view.player.appendChild(host);
         refresh();
         if (!edit) return 'busy';
@@ -316,14 +355,15 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
         refresh();
         if (!edit) return;
         const x = event.clientX, y = event.clientY, seen = toScreen(edit.draft, edit.view.picture);
-        const corner = edit.handles && Object.keys(edit.handles).reverse().find(name => holds(edit.handles[name], x, y));
-        const kind = edit.mode ?? corner ?? (holds(seen, x, y, seen.width, seen.height) ? 'move' : 'new');
+        const kind = edit.mode ?? cornerAt(x, y) ?? (holds(seen, x, y, seen.width, seen.height) ? 'move' : 'new');
         edit.drag = { id: event.pointerId, kind, x, y, base: edit.draft, valid: edit.valid };
         edit.point = null;
+        dress();
         try { edit.host.setPointerCapture(event.pointerId); } catch { end(); }
     }
     function move(event) {
-        if (!edit.drag || event.pointerId !== edit.drag.id || !alive()) return;
+        if (!edit.drag) return hover(event);
+        if (event.pointerId !== edit.drag.id || !alive()) return;
         edit.point = { x: event.clientX, y: event.clientY };
         schedule();
     }

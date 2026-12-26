@@ -56,7 +56,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
             if (this.box) return this.box;
             const px = name => Number.parseFloat(this.style[name]) || 0, up = this.parentElement?.tagName === '#SHADOW' ? this.parentElement.parentElement : this.parentElement;
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
-            if (this.id === 'liveflow-overlay-root' || this.style.cssText?.includes('inset:0')) return { left: 0, top: 0, width: player.box.width, height: player.box.height };
+            if (['stage', 'liveflow-overlay-root'].includes(this.id || this.className) || this.style.cssText?.includes('inset:0')) return { left: 0, top: 0, width: player.box.width, height: player.box.height };
             if (this.className.includes('liveflow-danmaku')) { const run = this.run, area = up.own; return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + px('top'), width: textWidth, height: 32 }; }
             return { left: px('left'), top: px('top'), width: px('width'), height: px('height') };
         }
@@ -139,7 +139,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
     const part = name => w.bar.querySelector('.liveflow-' + name);
     Object.defineProperties(w, Object.getOwnPropertyDescriptors({
         flush, now: () => now, runtime: () => runtime, hooks: () => hooks, part,
-        get host() { return player.childNodes.find(n => n.shadow) ?? null; }, get shape() { return w.host.shadow.childNodes[0].childNodes[1]; },
+        get host() { return player.childNodes.find(n => n.shadow) ?? null; }, get stage() { return w.host.shadow.childNodes[1]; }, get shape() { return w.stage.childNodes[1]; }, get dots() { return w.stage.childNodes.slice(2); },
         get surface() { return document.getElementById('liveflow-danmaku-surface'); },
         async click(name, more = {}) { const node = typeof name === 'string' ? part(name) : name; if (!node.disabled) dispatch(node, { type: 'click', ...more }); await flush(2); },
         // Positions from 0 to 1 of the video element as it is seen.
