@@ -96,8 +96,8 @@ function handlesOf(rect, shown) {
 }
 const holds = (box, x, y, width = HANDLE, height = HANDLE) => x >= box.left && x <= box.left + width && y >= box.top && y <= box.top + height;
 
-// How far outside of the area the comments come back, in lengths of the screen: 1% of the width of the picture that is seen, from 4 to 24.
-const fadeOf = width => clamp(width / 100, 4, 24);
+// How far outside of the area the comments come back, in lengths of the screen: 3% of the width of the picture that is seen, from 12 to 48.
+const fadeOf = width => clamp(width * 0.03, 12, 48);
 
 // Two bands laid over each other: one leaves out the columns of the area, the other its rows. Together only the area itself stays empty.
 // Outside, each band comes back over the length of the fade. With a and b of the two bands a point shows a + b - ab of a comment, also at the

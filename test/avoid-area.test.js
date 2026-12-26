@@ -306,33 +306,33 @@ function shows(image, x, y) {
     const a = band(across, x), b = band(down, y);
     return a + b - a * b;
 }
-test('the fade is 1% of the width that is seen, from 4 to 24', () => {
-    for (const [width, fade] of [[1920, 19.2], [960, 9.6], [320, 4], [400, 4], [401, 4.01], [2400, 24], [3840, 24], [1234.5, 12.345]]) near(fadeOf(width), fade, 1e-9);
+test('the fade is 3% of the width that is seen, from 12 to 48', () => {
+    for (const [width, fade] of [[320, 12], [400, 12], [401, 12.03], [480, 14.4], [760, 22.8], [1234.5, 37.035], [1600, 48], [1920, 48], [3840, 48]]) near(fadeOf(width), fade, 1e-9);
 });
 
 test('nothing inside, half way back at half the fade, all of it outside, also at the corners and over the edges', () => {
     const edges = { left: 100, top: 100, right: 200, bottom: 180 };
-    for (const f of [8, 16]) {
+    for (const f of [8, 16, 48]) {
         const at = (x, y) => shows(maskImage(edges, { x: f, y: f }), x, y);
         for (const [x, y] of [[100, 100], [150, 140], [200, 180], [101, 179]]) near(at(x, y), 0);
         for (const [x, y] of [[100 - f / 2, 140], [200 + f / 2, 140], [150, 100 - f / 2], [150, 180 + f / 2]]) near(at(x, y), .5);
         for (const [x, y] of [[100 - f / 2, 100 - f / 2], [200 + f / 2, 180 + f / 2]]) near(at(x, y), .75);
-        for (const [x, y] of [[100 - f, 140], [150, 180 + f], [0, 0], [500, 140], [150, 400]]) near(at(x, y), 1);
+        for (const [x, y] of [[100 - f, 140], [150, 180 + f], [0, 0], [500, 140], [150, 400], [100 - f, 100 - f]]) near(at(x, y), 1);
     }
     const hard = maskImage(edges); near([shows(hard, 99.9, 140), shows(hard, 150, 140), shows(hard, 200.1, 140), shows(hard, 150, 99.9)], [1, 0, 1, 1]);
     const cut = maskImage({ left: 4, top: -20, right: 90, bottom: 50 }, { x: 16, y: 16 }); near([shows(cut, 0, 10), shows(cut, 50, 0), shows(cut, 98, 10)], [.25, 0, .5]);
 });
 
 test('the fade follows the size and is brought into the layer once by each scale', async () => {
-    const w = await playing({ width: 1920, height: 1080 }); await w.choose(.1, .2, .4, .6); near(w.hole().fadeX, 19.2);
-    for (const [width, fade] of [[960, 9.6], [320, 4], [1920, 19.2], [3840, 24], [1920, 19.2]]) { await w.size({ player: { width, height: width * 9 / 16 } }); const h = w.hole(); near([h.fadeX, h.fadeY], [fade, fade], .003); assert.ok(h.even); near(h.part, [.1, .2, .4, .6]); }
+    const w = await playing({ width: 1920, height: 1080 }); await w.choose(.1, .2, .4, .6); near(w.hole().fadeX, 48);
+    for (const [width, fade] of [[960, 28.8], [760, 22.8], [480, 14.4], [320, 12], [1920, 48], [3840, 48], [1920, 48]]) { await w.size({ player: { width, height: width * 9 / 16 } }); const h = w.hole(); near([h.fadeX, h.fadeY], [fade, fade], .003); assert.ok(h.even); near(h.part, [.1, .2, .4, .6]); }
     for (const [scale, scaleY] of [[.5, .5], [.8, .6], [1.25, 1.25]]) { await w.size({ view: { scale, scaleY } }); const h = w.hole(), fade = fadeOf(1920 * scale); near([h.fadeX, h.fadeY], [fade, fade], .003); near(h.part, [.1, .2, .4, .6]); }
 });
 
 test('a scale that no event tells is seen with the next comment', async () => {
     const w = await playing({ width: 1920, height: 1080 }); await w.choose(.1, .2, .4, .6);
     Object.assign(w.view, { scale: .5, scaleY: .5 }); near(w.hole().part, [.1, .2, .4, .6]);
-    w.feed([message('next')]); await w.pass(3000); near(w.hole().fadeX, 9.6, .003); near(w.hole().part, [.1, .2, .4, .6]);
+    w.feed([message('next')]); await w.pass(3000); near(w.hole().fadeX, 28.8, .003); near(w.hole().part, [.1, .2, .4, .6]);
 });
 
 test('only the layer of the comments is masked, and its opacity is untouched', async () => {
