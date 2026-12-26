@@ -6,6 +6,20 @@
     const SEMANTIC_CLASSES = Object.freeze({ SPECIAL: 'SPECIAL', NORMAL: 'NORMAL' });
     // The streamer and the moderators, equal to each other. Launch order only; `relieveSaturation` keeps its own rule.
     const isStreamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
+    // The known colors of a Super Chat, body and header, from the first to go to the last. Only these exact pairs count, and no amount is derived from them.
+    const PAID_COLORS = Object.freeze([
+        [0xFFE62117, 0xFFD00000], // red
+        [0xFFE91E63, 0xFFC2185B], // pink
+        [0xFFF57C00, 0xFFE65100], // orange
+        [0xFFFFCA28, 0xFFFFB300], // yellow
+        [0xFF1DE9B6, 0xFF00BFA5], // green
+        [0xFF00E5FF, 0xFF00B8D4], // light blue
+        [0xFF1E88E5, 0xFF1565C0] // blue
+    ]);
+    const paidColorPlace = item => {
+        const colors = item?.rendererType === 'liveChatPaidMessageRenderer' ? item.payload?.message?.colors : null;
+        return PAID_COLORS.findIndex(([body, header]) => colors?.bodyBackgroundColor === body && colors?.headerBackgroundColor === header);
+    };
     const privateQueues = new WeakMap();
 
     function clonePendingOwner(value) {
@@ -47,10 +61,14 @@
     function createSpecialPreferencePolicy() {
         return Object.freeze({
             // While `roleTurn` is true, the second candidate may pass the first one, and only that one, if its author alone is on the stream side.
-            select(candidates, roleTurn = false) {
+            // While `colorTurn` is true, the same holds for the first two paid ones, if both have known colors and those of the second go first.
+            select(candidates, roleTurn = false, colorTurn = false) {
                 if (!Array.isArray(candidates) || candidates.length === 0) return null;
-                const special = candidates.find((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL);
-                if (special) return special;
+                const [paid, nextPaid] = candidates.filter((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL);
+                if (paid) {
+                    const place = colorTurn === true && nextPaid ? paidColorPlace(nextPaid.item) : -1;
+                    return place >= 0 && place < paidColorPlace(paid.item) ? nextPaid : paid;
+                }
                 const [first, second] = candidates;
                 return roleTurn === true && second && !isStreamSide(first.item) && isStreamSide(second.item) ? second : first;
             }
@@ -75,6 +93,9 @@
         // After a comment went ahead for its author, the next NORMAL launch takes the usual order.
         let roleTurn = true;
         let roleAheadNonce = null;
+        // The same for the paid comments and their colors, on its own.
+        let colorTurn = true;
+        let colorAheadNonce = null;
 
         function enqueue(item) {
             if (itemObserver) itemObserver.assertMutable();
@@ -178,10 +199,12 @@
                 return null;
             }
             const cohortSafe = safeCandidates.filter((candidate) => candidate.inTemporalCohort);
-            const selected = cohortSafe.length ? policy.select(cohortSafe, roleTurn) : createFifoPolicy().select(safeCandidates);
+            const selected = cohortSafe.length ? policy.select(cohortSafe, roleTurn, colorTurn) : createFifoPolicy().select(safeCandidates);
             if (!selected || !safeCandidates.includes(selected)) return null;
             selectionNonce += 1;
             if (roleTurn && selected === cohortSafe[1] && selected.item.semanticClass === SEMANTIC_CLASSES.NORMAL) roleAheadNonce = selectionNonce;
+            const paid = cohortSafe.find((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL);
+            if (colorTurn && paid && selected !== paid && selected.item.semanticClass === SEMANTIC_CLASSES.SPECIAL) colorAheadNonce = selectionNonce;
             return Object.freeze({
                 token: Object.freeze({ nonce: selectionNonce, sequence: successfulLaunchSequence, item: selected.item }),
                 item: selected.item,
@@ -198,8 +221,9 @@
             const removed = items.splice(index, 1);
             successfulLaunchSequence += 1;
             scanRotationCursor = 0;
-            // Only a confirmed NORMAL launch changes the turn. A paid comment in between does not.
+            // Only a confirmed launch of the same class changes a turn. One of the other class in between does not.
             if (removed[0].semanticClass === SEMANTIC_CLASSES.NORMAL) roleTurn = token.nonce !== roleAheadNonce;
+            else colorTurn = token.nonce !== colorAheadNonce;
             if (itemObserver) itemObserver.deliverItem(removed[0], 'ITEM_REMOVED', 'CONFIRMED_LAUNCH', token);
             return true;
         }

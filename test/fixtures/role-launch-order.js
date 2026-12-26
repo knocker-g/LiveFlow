@@ -2,6 +2,10 @@
 // Made up here: the clock, the comments, their widths and the start of an animation. `sources` can name an older copy to compare with.
 const path = require('node:path');
 const ROLES = ['owner', 'moderator', 'member', 'guest'];
+// Body and header of the seven known colors, from the first to go to the last. Written here again so that a wrong table in the product shows.
+const COLORS = [['red', 0xFFE62117, 0xFFD00000], ['pink', 0xFFE91E63, 0xFFC2185B], ['orange', 0xFFF57C00, 0xFFE65100], ['yellow', 0xFFFFCA28, 0xFFFFB300],
+    ['green', 0xFF1DE9B6, 0xFF00BFA5], ['lightBlue', 0xFF00E5FF, 0xFF00B8D4], ['blue', 0xFF1E88E5, 0xFF1565C0]];
+const colorsOf = index => index === null ? {} : { bodyBackgroundColor: COLORS[index][1], headerBackgroundColor: COLORS[index][2] };
 const WIDTHS = [90, 140, 180, 260, 340, 480];
 
 function random(seed) {
@@ -15,8 +19,8 @@ function random(seed) {
 }
 
 // The same comments for every compared run: `rate` a second, in one answer every `every` ms.
-function makeComments({ rate, seconds, every = 2000, seed = 1, shares = { owner: .02, moderator: .06, member: .25 }, paid = .02, streams = [] }) {
-    const next = random(seed), comments = [];
+function makeComments({ rate, seconds, every = 2000, seed = 1, shares = { owner: .02, moderator: .06, member: .25 }, paid = .02, streams = [], stickers = 0, unknownColors = 0 }) {
+    const next = random(seed), paint = random(seed + 1000), comments = [];
     for (let at = 0; at < seconds * 1000; at += every) {
         const count = Math.floor(rate * (at + every) / 1000) - Math.floor(rate * at / 1000);
         for (let i = 0; i < count; i++) {
@@ -26,14 +30,15 @@ function makeComments({ rate, seconds, every = 2000, seed = 1, shares = { owner:
             const special = next() < paid, width = special ? 520 : WIDTHS[Math.floor(next() * WIDTHS.length)];
             const stream = streams.find(s => at >= s.from && at < s.to);
             if (stream && !special && next() < stream.share) role = stream.role;
-            comments.push({ id: `c${comments.length}`, at, role, special, width });
+            comments.push({ id: `c${comments.length}`, at, role, special, width,
+                sticker: special && paint() < stickers, color: special && paint() >= unknownColors ? Math.floor(paint() * COLORS.length) : null });
         }
     }
     return comments;
 }
 
 function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'live', surface = { width: 1280, height: 720 },
-    showRole = true, launchFails = () => false } = {}) {
+    showRole = true, showColors = true, launchFails = () => false } = {}) {
     const load = name => require(path.join(sources, name));
     const foundations = load('scheduler-foundations.js'), pending = load('pending-selection.js'), core = load('overlay-core.js');
     const geometry = load('geometry-adapter.js'), tuningCore = load('phase5-tuning.js'), opportunity = load('opportunity-aware-density.js');
@@ -41,8 +46,8 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
     const tuning = tuningCore.CURRENT, live = mode === 'live';
     const video = { x: 0, y: 0, ...surface }, lanePitch = tuning.lineHeight + tuning.laneGap;
     const laneCount = core.calculateLaneCount(surface.height, tuning.lineHeight, tuning.laneGap);
-    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, refused = 0;
-    const active = [], launches = [], events = [], facts = [], densities = {}, choices = { paid: 0, single: 0, several: 0, mixed: 0 };
+    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, colorAhead = false, refused = 0;
+    const active = [], launches = [], events = [], facts = [], densities = {}, choices = { paid: 0, single: 0, several: 0, mixed: 0, paidSeveral: 0, paidComparable: 0, paidHigherSecond: 0 };
     const binding = { target: 'fixture', timeline: 'fixed', generation: 1 };
     const adapter = geometry.createSubtitleGeometryAdapter({ authority: geometry.createGeometryAuthority({ epsilon: 1 }),
         readGeometry: () => ({ state: 'KNOWN_EMPTY', exclusionRegions: [], capabilityAvailable: true }) });
@@ -55,6 +60,10 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             // How often there was anything to compare: several safe candidates of one period, and among the first two an author of each kind.
             const kinds = candidates.slice(0, 2).map(c => ['owner', 'moderator'].includes(c.item.payload.message.authorRole));
             choices[chosen?.item.semanticClass === 'SPECIAL' ? 'paid' : candidates.length < 2 ? 'single' : kinds[1] && !kinds[0] ? 'mixed' : 'several']++;
+            const paid = candidates.filter(c => c.item.semanticClass === 'SPECIAL'), places = paid.slice(0, 2).map(c => c.item.payload.sticker ? null : c.item.payload.color);
+            if (paid.length > 1) choices.paidSeveral++;
+            if (paid.length > 1 && !places.includes(null)) { choices.paidComparable++; if (places[1] < places[0]) choices.paidHigherSecond++; }
+            colorAhead = chosen?.item.semanticClass === 'SPECIAL' && chosen !== paid[0];
             ahead = Boolean(chosen) && chosen !== candidates[0] && chosen.item.semanticClass !== 'SPECIAL';
             return chosen;
         } };
@@ -89,7 +98,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
                 record.occlusionEpisodes = episodes[0]; record.occlusionHistoryKnown = true;
                 active.forEach((other, i) => { other.occlusionHistoryKnown = overlap.historyKnown(other, active.filter(a => a !== other)); other.occlusionEpisodes = episodes[i + 1]; });
                 active.push(record);
-                launches.push({ id: payload.id, at: now, lane: proof.lane, ahead });
+                launches.push({ id: payload.id, at: now, lane: proof.lane, ahead, colorAhead });
                 return true;
             },
             config: { maxPendingAge: live ? core.DANMAKU_LIVE_MAX_WAIT_MS : core.DANMAKU_TARGET_DURATION_MS, retainSaturated: live,
@@ -120,15 +129,15 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
                     targetDurationMs: core.calculateCompensatedDanmakuDuration(surface.width, comment.width), minSpeed: tuning.minimumSpeed, maxSpeed: tuning.maximumSpeed }),
                     comment.width, surface.width, tuning.lengthVelocity, tuning.maximumSpeed);
                 due.set(comment.id, releaseAt ?? now);
-                runtime.enqueue({ id: comment.id, special: comment.special, width: comment.width, velocity,
-                    message: { authorRole: showRole ? comment.role : 'guest' } }, { id: comment.id, enqueuedAt: now, releaseAt, footprint: {},
-                    rendererType: comment.special ? 'liveChatPaidMessageRenderer' : 'liveChatTextMessageRenderer' });
+                runtime.enqueue({ id: comment.id, special: comment.special, sticker: comment.sticker, color: comment.color, width: comment.width, velocity,
+                    message: { authorRole: showRole ? comment.role : 'guest', colors: showColors ? colorsOf(comment.color) : {} } }, { id: comment.id, enqueuedAt: now, releaseAt, footprint: {},
+                    rendererType: comment.sticker ? 'liveChatPaidStickerRenderer' : comment.special ? 'liveChatPaidMessageRenderer' : 'liveChatTextMessageRenderer' });
                 facts.push({ mediaTimeMs: now, displayable: true, temporalClass: 'CURRENT_WINDOW' });
             }
         }
         if (now % 200 === 0) runtime.observeSourceActivity({ eventBinding: binding, mediaTimeMs: now, windowStartMs: Math.max(0, now - 10000), windowEndMs: now, facts: facts.splice(0) });
         if (timer && timer.due <= now) {
-            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; ahead = false;
+            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; ahead = false; colorAhead = false;
             callback();
             most = Math.max(most, evaluations);
             if (launches.length - before > 1) throw new Error('more than one launch at one opportunity');
@@ -139,16 +148,18 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
     const left = new Set(runtime.queue.snapshot().map(item => item.id));
     const counted = type => events.filter(e => e.type === type).reduce((sum, e) => sum + e.count, 0);
     const drops = { expired: counted('STALE_PRUNED'), saturation: counted('CAPACITY_DROPPED'), overflow: counted('EMERGENCY_PENDING_DROPPED'), structural: counted('STRUCTURAL_DROPPED') };
-    const groups = {};
-    for (const key of [...ROLES, 'special']) {
-        const members = comments.filter(c => (c.special ? 'special' : c.role) === key);
+    const summary = members => {
         const waits = members.filter(c => launched.has(c.id)).map(c => launched.get(c.id).at - due.get(c.id)).sort((a, b) => a - b);
-        groups[key] = { received: members.length, shown: waits.length, dropped: members.filter(c => !launched.has(c.id) && !left.has(c.id)).length,
+        return { received: members.length, shown: waits.length, dropped: members.filter(c => !launched.has(c.id) && !left.has(c.id)).length,
             meanWait: waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null,
             p95Wait: waits.length ? waits[Math.min(waits.length - 1, Math.floor(waits.length * .95))] : null };
-    }
-    return { launches, drops, groups, densities, choices, refused, waiting: left.size, mostEvaluations: most,
-        ahead: launches.filter(l => l.ahead).length, order: launches.map(l => ({ ...byId.get(l.id), launchedAt: l.at, ahead: l.ahead })),
+    };
+    const groups = Object.fromEntries([...ROLES, 'special'].map(key => [key, summary(comments.filter(c => (c.special ? 'special' : c.role) === key))]));
+    // Super Chats by color, and the paid comments that are never compared.
+    const colors = Object.fromEntries([...COLORS.map(([name], index) => [name, summary(comments.filter(c => c.special && !c.sticker && c.color === index))]),
+        ['other', summary(comments.filter(c => c.special && (c.sticker || c.color === null)))]]);
+    return { launches, colorAhead: launches.filter(l => l.colorAhead).length, drops, groups, colors, densities, choices, refused, waiting: left.size, mostEvaluations: most,
+        ahead: launches.filter(l => l.ahead).length, order: launches.map(l => ({ ...byId.get(l.id), launchedAt: l.at, ahead: l.ahead, colorAhead: l.colorAhead })),
         unaccounted: comments.length - launches.length - left.size - Object.values(drops).reduce((a, b) => a + b, 0) };
 }
-module.exports = { ROLES, makeComments, run };
+module.exports = { ROLES, COLORS, colorsOf, makeComments, run };
