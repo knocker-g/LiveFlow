@@ -36,13 +36,15 @@ privileges, file list, module borders and forbidden text), and run the selected 
 ## Workflow and trust
 
 `.github/workflows/deterministic.yml` uses the JSON subset of YAML so Node can
-parse its actual configuration without adding a YAML dependency. Pull requests
-and pushes to the default branch run every test, because a merge is a coherent
-checkpoint and may remove files that no test maps to. Pushes to other branches
-use their before SHA. A branch-creation push without a usable base
-fails explicitly; manually dispatch the integration checkpoint. Manual dispatch
-requires selecting the integration input. Other pushes never fall back to the
-full suite by themselves.
+parse its actual configuration without adding a YAML dependency. It runs for
+pull requests, for pushes to `main` and for pushes of version tags (`v*`), and
+runs every test each time, because a merge or a release is a coherent checkpoint
+and may remove files that no test maps to. A push to a working branch starts
+nothing: open a pull request. Manual dispatch requires selecting the integration
+input; without it there is no comparison base and the run fails explicitly.
+
+`main` accepts changes only through a pull request whose `deterministic` check
+passed. Renaming that job means changing the branch protection as well.
 
 Actions are pinned to immutable revisions; checkout does not persist credentials.
 The token has contents:read only. Event data passes through quoted environment

@@ -42,6 +42,9 @@ test('workflow is valid JSON/YAML subset with bounded read-only pinned jobs and 
     const workflow = JSON.parse(fs.readFileSync(new URL('../.github/workflows/deterministic.yml', import.meta.url)));
     assert.deepEqual(workflow.permissions, { contents: 'read' });
     assert.deepEqual(Object.keys(workflow.on).sort(), ['pull_request', 'push', 'workflow_dispatch']);
+    // A working branch is tested by its pull request; a push only counts on main and on version tags.
+    assert.deepEqual(workflow.on.push, { branches: ['main'], tags: ['v*'] });
+    assert.match(workflow.jobs.deterministic.steps.at(-1).env.INTEGRATION, /\|\| github\.ref_type == 'tag'/);
     const job = workflow.jobs.deterministic;
     assert.equal(job['timeout-minutes'], 10);
     assert.equal(job.steps[0].with['persist-credentials'], false);
