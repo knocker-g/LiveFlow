@@ -30,6 +30,7 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
   chat-read-core / replay-control-plane     応答の解析、再生位置  image-permit / -budget 画像の許可と上限
   youtube-chat / scheduler-* / overlay-core 弾幕とバー
   image-pipeline                            画像
+  avoid-area                                弾幕を描かない範囲（描画だけ、保存しない）
 ```
 
 設定画面は `popup/`、文言は `_locales/` です。文言は日英の両方に足します。

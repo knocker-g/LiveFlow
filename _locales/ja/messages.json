@@ -154,5 +154,47 @@
   },
   "showAvatarsDescription": {
     "message": "コメントに投稿者のアイコンを表示します。"
+  },
+  "avoidArea": {
+    "message": "回避範囲"
+  },
+  "avoidAreaActive": {
+    "message": "回避範囲あり"
+  },
+  "avoidAreaPaused": {
+    "message": "回避範囲 休止中"
+  },
+  "areaGuide": {
+    "message": "弾幕を流さない範囲を、映像の上でドラッグして選びます。枠の中で移動、四隅で大きさを変えられます。"
+  },
+  "areaSmall": {
+    "message": "小さすぎます。縦横それぞれ、映像の5%以上が必要です。"
+  },
+  "areaLarge": {
+    "message": "大きすぎます。範囲は映像の半分までです。"
+  },
+  "areaTooSmall": {
+    "message": "映像の表示が小さいため、範囲を指定できません。幅480・高さ270以上で表示してください。"
+  },
+  "areaBusy": {
+    "message": "今は範囲を指定できません。広告中や全画面では指定できません。"
+  },
+  "areaFrame": {
+    "message": "弾幕を流さない範囲。矢印キーで移動、Shiftと矢印キーで大きさの変更、Enterで確定、Escで取り消し"
+  },
+  "areaApply": {
+    "message": "確定"
+  },
+  "areaClear": {
+    "message": "解除"
+  },
+  "areaMove": {
+    "message": "移動"
+  },
+  "areaTopLeft": {
+    "message": "左上を調整"
+  },
+  "areaBottomRight": {
+    "message": "右下を調整"
   }
 }

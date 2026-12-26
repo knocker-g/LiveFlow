@@ -480,10 +480,17 @@
             const root = state.overlayRoot, ruler = rulers.get(root);
             if (!root?.isConnected || root.parentElement !== player || ruler?.parentElement !== root) return null;
             const rect = player.getBoundingClientRect(), space = overlayCore.createPlayerSpace(rect, ruler.getBoundingClientRect(), rulerLength);
-            return space && { rect, toLocal: space.toLocal };
+            return space && { rect, x: space.x, y: space.y, toLocal: space.toLocal };
         }
         function readVideoSurface(media, space = readPlayerSpace(media.player)) {
             return space && overlayCore.calculateVideoSurfaceRect(space.toLocal(space.rect), space.toLocal(media.video.getBoundingClientRect()));
+        }
+
+        // The layer of the comments at the place it really has, for what is laid over the drawing alone.
+        function surfaceFrame() {
+            const player = state.overlayRoot?.parentElement, applied = appliedSurfaces.get(state.overlaySurface);
+            const space = player && applied && state.overlaySurface.parentElement === state.overlayRoot ? readPlayerSpace(player) : null;
+            return space && { surface: state.overlaySurface, player, space, left: applied.rect.left, top: applied.rect.top };
         }
 
         // The browser may round a length when it serializes it. The numbers decide
@@ -876,9 +883,11 @@
             }
 
             const space = readPlayerSpace(player);
-            const surfaceRect = surfaceInUse(readVideoSurface(media, space));
+            const seenRect = readVideoSurface(media, space), surfaceRect = surfaceInUse(seenRect);
             if (!surfaceRect) return { status: 'drop' };
             if (!applyOverlaySurfaceRect(surfaceRect)) return { status: 'drop' };
+            // Drawing only. It has no answer, and no effect on this launch.
+            try { dependencies.surfaceReady?.(state.overlaySurface, space, seenRect); } catch { /* The comment is drawn without a mask. */ }
 
             const laneCount = overlayCore.calculateLaneCount(surfaceRect.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
             if (laneCount <= 0) return { status: 'drop' };
@@ -1080,7 +1089,7 @@
                 if (signal === geometryCore.DIRTY_SIGNALS.RESIZE) noteSurface();
                 return marked;
             },
-            noteSurface,
+            noteSurface, surfaceFrame,
             snapshotActiveGeometry, readSubtitleGeometry, isCaptionTrackEnabled,
             createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
             prepareDanmaku,
@@ -1498,6 +1507,54 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         paint();
         try{reloadPage();}catch{/* The notice stays; there is no second try. */}
     }
+    // The area without comments. The bar holds only which row is open; the area itself belongs to the owner.
+    let areaRow='', areaNote='', areaWasEditing=false;
+    function areaOf(){return owner&&isCurrent(owner)&&!navigating&&!recovering()?owner.area??null:null;}
+    function areaReady(event,name){
+        const next=placement();
+        return event.isTrusted===true&&!disposed&&loaded&&!!next&&!!mounted?.bar.isConnected&&mounted[name]===event.currentTarget&&
+            mounted.bar.parentNode===next.parent&&mounted.bar.nextSibling===next.before;
+    }
+    function openArea(event){
+        const area=areaOf();
+        if(!area||!areaReady(event,'area'))return;
+        if(areaRow){closeArea(area);return;}
+        const answer=area.begin();
+        areaRow=answer==='ok'?'edit':'info';
+        areaNote=answer==='ok'?'':answer==='size'?'areaTooSmall':'areaBusy';
+        paint();
+    }
+    function closeArea(area){areaRow='';areaNote='';area.cancel();paint();mounted?.area.focus?.({preventScroll:true});}
+    function runArea(name,run){return event=>{const area=areaOf();if(area&&areaRow&&areaReady(event,name))run(area);};}
+    function areaKey(event){
+        const area=areaOf();
+        if(event.isTrusted!==true||event.key!=='Escape'||!area||!areaRow)return;
+        event.preventDefault();event.stopPropagation();closeArea(area);
+    }
+    function paintArea(set){
+        const {bar,area:button,areaText,panel,note,modes,areaApply,areaClear}=mounted, area=areaOf(), state=area?.state()??null;
+        // An editing whose row cannot be shown ends.
+        if(!area&&owner?.area?.state().editing)owner.area.interrupt();
+        if(!state||areaRow==='edit'&&!state.editing||areaRow==='info'&&areaNote===''){areaRow='';areaNote='';}
+        const now=!state?.area?'avoidArea':state.paused?'avoidAreaPaused':'avoidAreaActive', shown=getUiMessage(now);
+        if(areaText.data!==shown)areaText.data=shown;
+        const off=!state||!state.area&&!state.editing&&(!enabled||media==='ad');
+        if(button.disabled!==off)button.disabled=off;
+        set(button,'aria-expanded',String(!!areaRow));
+        // The row closes by itself when the editing ends. A focus that would be lost goes back to the button.
+        if(areaWasEditing&&!state?.editing&&!off&&!document.hidden&&!document.fullscreenElement&&
+            (!document.activeElement||document.activeElement===document.body||panel.contains(document.activeElement)))button.focus?.({preventScroll:true});
+        areaWasEditing=!!state?.editing;
+        if(bar.dataset.area!==areaRow)bar.dataset.area=areaRow;
+        const text=!areaRow?'':getUiMessage(areaRow==='info'?areaNote:state.judge==='small'?'areaSmall':state.judge==='large'?'areaLarge':'areaGuide');
+        if(note.data!==text)note.data=text;
+        const invalid=areaRow!=='edit'||state.judge!=='ok';
+        if(areaApply.disabled!==invalid)areaApply.disabled=invalid;
+        if(areaClear.disabled===!!state?.area)areaClear.disabled=!state?.area;
+        const choose=areaRow==='edit'&&state.modes;
+        if(bar.dataset.areaModes!==String(choose))bar.dataset.areaModes=String(choose);
+        for(const [name,node] of modes)set(node,'aria-pressed',String(state?.mode===name));
+    }
     const {document, LiveFlowOverlayCore: core, LiveFlowSettingsCore: settings} = realm;
     const storage = api.storage;
     let mounted = null, styleNode = null, owner = null;
@@ -1524,7 +1581,21 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         shortStop:"Reload",
         reloadPage:"Reload page",
         cancel:"Cancel",
+        avoidArea:"Avoid area",
+        avoidAreaActive:"Area active",
+        avoidAreaPaused:"Area paused",
+        areaGuide:"Drag on the video to choose where no danmaku is drawn. Drag inside the frame to move it, or its corners to resize it.",
+        areaSmall:"Too small. Each side needs at least 5% of the video.",
+        areaLarge:"Too large. The area can cover up to half of the video.",
+        areaTooSmall:"The video is shown too small to choose an area. It needs at least 480 × 270.",
+        areaBusy:"An area cannot be chosen now, for example during an ad or in full screen.",
+        areaApply:"Apply",
+        areaClear:"Remove",
+        areaMove:"Move",
+        areaTopLeft:"Top left",
+        areaBottomRight:"Bottom right",
         managementBarLabel: 'LiveFlow controls',
+        areaFrame:"Area without danmaku. Arrow keys move it, Shift and arrow keys resize it, Enter applies, Escape cancels.",
         liveFlowOn: 'LiveFlow ON',
         liveFlowOff: 'LiveFlow OFF'
     });
@@ -1688,6 +1759,30 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 padding-bottom: 6px;
             }
             #${MANAGEMENT_BAR_ID} .liveflow-reload button { border: 1px solid currentColor; padding: 0 12px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-detail, #${MANAGEMENT_BAR_ID} .liveflow-reload { order: 1; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area { font-size: 13px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area:disabled { opacity: .5; cursor: default; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area[aria-expanded="true"] { background: color-mix(in srgb, currentColor 14%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-row { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-area="edit"] .liveflow-area-row, #${MANAGEMENT_BAR_ID}[data-area="info"] .liveflow-area-row {
+                display: flex;
+                order: 2;
+                flex: 1 0 100%;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 8px;
+                box-sizing: border-box;
+                max-width: 100%;
+                padding-bottom: 6px;
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-note { flex: 1 0 100%; font-size: 12px; overflow-wrap: anywhere; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-row button { border: 1px solid currentColor; padding: 0 12px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-row button:disabled { opacity: .5; cursor: default; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-row button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 24%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-modes { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-area-modes="true"] .liveflow-area-modes { display: flex; flex-wrap: wrap; gap: 8px; }
+            #${MANAGEMENT_BAR_ID}[data-area="info"] .liveflow-area-apply { display: none; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-clear:disabled { display: none; }
             #${MANAGEMENT_BAR_ID}[data-state="flow"] .liveflow-state {
                 color: var(--yt-spec-call-to-action, #3ea6ff);
                 letter-spacing: 3px;
@@ -1776,8 +1871,35 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             button.addEventListener('click',run);
         }
         actions.append(confirm,cancel);
-        bar.append(toggle,state,reset,status,actions);
-        return {bar,toggle,label,state,stateText,reset,status,text,actions,confirm,cancel};
+        const press=(name,key,run)=>{
+            const button=document.createElement('button');
+            button.type='button';
+            button.className=name;
+            if(key)button.textContent=getUiMessage(key);
+            button.addEventListener('click',run);
+            return button;
+        };
+        const area=press('liveflow-area','',openArea), areaText=document.createTextNode('');
+        area.append(areaText);
+        const panel=document.createElement('span'), noteLine=document.createElement('span'), note=document.createTextNode(''), choice=document.createElement('span');
+        panel.className='liveflow-area-row';
+        panel.id=MANAGEMENT_BAR_ID+'-area';
+        panel.addEventListener('keydown',areaKey);
+        area.setAttribute('aria-controls',panel.id);
+        noteLine.className='liveflow-area-note';
+        noteLine.setAttribute('role','status');
+        noteLine.append(note);
+        choice.className='liveflow-area-modes';
+        const modes=[['move','areaMove'],['tl','areaTopLeft'],['br','areaBottomRight']].map(([name,key])=>
+            [name,press('liveflow-area-mode',key,runArea('mode-'+name,area=>area.mode(name)))]);
+        choice.append(...modes.map(([,button])=>button));
+        const areaApply=press('liveflow-area-apply','areaApply',runArea('areaApply',area=>area.confirm()));
+        const areaCancel=press('liveflow-area-cancel','cancel',runArea('areaCancel',area=>closeArea(area)));
+        const areaClear=press('liveflow-area-clear','areaClear',runArea('areaClear',area=>{area.clear();closeArea(area);}));
+        panel.append(noteLine,choice,areaApply,areaCancel,areaClear);
+        bar.append(toggle,state,reset,status,actions,area,panel);
+        return {bar,toggle,label,state,stateText,reset,status,text,actions,confirm,cancel,area,areaText,panel,note,modes,areaApply,areaCancel,areaClear,
+            ...Object.fromEntries(modes.map(([name,button])=>['mode-'+name,button]))};
     }
     function paint() {
         if (!mounted) return;
@@ -1800,6 +1922,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(mounted.text.data!==(important?described:''))mounted.text.data=important?described:'';
         mounted.reset.disabled=navigating||busy||!loaded||!enabled||!owner||!!recovering();
         if(mounted.reset.getAttribute('aria-busy')!==String(busy))mounted.reset.setAttribute('aria-busy',String(busy));
+        paintArea(set);
         const view = core.getManagementBarViewModel({userEnabled:enabled,readState,
             enabledLabel:getUiMessage('liveFlowOn'),disabledLabel:getUiMessage('liveFlowOff')});
         for (const key of ['enabled','readState','statusShape']) {
@@ -1812,13 +1935,17 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if (toggle.disabled === loaded) toggle.disabled = !loaded;
     }
     function remove(node) {
+        // Without its bar an editing could not be ended.
+        if (node && node === mounted?.bar) owner?.area?.interrupt();
         const parent = node?.parentNode;
         if (parent && node.ownerDocument === document)
             write(parent, node, false, () => parent.removeChild(node));
     }
     function invalidate() {
+        const last = owner;
         flowing = false;
         owner = null;
+        last?.area?.interrupt();
         readState = 'idle';
         paint();
     }
@@ -1851,7 +1978,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         paint();
     }
     return Object.freeze({
-        notice,navigation(type){navigating=type==="yt-navigate-start";if(navigating)clearNotice();schedule();},enabled: () => enabled,
+        notice,navigation(type){navigating=type==="yt-navigate-start";if(navigating){clearNotice();owner?.area?.interrupt();}schedule();},enabled: () => enabled,
         ready: () => ready,
         schedule,
         bind(candidate) {
@@ -1867,6 +1994,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             });
         },
         invalidate,
+        message: getUiMessage,
         dispose() {
             if (disposed) return;
             disposed = true;
@@ -1892,8 +2020,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function soon(fn){window.queueMicrotask(guarded(fn));}
     function guardedObserver(Ctor){if(!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(guarded(fn));observers.push(x);return x;}};}
     const MutationObserver=guardedObserver(window.MutationObserver),ResizeObserver=guardedObserver(window.ResizeObserver);
-    function dispose(){if(!live)return true;live=false;sharedBar?.detach();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
+    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
 
+    let avoidArea = null;
     const privateBridge = session.createBridge();
     const PHASE3_UNTUNED_RUNTIME = Object.freeze({
         geometryEpsilon: 1,
@@ -2023,6 +2152,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             tryOpenNativeChat();
         }
         sharedBar?.setEnabled(userEnabled);
+        avoidArea?.refresh();
         if (action?.type !== "set-user-enabled") privateBridge.synchronize();
         return transition;
     }
@@ -2290,6 +2420,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             if (adActive === playbackContextWasAd) return;
             playbackContextWasAd = adActive;
             privateBridge.synchronize(); cleanupOverlay();
+            avoidArea?.refresh();
         });
         playbackContextObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
     }
@@ -2362,6 +2493,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function detectPage() {
         if (!live) return;
+        avoidArea?.refresh();
         if (!persistentSettingsReady) return;
         if (!isYouTubeWatchPage()) return;
         const nextPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`;
@@ -2379,10 +2511,12 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     }
 
     function handleNavigationStart() {
+        avoidArea?.interrupt();
         if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); }
     }
 
     function handlePageHide(event) {
+        avoidArea?.interrupt();
         // The browser may keep the page and bring it back: then only what is on the screen goes.
         if (event?.persisted === true) { setReadIndicatorState('idle'); cleanupOverlay(); return; }
         privateBridge.retire();
@@ -2393,7 +2527,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function handleVisibilityChange() {
         privateBridge.synchronize();
-        if (document.hidden) { setReadIndicatorState('idle'); cleanupOverlay(); }
+        if (document.hidden) { avoidArea?.interrupt(); setReadIndicatorState('idle'); cleanupOverlay(); }
     }
 
     function handleGeometryChange() {
@@ -2424,6 +2558,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     const renderer = createRenderer({
         images: session.images,
         scheduleSurface: (callback, delay) => later(callback, delay),
+        surfaceReady: (...seen) => avoidArea?.launching(...seen),
         afterStart() { sharedBar?.moving(); },
         epochIdentity: privateBridge.rendererEpoch,
         ownsRendererLease: privateBridge.ownsRendererLease,
@@ -2449,6 +2584,12 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         resolveProductLease: privateBridge.privateEntry.resolveProductLease,
         withPresentationCleanup: privateBridge.privateEntry.withPresentationCleanup
     });
+
+    const { createAvoidArea, videoKey } = require('./avoid-area.js');
+    avoidArea = createAvoidArea({ document, window, overlayCore, MutationObserver, ResizeObserver,
+        media: getCurrentMainMedia, frame: renderer.surfaceFrame, displayActive: isEffectiveDisplayActive,
+        current: () => live && session.managementCurrent(), key: () => videoKey(window.location.href),
+        label: () => managementUI.message('areaFrame'), changed: () => managementUI.schedule() });
 
     const contentHandoff = createContentHandoff({
         state: {
@@ -2499,6 +2640,11 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     listen(document,'fullscreenchange', handleGeometryChange);
     listen(window.visualViewport,'resize', handleGeometryChange);
     listen(window.visualViewport,'scroll', handleGeometryChange);
+    // The area has its own look at sizes, because the geometry above answers only for a page that can be read now.
+    for (const signal of ['resize', 'orientationchange']) listen(window, signal, avoidArea.schedule);
+    for (const signal of ['resize', 'loadedmetadata']) listen(document, signal, avoidArea.schedule, true);
+    listen(document, 'fullscreenchange', () => { avoidArea.interrupt(); avoidArea.schedule(); });
+    listen(window, 'blur', avoidArea.interrupt);
 
     function bindManagement(restorePresentation = false) {
         if (!live || !session.managementCurrent()) return;
@@ -2506,6 +2652,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const candidate = {
             current: () => live && sharedBarCandidate === candidate && session.managementCurrent(),
             admitted: () => admitted,
+            area: avoidArea,
             restart() {
                 if(!candidate.current()||!userEnabled||!session.resetDisplay())return false;
                 const result=cleanupOverlay(true);
