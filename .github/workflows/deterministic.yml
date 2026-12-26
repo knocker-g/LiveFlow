@@ -2,7 +2,7 @@
   "name": "Deterministic guards",
   "on": {
     "pull_request": {},
-    "push": {},
+    "push": {"branches": ["main"], "tags": ["v*"]},
     "workflow_dispatch": {"inputs": {"integration": {"description": "Coherent integration/release checkpoint (all deterministic tests)", "type": "boolean", "default": false}}}
   },
   "permissions": {"contents": "read"},
@@ -17,7 +17,7 @@
           "name": "Static, package, safety and affected deterministic tests",
           "env": {
             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before }}",
-            "INTEGRATION": "${{ inputs.integration || github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch }}"
+            "INTEGRATION": "${{ inputs.integration || github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch || github.ref_type == 'tag' }}"
           },
           "run": "if [ \"$INTEGRATION\" = true ]; then\n  node tools/ci.mjs --integration\nelif [ -n \"$BASE_SHA\" ] && [ \"$BASE_SHA\" != 0000000000000000000000000000000000000000 ]; then\n  node tools/ci.mjs --base \"$BASE_SHA\"\nelse\n  echo 'No comparison base: explicitly dispatch an integration checkpoint.' >&2\n  exit 1\nfi\n"
         }
