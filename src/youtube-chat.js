@@ -755,9 +755,8 @@
         }
 
         // The speed for the place that is looked for and for the launch. A card may have its own highest speed; the rate of a replay counts once.
-        function speedOf(width, surfaceWidth, video, specialFit) {
+        function speedOf(width, surfaceWidth, duration, video, specialFit) {
             const replay = state.currentChatMode === 'replay', playbackRate = replay ? video.playbackRate : 1;
-            const duration = overlayCore.calculateCompensatedDanmakuDuration(surfaceWidth, width);
             const factor = replay ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
             const maximumSpeed = (specialFit.maximumSpeed ?? phase5Tuning.maximumSpeed) * playbackRate;
             const baseSpeed = overlayCore.calculateDanmakuSpeed({
@@ -810,7 +809,7 @@
             const height = measured.height;
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const laneCount = overlayCore.calculateLaneCount(surface.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
-            const velocity = speedOf(width, surface.width, media.video, specialFit);
+            const velocity = speedOf(width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, width), media.video, specialFit);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
             const activeComments = snapshotActiveGeometry(surfaceBounds, space);
@@ -955,7 +954,7 @@
             if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
-            const speed = speedOf(commentWidth, surfaceRect.width, video, specialFit);
+            const speed = speedOf(commentWidth, surfaceRect.width, overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth), video, specialFit);
             const commitAt = performance.now();
             const currentBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
             const commitRectangle = { ...launchProof?.rectangle, snapshotAt: commitAt / 1000, occlusionHistoryKnown: true };
