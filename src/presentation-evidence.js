@@ -51,7 +51,8 @@ function createPresentationEvidence({ core, ownerPort, retirement }) {
         if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(target[key] + amount)) { fault('COUNTER_OVERFLOW'); return; }
         target[key] += amount;
     }
-    function add(target, vector) { for (const key of keys) plus(target, key, vector[key]); }
+    // A key that is not there counts nothing. Of the 41 keys a record has a few, and all records are counted again many times a second.
+    function add(target, vector) { for (const key of Object.keys(vector)) plus(target, key, vector[key]); }
     function bindSource(kind, source) {
         if (busy || sources.has(kind) || !required.includes(kind) || typeof source?.recognize !== 'function' ||
             typeof source?.isDelivering !== 'function' || typeof source?.status !== 'function' ||
@@ -230,7 +231,7 @@ function createPresentationEvidence({ core, ownerPort, retirement }) {
         } finally { busy = false; }
     }
     function vector(r) {
-        const c = empty();
+        const c = {};
         // Same stock-oriented projection as the existing replayAccountingStatus:
         // promoted occurrences are now due, not both cumulative future and due.
         if (r.temporal === 'DUE') { c.dueClassified = 1; c[r.content ? 'dueBridged' : 'dueRetained'] = 1; }
