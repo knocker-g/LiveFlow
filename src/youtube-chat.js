@@ -570,7 +570,7 @@
                 surfaceRect.width <= 0 || surfaceRect.height <= 0) return false;
             // Never move the surface under active danmaku.
             if (state.activeDanmaku.size > 0) return isAppliedSurfaceCurrent(surfaceRect);
-            surfaceSize = window.LiveFlowPhase5Tuning?.nextSurfaceSize(surfaceRect.height, surfaceSize) ?? 'USUAL';
+            surfaceSize = window.LiveFlowPhase5Tuning?.nextSurfaceSize(surfaceRect.height, surfaceSize, state.currentChatMode === 'replay') ?? 'USUAL';
             const rect = {}, style = {};
             for (const key of surfaceKeys) {
                 rect[key] = surfaceRect[key];

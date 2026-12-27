@@ -47,11 +47,13 @@
     // Which size a surface of this height has. The height is that of the picture in lengths of the player, so a scale around the player counts
     // once. Below 432 it is small, from 464 it is usual, and between them it stays what it was. From 224 to 256 a smaller row would be the
     // eighth one and give three rows to paid comments, so it stays usual there; it leaves that part only by eight more pixels.
-    function nextSurfaceSize(height, before = 'USUAL') {
+    // A replay never gives rows to paid comments, so it has no such part. `replay` is true only for a mode that is known.
+    function nextSurfaceSize(height, before = 'USUAL', replay = false) {
         if (!Number.isFinite(height) || height <= 0) return before;
         const seen = Math.round(height * 64) / 64;
         if (seen >= 464) return 'USUAL';
         if (seen >= 432) return before === 'SMALL' ? 'SMALL' : 'USUAL';
+        if (replay === true) return 'SMALL';
         if (seen >= 224 && seen < 256) return 'KEPT';
         return before === 'KEPT' && seen >= 216 && seen < 264 ? 'KEPT' : 'SMALL';
     }
