@@ -717,7 +717,7 @@
                 if (typeof displayText === 'string' && displayText) {
                     const place = placeOf(run, normalized, imagePlan);
                     if (place) {
-                        // A name that is never drawn is not built either: a comment may have 200 such places.
+                        // A name that is never drawn is not built either: a comment may have 100 such places.
                         const places = normalized.emojiPlaces === true, compact = place === 'LETTER';
                         const box = document.createElement('span'), hold = places ? null : document.createElement('span');
                         box.style.cssText = compact ? 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;' : 'position:relative;';

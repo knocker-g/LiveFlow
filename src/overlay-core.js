@@ -13,8 +13,8 @@
     const DANMAKU_LIVE_MAX_WAIT_MS = 10000;
     const DANMAKU_PACE = Object.freeze({ hold: 8500, target: 9000, share: 1.2, late: 1.1, mean: 4600, perWaiting: 120, step: 2500, first: 3500, silence: 15000, same: 500, near: 2000 });
     const DANMAKU_MAX_MESSAGE_LENGTH = 300;
-    // Provisional. For a comment that is too long with the names of its member emoji.
-    const DANMAKU_MAX_EMOJI_PLACES = 200;
+    // For a comment that is too long with the names of its member emoji.
+    const DANMAKU_MAX_EMOJI_PLACES = 100;
     const DANMAKU_MAX_RECOUNTED_TEXT = 9600;
     const MIN_PLAYABLE_READY_STATE = 2;
     const DANMAKU_TARGET_DURATION_MS = 8000;

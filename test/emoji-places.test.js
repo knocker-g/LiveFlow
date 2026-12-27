@@ -27,11 +27,27 @@ test('a comment of up to 300 letters with the names of its emoji is as before', 
     }
 });
 
-test('above it each member emoji counts as one letter: 300 together, 200 emoji', () => {
-    const cases = [[stamps(26), true], [stamps(200), true], [stamps(201), false], [[letters(100), ...stamps(200)], true], [[letters(101), ...stamps(200)], false],
+test('above it each member emoji counts as one letter: 300 together, 100 emoji', () => {
+    const cases = [[stamps(26), true], [stamps(99), true], [stamps(100), true], [stamps(101), false],
+        [[letters(201), ...stamps(99)], true], [[letters(202), ...stamps(99)], false], [[letters(201), ...stamps(100)], false], [[letters(1), ...stamps(101)], false], [[...stamps(50), letters(20), ...stamps(51)], false],
         [[letters(200), ...stamps(100)], true], [[letters(150), ...stamps(100), letters(51)], false], [[letters(299), 1], true], [[letters(300), 1], false],
         [[FAMILY.repeat(200), ...stamps(100)], true], [[FAMILY.repeat(201), ...stamps(100)], false], [[letters(301)], false]];
     for (const type of ['text', 'superChat']) for (const [i, [parts, fits]] of cases.entries()) assert.equal(normal(read(type, parts))?.emojiPlaces ?? null, fits ? true : null, `${type} ${i}`);
+});
+
+test('the limit of 100 is for the second count alone: with short names more emoji are shown as before', () => {
+    for (const type of ['text', 'superChat']) for (const [count, name, places] of [[99, ':ab:', true], [100, ':ab:', true], [101, ':ab:', null], [100, ':a:', false], [101, '::', false], [150, '::', false], [151, '::', null]]) {
+        const value = normal(read(type, stamps(count), { name }));
+        assert.equal(value && value.emojiPlaces === true, places, `${type} ${count} ${name}`);
+        if (value) assert.equal(value.messageRuns.length, count);
+    }
+});
+
+test('99 and 100 emoji are drawn with all their places, 101 are not drawn', () => {
+    for (const size of [{}, { width: 684, height: 385 }]) for (const type of ['text', 'superChat']) for (const count of [99, 100, 101]) {
+        const run = cardPage({ settings, ...size }).launch(read(type, stamps(count)));
+        if (count > 100) assert.equal(run.refused, 'CANDIDATE_GEOMETRY_INVALID'); else assert.equal(places(run.node), count);
+    }
 });
 
 test('only the emoji of members with a known address are places; any other one counts by its name', () => {
@@ -58,10 +74,10 @@ test('too large inputs end early', () => {
     assert.equal(normal(read('text', [marks(9601), ...stamps(26)])), null);
     assert.equal(normal(read('text', [marks(5000), 1, marks(4601), ...stamps(26)])), null, 'all texts together');
     let looked = 0;
-    const message = read('text', stamps(5000)), run = message.messageRuns[300];
+    const message = read('text', stamps(5000)), run = message.messageRuns[101];
     Object.defineProperty(run, 'type', { get() { looked++; return 'image'; } });
     assert.equal(normal(message), null);
-    assert.equal(looked, 0, 'nothing behind the 201st emoji is read');
+    assert.equal(looked, 0, 'nothing behind the 101st emoji is read');
 });
 
 test('every emoji has a place with a sign when no picture can come, and the names are never drawn', () => {
@@ -101,8 +117,8 @@ test('the launch hands the places over, and draws the sign itself where nobody w
 });
 
 test('the longest card of a Super Chat stays 5760 px', () => {
-    for (const [size, last] of [[{}, 170], [{ width: 684, height: 385 }, 191]]) for (const [count, fits] of [[last, true], [last + 1, false]]) {
-        const run = cardPage({ settings, ...size }).launch(read('superChat', stamps(count)));
+    for (const [size, last] of [[{}, 85], [{ width: 684, height: 385 }, 109]]) for (const [count, fits] of [[last, true], [last + 1, false]]) {
+        const run = cardPage({ settings, ...size }).launch(read('superChat', [letters(count), ...stamps(100)]));
         if (fits) assert.ok(run.node.own.width <= 5760 && run.node.own.width > 5700, String(run.node.own.width)); else assert.equal(run.refused, 'UNREPRESENTABLE_SPECIAL');
     }
 });
@@ -125,10 +141,10 @@ test('a place is never left empty: refused, ended early, or not even asked', asy
     assert.equal(x.images() + seen(x), 30);
     // More kinds than may wait: the others have their sign at once.
     w = page({ direct: true, latency: 100000 }); await settle();
-    x = w.launch(read('text', stamps(200, 200)));
-    assert.ok(seen(x) >= 200 - 66, String(seen(x)));
+    x = w.launch(read('text', stamps(100, 100)));
+    assert.ok(seen(x) >= 100 - 66, String(seen(x)));
     await w.go(120000);
-    assert.equal(x.images() + seen(x), 200);
+    assert.equal(x.images() + seen(x), 100);
     // The images end while the comment is still there. A short comment stays quiet, as before.
     w = page({ direct: true, latency: 1000 }); await settle();
     x = w.launch(read('text', stamps(30))); const short = w.launch(read('text', [1]));
