@@ -58,6 +58,28 @@
         return before === 'KEPT' && seen >= 216 && seen < 264 ? 'KEPT' : 'SMALL';
     }
 
+    // The rows that a long Super Chat may have kept free for it in a replay on a small picture. It is long from this part of the picture on.
+    // It has waited for a second then. Nothing is kept for longer than three seconds, and after that nothing is kept for six.
+    const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 6000, leastLanes: 8, surestMs: 2550, lastMs: 7600 });
+
+    // Where a card could start first if nothing else came: the row that its top is on, and the time until every running comment there is
+    // out of its way. It takes as many rows as it is high. Null without a place that is outside of every exclusion.
+    function soonestRoom(card, surface, lanePitch, active, exclusions) {
+        let best = null;
+        for (let lane = 0; lane * lanePitch + card.height <= surface.height + 0.01; lane += 1) {
+            const y = surface.top + lane * lanePitch, meets = one => y < one.y + one.height && one.y < y + card.height;
+            if (exclusions.some(meets)) continue;
+            let seconds = 0;
+            for (const run of active) if (meets(run)) {
+                const end = run.x + run.width;
+                // The one before is on the picture as a whole, and the card does not reach it before it is gone.
+                seconds = Math.max(seconds, (end - surface.right) / run.velocity, (end - surface.left) / run.velocity - surface.width / card.velocity);
+            }
+            if (!best || seconds * 1000 < best.waitMs) best = { y, height: card.height, waitMs: seconds * 1000 };
+        }
+        return best;
+    }
+
     function applyLengthAwareVelocity(baseVelocity, measuredWidth, surfaceWidth, policy, maximumSpeed) {
         if (![baseVelocity, measuredWidth, surfaceWidth, maximumSpeed].every(Number.isFinite) || baseVelocity <= 0 || measuredWidth <= 0 || surfaceWidth <= 0 || maximumSpeed <= 0 || !policy) return null;
         const ratio = measuredWidth / surfaceWidth;
@@ -157,7 +179,7 @@
                 COLLISION_BLOCKED: high.collisionBlockedCount, NO_SAFE_LANE: high.noSafeLaneCount, OTHER: 0 }) });
     }
 
-    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
+    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, LONG_CARD_ROOM, soonestRoom, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.LiveFlowPhase5Tuning = api;
 })(typeof window !== 'undefined' ? window : globalThis);

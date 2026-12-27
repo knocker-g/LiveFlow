@@ -24,7 +24,9 @@ for (const mode of ['live', 'replay']) for (const [width, height] of SURFACES) t
         assert.equal(words.text, text, name); assert.equal(words.fontSize, size, name);
         // The box that was looked for a place is the box that is drawn.
         assert.equal(run.place.rectangle.width, card.width); assert.equal(run.place.rectangle.height, card.height);
-        near(card.width, widthOf(text, size) + 16); assert.equal(run.node.style.maxWidth, 'none'); if (card.width > width) long++;
+        // A replay on a small picture shows who, how much and the text in one row, as long as that is not wider than the limit.
+        const beside = widthOf(text, size) + 16 + (mode === 'replay' && height < 432 ? run.node.querySelector('.liveflow-danmaku-special-header').content + 8 : 0);
+        near(card.width, beside > LIMIT ? widthOf(text, size) + 16 : beside); assert.equal(run.node.style.maxWidth, 'none'); if (card.width > width) long++;
         assert.equal(run.from, width); assert.equal(run.to, -card.width);
         const limit = fastest(widthOf(text, size) / size); assert.ok(speedOf(run) <= limit + 1e-9, name); if (card.width > 2 * width) near(speedOf(run), limit, 0.1);
         assert.equal(run.place.rectangle.velocity <= limit, true);

@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { cardPage, superChat } = require('./fixtures/card-page.js');
 const tuning = require('../src/phase5-tuning.js');
+const { getDensityVisualPolicy } = require('../src/scheduler-foundations.js');
 
 const SMALL = '25px/28px', USUAL = '28px/32px', AUTO = { fontSizeMode: 'auto' };
 let next = 0;
@@ -75,14 +76,15 @@ test('the comment starts in the row that was looked for, and the rows for captio
     for (const [height, last] of [[224, 5], [240, 5], [251, 5], [252, 6], [255, 6]]) {
         const kept = page(height); kept.captions.on = true;
         assert.equal(Math.max(...rowsOf(kept, 28)), last);
-        assert.equal(Math.max(...rowsOf(kept, 28, superChat('あ'.repeat(60)))), last - 2);
+        assert.equal(Math.max(...rowsOf(kept, 28, superChat('あ'.repeat(60)))), last - 1);
     }
 });
 
-test('a paid comment that waits takes no rows from the others of a replay', () => {
+test('a paid comment that waits and is not long takes no rows from the others of a replay', () => {
     for (const height of [224, 240, 252, 255]) {
-        const w = page(height);
-        w.state.phase3Runtime = { queue: { snapshot: () => [{ semanticClass: 'SPECIAL', enqueuedAt: w.now() - 5000 }] } };
+        const w = page(height), item = { semanticClass: 'SPECIAL', enqueuedAt: w.now() - 5000, footprint: {}, payload: { message: superChat('ありがとう') } };
+        w.state.phase3Runtime = { queue: { snapshot: () => [item] } };
+        w.renderer.getCandidateProof(item, { exclusionRegions: [] }, getDensityVisualPolicy('NORMAL'));
         assert.equal(Math.min(...rowsOf(w, 28)), 0);
     }
     // The same on a live picture with eight rows, which is why that one keeps its usual rows from 224 to 256.

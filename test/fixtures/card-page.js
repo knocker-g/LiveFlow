@@ -19,7 +19,8 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
     const animations = [], captions = { on: false, lines: [] };
     class Node {
         constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.dataset = {}; this.parentElement = null; this.className = '';
-            this.classList = { contains: name => this.className.split(' ').includes(name), add: name => { this.className += ` ${name}`; } }; }
+            this.classList = { contains: name => this.className.split(' ').includes(name), add: name => { this.className += ` ${name}`; },
+                remove: name => { this.className = this.className.split(' ').filter(one => one !== name).join(' '); } }; }
         get childNodes() { return this.children; }
         get isConnected() { return this === player || Boolean(this.parentElement?.isConnected); }
         appendChild(node) { node.parentElement = this; this.children.push(node); return node; }
@@ -29,6 +30,8 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         querySelectorAll() { return captions.lines; }
         get text() { return this.textContent ?? this.children.map(node => node.text).join(''); }
         get card() { return this.classList.contains('liveflow-danmaku-special'); }
+        // Header and body beside each other, 8 px apart. The amount is 2 px higher than its row.
+        get oneRow() { return this.classList.contains('liveflow-danmaku-one-row'); }
         // Set by itself, or taken from the parent as in a browser.
         get fontSize() {
             const own = this.style.fontSize || /font:([\d.]+px)/.exec(this.style.cssText ?? '')?.[1], value = Number.parseFloat(own);
@@ -49,10 +52,11 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         get outer() {
             if (!this.card) return this.content;
             const limit = this.style.maxWidth && this.style.maxWidth !== 'none' ? Number.parseFloat(this.style.maxWidth) : Infinity;
+            if (this.oneRow) return Math.min(limit, 16 + this.children.reduce((sum, node) => sum + node.content, 8 * (this.children.length - 1)));
             return Math.min(limit, Math.max(180, 16 + Math.max(...this.children.map(node => node.content))));
         }
         // As in a browser: a whole number, and never less than the box itself. Header and body are stretched to the card unless they say otherwise.
-        get scrollWidth() { return Math.round(Math.max(this.content, this.parentElement.card && this.style.alignSelf !== 'flex-start' ? this.parentElement.outer - 16 : 0)); }
+        get scrollWidth() { return Math.round(Math.max(this.content, this.parentElement.card && !this.parentElement.oneRow && this.style.alignSelf !== 'flex-start' ? this.parentElement.outer - 16 : 0)); }
         get own() {
             if (this === player || this === video) return { left: 0, top: 0, width, height };
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, width: 1000, height: 1000 };
@@ -61,7 +65,7 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
             if (this.classList.contains('liveflow-danmaku-message') && this.parentElement.parentElement?.card) return box({ left: 8, top: 34, width: this.content, height: this.row }, this);
             const area = this.parentElement.own, run = animations.findLast(item => item.node === this);
             return box({ left: area.left + (run ? run.from + (run.to - run.from) * Math.min(1, (now - run.at) / run.duration) : 0), top: area.top + length('top'),
-                width: this.outer, height: this.card ? 68 : this.row }, this);
+                width: this.outer, height: this.oneRow ? this.row + 10 : this.card ? 68 : this.row }, this);
         }
         getBoundingClientRect() {
             const own = this.own, x = 24 + own.left * scale, y = 56 + own.top * scaleY;

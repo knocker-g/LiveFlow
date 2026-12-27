@@ -346,6 +346,7 @@
             if (proofDelivering) latchFault('PROOF_REENTRANT');
             try {
                 state.rendererGeneration += 1;
+                forgetRoom();
                 state.activeDanmaku.forEach(({ animation, node }, token) => {
                     const value = state.activeDanmaku.get(token);
                     if (!entryOwned(value)) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); return; }
@@ -410,6 +411,7 @@
                 return Object.freeze({ status: 'NOT_APPLIED_UNKNOWN' });
             return withPresentationCleanup(productLease, () => cleanupTransaction(() => {
                 state.rendererGeneration += 1;
+                forgetRoom();
                 state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
                 state.activeDanmaku.forEach(({ animation, node }, token) => {
                     const value = state.activeDanmaku.get(token), product = originalProductAttempt(token, value);
@@ -479,6 +481,8 @@
         let surfaceSize = 'USUAL';
         // One source for the candidate and for the launch. A size chosen by hand is what the user chose, on every surface.
         const metricsOf = settings => surfaceSize === 'SMALL' && settings?.fontSizeMode !== 'manual' ? window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS : phase5Tuning;
+        // A replay on a small picture, with letters that the program chose. A mode that is not known is none.
+        const isSmallReplay = settings => state.currentChatMode === 'replay' && metricsOf(settings) === window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS;
 
         // The player as the boxes around it show it now, measured with the ruler that lies in the overlay itself.
         function readPlayerSpace(player) {
@@ -544,6 +548,7 @@
             cleanupTransaction(() => {
                 const before = state.rendererGeneration, video = getCurrentMainMedia()?.video;
                 state.rendererGeneration += 1;
+                forgetRoom();
                 state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
                 for (const [token, value] of [...state.activeDanmaku]) {
                     const product = originalProductAttempt(token, value);
@@ -746,6 +751,8 @@
                 if (header.childNodes.length) node.appendChild(header);
                 if (body.childNodes.length) node.appendChild(body);
                 if (!header.childNodes.length || !body.childNodes.length) node.style.minHeight = '0';
+                // Who, how much and the text beside each other: two rows of a small picture and not three.
+                else if (normalized.messageType === 'superChat' && isSmallReplay(settingsSnapshot)) node.classList.add('liveflow-danmaku-one-row');
             }
             return node;
         }
@@ -777,13 +784,16 @@
         // A Super Chat with a text has the letters of any other comment and goes over the video in one card, which may be longer than the video.
         // Its box has no other limit, so the box that is measured holds the whole text. The length of the text gives its highest speed.
         function fitSuperChatText({ node, header, body, message, maximumWidth, measure }) {
+            const widest = window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX, inOneRow = () => node.classList.contains('liveflow-danmaku-one-row');
+            // A text that is only too long beside its header stands below it, as in every other card.
+            if (inOneRow() && measure(node)?.width > widest) node.classList.remove('liveflow-danmaku-one-row');
             // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
-            if (header) header.style.alignSelf = 'flex-start';
+            if (header && !inOneRow()) header.style.alignSelf = 'flex-start';
             const bodyFontSize = Number.parseFloat(window.getComputedStyle(message).fontSize), card = measure(node), bodyNaturalWidth = body.scrollWidth;
             // The box of the words alone: without the edges of the card and never as wide as a longer header.
             const maximumSpeed = window.LiveFlowPhase5Tuning.superChatMaximumSpeed(measure(message)?.width, bodyFontSize);
             const accepted = maximumSpeed !== null && schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth, maximumWidth,
-                cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX });
+                cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: widest });
             return Object.freeze(accepted ? { result: bodyNaturalWidth <= maximumWidth ? 'FIT' : 'WIDE', bodyFontSize, scale: 1, maximumSpeed }
                 : { result: 'UNREPRESENTABLE_SPECIAL', bodyFontSize, scale: 1 });
         }
@@ -820,7 +830,7 @@
             return kept;
         }
         function sizeComesFrom(normalized, plan, surface, space, settings) {
-            const { rect } = space, from = [settings, metricsOf(settings), window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
+            const { rect } = space, from = [settings, metricsOf(settings), isSmallReplay(settings), window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
                 surface.left, surface.top, surface.width, surface.height, plan?.avatar === true];
             for (const run of normalized.messageRuns) if (run.type === 'image') from.push(placeOf(run, normalized, plan));
             return from;
@@ -834,6 +844,35 @@
             let known = steps.get(step);
             if (!known) steps.set(step, known = new Map());
             return (name, read) => { if (!known.has(name)) known.set(name, read()); return known.get(name); };
+        }
+
+        // The rows that are kept free for one long Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
+        // Super Chat itself starts by the same rules as ever. Never more than one, and never without a comment that waits.
+        let room = null, roomRestsUntil = 0;
+        function forgetRoom() { room = null; roomRestsUntil = 0; }
+        function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
+            const { LONG_CARD_ROOM: rule, soonestRoom } = window.LiveFlowPhase5Tuning;
+            if (!isSmallReplay(settings) || laneCount < rule.leastLanes) { forgetRoom(); return null; }
+            const items = state.phase3Runtime?.queue.snapshot() ?? [];
+            if (room) {
+                const over = now - room.at >= rule.longestMs, shut = one => room.y < one.y + one.height && one.y < room.y + room.height;
+                if (over || !items.includes(room.item)) { roomRestsUntil = Math.min(now, room.at + rule.longestMs) + rule.restMs; room = null; }
+                else if (exclusions.some(shut)) room = null;
+            }
+            if (!room && now >= roomRestsUntil) for (const item of items) {
+                // From the moment it may start, not from the one it is known.
+                const waited = now - Math.max(item.enqueuedAt, item.releaseAt ?? item.enqueuedAt);
+                if (item.semanticClass !== 'SPECIAL' || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
+                const { size } = waiting.get(item) ?? {};
+                if (!(size?.width >= rule.widthRatio * surface.width)) continue;
+                const velocity = speedOf(size.width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, size.width), video, size.specialFit);
+                const place = velocity > 0 ? soonestRoom({ ...size, velocity }, surface, lanePitch, active, exclusions) : null;
+                // Not begun when it would most likely be over, or the comment too old, before the rows are free.
+                if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > rule.lastMs) continue;
+                room = { item, at: now, y: place.y, height: place.height };
+                break;
+            }
+            return room;
         }
 
         function getCandidateProof(entry, geometryState, densityPolicy, step) {
@@ -921,7 +960,12 @@
             // A paid comment is taller and never placed between lanes. While one has waited for a second, the top rows are left to it.
             const paidRows = live && !special && laneCount >= 8 && state.phase3Runtime?.queue.snapshot().some(item =>
                 item.semanticClass === 'SPECIAL' && now - item.enqueuedAt >= 1000) ? 3 : 0;
-            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows;
+            const held = once('room', () => roomOnSurface({ now, surface: surfaceBounds, laneCount, lanePitch, active: activeComments, exclusions: hardExclusions,
+                video: media.video, settings: entry.payload.settingsSnapshot }));
+            // Another paid comment may still start there if it came before.
+            const roomShut = held && held.item !== entry && !(special && entry.enqueuedAt < held.item.enqueuedAt) ? held : null;
+            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && !(roomShut &&
+                candidate.rectangle.y < roomShut.y + roomShut.height - 0.01 && roomShut.y + 0.01 < candidate.rectangle.y + candidate.rectangle.height);
             if (!generated.candidates.some(reachable)) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };
             const decorate = (candidates) => candidates.filter(reachable).map((candidate) => Object.freeze({ ...candidate, specialFit, settingsSnapshot: entry.payload.settingsSnapshot,
                 rectangle: Object.freeze({ ...candidate.rectangle, snapshotAt: now / 1000, occlusionHistoryKnown: true }),
@@ -1920,6 +1964,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             .liveflow-danmaku-special-header, .liveflow-danmaku-special-body { display: flex; min-width: 0; align-items: center; gap: 6px; }
             .liveflow-danmaku-special-header { flex: 0 0 28px; white-space: nowrap; }
             .liveflow-danmaku-special-body { flex: 1 1 28px; overflow: visible; white-space: nowrap; }
+            .liveflow-danmaku-special.liveflow-danmaku-one-row { flex-direction: row; align-items: center; gap: 8px; min-width: 0; min-height: 36px; }
+            .liveflow-danmaku-one-row > .liveflow-danmaku-special-header, .liveflow-danmaku-one-row > .liveflow-danmaku-special-body { flex: 0 0 auto; }
             .liveflow-danmaku-special .liveflow-danmaku-message { flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; overflow-wrap: normal; }
             .liveflow-danmaku-special .liveflow-danmaku-author { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; color: #fff; }
             .liveflow-danmaku-amount { flex: 0 0 auto; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.25); color: #fff; font-weight: 700; }
