@@ -36,7 +36,8 @@ test('an emoji that a usual comment waits for too keeps its turn, and what is th
 
 test('the same holds for comments that still wait to start', async () => {
     const w = await start();
-    w.launch(parse(['first'])); await w.go(1200);
+    w.launch(parse(['first'], { author: av(9) })); await w.go(1500);
+    w.requests.length = 0;
     w.ahead([many(100), parse([1], { author: av(2) })]); await w.go(900);
     const got = order(w);
     assert.ok(got.indexOf(1) >= 0 && got.indexOf(2) >= 0 && Math.max(got.indexOf(1), got.indexOf(2)) <= 3, String(got));
