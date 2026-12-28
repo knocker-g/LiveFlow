@@ -482,7 +482,7 @@
         // One source for the candidate and for the launch. A size chosen by hand is what the user chose, on every surface.
         const metricsOf = settings => surfaceSize === 'SMALL' && settings?.fontSizeMode !== 'manual' ? window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS : phase5Tuning;
         // A replay on a small picture, with letters that the program chose. A mode that is not known is none.
-        const isSmallReplay = settings => state.currentChatMode === 'replay' && metricsOf(settings) === window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS;
+        const hasOneRowCards = settings => state.currentChatMode === 'replay' && metricsOf(settings) === window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS;
 
         // The player as the boxes around it show it now, measured with the ruler that lies in the overlay itself.
         function readPlayerSpace(player) {
@@ -775,7 +775,7 @@
                 if (body.childNodes.length) node.appendChild(body);
                 if (!header.childNodes.length || !body.childNodes.length) node.style.minHeight = '0';
                 // Who, how much and the text beside each other: two rows of a small picture and not three.
-                else if (normalized.messageType === 'superChat' && isSmallReplay(settingsSnapshot)) node.classList.add('liveflow-danmaku-one-row');
+                else if (normalized.messageType === 'superChat' && hasOneRowCards(settingsSnapshot)) node.classList.add('liveflow-danmaku-one-row');
             }
             return node;
         }
@@ -853,7 +853,7 @@
             return kept;
         }
         function sizeComesFrom(normalized, plan, surface, space, settings) {
-            const { rect } = space, from = [settings, metricsOf(settings), isSmallReplay(settings), window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
+            const { rect } = space, from = [settings, metricsOf(settings), hasOneRowCards(settings), window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
                 surface.left, surface.top, surface.width, surface.height, plan?.avatar === true];
             for (const run of normalized.messageRuns) if (run.type === 'image') from.push(placeOf(run, normalized, plan));
             return from;
@@ -930,7 +930,7 @@
         }
         function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
             const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM;
-            if (!isSmallReplay(settings) || laneCount < rule.leastLanes) { room = null; roomRestsUntil = 0; return null; }
+            if (state.currentChatMode !== 'replay' || !hasOneRowCards(settings) || laneCount < rule.leastLanes) { room = null; roomRestsUntil = 0; return null; }
             const items = state.phase3Runtime?.queue.snapshot() ?? [];
             if (room) {
                 const over = now - room.at >= rule.longestMs;

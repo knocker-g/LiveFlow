@@ -89,7 +89,7 @@ test('a paid comment that waits and is not long takes no rows from the others of
     }
     // The same on a live picture with eight rows, which is why that one keeps its usual rows from 224 to 256.
     const live = page(256, { mode: 'live' });
-    live.state.phase3Runtime = { queue: { snapshot: () => [{ semanticClass: 'SPECIAL', enqueuedAt: live.now() - 5000 }] } };
+    live.state.phase3Runtime = { queue: { snapshot: () => [{ semanticClass: 'SPECIAL', enqueuedAt: live.now() - 5000, payload: { message: superChat('ありがとう') } }] } };
     assert.equal(Math.min(...rowsOf(live, 28)), 3);
 });
 
