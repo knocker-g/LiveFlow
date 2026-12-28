@@ -209,6 +209,16 @@ test('a middle one has never two places, and with it the rows are apart and four
     }
 });
 
+test('a place that has to move stays in the turn in which it was made', () => {
+    const { w, queue } = waitingPage([], { mode: 'replay' }); w.after(9000);
+    const list = [red(waited(w, 3500)), long(waited(w, 1500)), middle(waited(w, 3100))]; for (const entry of list) look(w, entry); queue.push(...list);
+    assert.equal(rowsOf(w, list[1])[0], 3);
+    // An area comes over its rows. The long one has the new place too, and the middle one the next turn.
+    const { surfaceBounds: b } = look(w, said('guest')).candidates[0], area = [{ x: b.left, y: b.top + 96, width: b.width, height: 96 }]; w.after(500);
+    const usual = rowsOf(w, said('guest'), area)[0], own = rowsOf(w, list[1], area).filter(row => row > 5)[0], other = rowsOf(w, list[2], area).filter(row => row > 5)[0];
+    assert.equal(own, 6); assert.equal(usual, 9); assert.equal(other, 9);
+});
+
 test('whose turn is next is forgotten with the comments, as for an ad, a seek, a pause or another video, and with another size', () => {
     for (const end of [null, 'cleanup', 'size']) {
         const { w, queue } = waitingPage([]), { phase3Runtime } = w.state; w.after(9000);

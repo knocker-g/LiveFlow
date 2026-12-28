@@ -10,6 +10,8 @@ let next = 0;
 const entryOf = (message, at, more = {}) => ({ id: `q${next += 1}`, semanticClass: message.messageType === 'text' ? 'NORMAL' : 'SPECIAL', enqueuedAt: at, footprint: {}, payload: { message: { ...message, id: `q${next}` } }, ...more });
 const said = (authorRole, at, more) => entryOf(superChat('fixture', { messageType: 'text', authorRole }), at, more);
 const paid = (at, text = 'fixture', authorRole = 'guest') => entryOf(superChat(text, { authorRole }), at);
+// It has a turn like any paid comment, but never the rows that are kept for a Super Chat with little time left.
+const sticker = at => entryOf(superChat('', { messageType: 'superSticker', messageRuns: [], sticker: { alt: 'fixture' } }), at);
 const look = (w, entry, exclusionRegions = []) => w.renderer.getCandidateProof(entry, { exclusionRegions }, getDensityVisualPolicy('MAX_READABLE'));
 // The rows that are offered now. The page is 720 high and the clock starts at 1000.
 const rowsOf = (w, entry = said('guest', 0), exclusions) => (look(w, entry, exclusions).candidates ?? []).map(one => Math.round((one.rectangle.y - one.surfaceBounds.top) / 18) / 2).sort((a, b) => a - b);
@@ -68,23 +70,23 @@ test('the rows that a live chat leaves to paid comments, and those for a long ca
 
 test('a paid comment gets its turn when none has started for 15 seconds, and not from the stream side either', () => {
     const { w, queue } = waitingPage([]);
-    rowsOf(w); w.after(13000); const card = paid(w.now()); queue.push(card); look(w, card);
+    rowsOf(w); w.after(13000); const card = sticker(w.now()); queue.push(card); look(w, card);
     w.after(1999); assert.equal(rowsOf(w)[0], 0);
     w.after(1); assert.equal(rowsOf(w)[0], 2); assert.equal(rowsOf(w, said('owner', 0))[0], 2); assert.equal(rowsOf(w, card)[0], 0);
     w.after(3999); assert.equal(rowsOf(w)[0], 2);
     w.after(1); assert.equal(rowsOf(w)[0], 0, 'four seconds at most'); w.after(1999); assert.equal(rowsOf(w)[0], 0);
     // A new one: the old one would be too old before it could start.
-    queue.splice(0, 1, paid(w.now())); look(w, queue[0]); w.after(2001); assert.equal(rowsOf(w)[0], 2);
+    queue.splice(0, 1, sticker(w.now())); look(w, queue[0]); w.after(2001); assert.equal(rowsOf(w)[0], 2);
 });
 
 test('a paid comment that has started begins the 15 seconds anew, and one that is nearly too old gets no turn', () => {
     const { w, queue } = waitingPage([]);
     rowsOf(w); w.after(14000); assert.ok(w.launch(superChat('started')).place);
-    w.after(10000); queue.push(paid(w.now() - 5000)); look(w, queue[0]);
+    w.after(10000); queue.push(sticker(w.now() - 5000)); look(w, queue[0]);
     const surface = look(w, said('guest', 0)).candidates[0].surfaceBounds, other = said('guest', 0);
     assert.ok(look(w, other).candidates.some(one => one.rectangle.y - surface.top < 40), 'only ten seconds since the last one');
     // Eight seconds are the age at which it is given up.
-    for (const [age, row] of [[7750, 0], [7650, 2]]) { w.after(5000); queue.splice(0, 1, paid(w.now() - age)); look(w, queue[0]); assert.equal(rowsOf(w)[0], row, String(age)); }
+    for (const [age, row] of [[7750, 0], [7650, 2]]) { w.after(5000); queue.splice(0, 1, sticker(w.now() - age)); look(w, queue[0]); assert.equal(rowsOf(w)[0], row, String(age)); }
 });
 
 test('no turn for a paid comment where it would leave fewer than two rows to the others', () => {

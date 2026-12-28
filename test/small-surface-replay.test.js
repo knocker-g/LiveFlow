@@ -81,12 +81,13 @@ test('the comment starts in the row that was looked for, and the rows for captio
 });
 
 const BLUE = { bodyBackgroundColor: 0xFF1E88E5, headerBackgroundColor: 0xFF1565C0 };
-test('a paid comment that waits, is not long and has none of the first colors takes no rows from the others of a replay', () => {
+test('a paid comment that waits, is not long and has none of the first colors takes no rows from the others of a replay until it has little time left', () => {
     for (const height of [224, 240, 252, 255]) {
-        const w = page(height), item = { semanticClass: 'SPECIAL', enqueuedAt: w.now() - 5000, footprint: {}, payload: { message: superChat('ありがとう', { colors: BLUE }) } };
+        const w = page(height), item = { semanticClass: 'SPECIAL', enqueuedAt: w.now() - 4500, footprint: {}, payload: { message: superChat('ありがとう', { colors: BLUE }) } };
         w.state.phase3Runtime = { queue: { snapshot: () => [item] } };
         w.renderer.getCandidateProof(item, { exclusionRegions: [] }, getDensityVisualPolicy('NORMAL'));
         assert.equal(Math.min(...rowsOf(w, 28)), 0);
+        w.after(99); assert.equal(Math.min(...rowsOf(w, 28)), 0); w.after(1); assert.ok(Math.min(...rowsOf(w, 28)) > 0, String(height));
     }
     // The same on a live picture with eight rows, which is why that one keeps its usual rows from 224 to 256.
     const live = page(256, { mode: 'live' });
