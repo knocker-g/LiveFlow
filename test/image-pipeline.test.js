@@ -206,10 +206,13 @@ test('failures of the Worker leave the text alone, are told once in fixed words,
 test('only the popup of this extension may ask for the state', async () => {
     const w = await start({ direct: true }), ask = { kind: 'liveflow-image-state-v1' };
     const from = sender => { let out; for (const run of w.listeners) run(ask, sender, value => { out = value; }); return out; };
-    const url = 'chrome-extension://x/popup/popup.html';
-    for (const sender of [undefined, { id: 'y', url }, { id: 'x', url: 'https://www.youtube.com/watch' }, { id: 'x', url, tab: { id: 1 } }]) assert.equal(from(sender), undefined);
+    // What Chrome really gives is the id and the origin.
+    const url = 'chrome-extension://x/popup/popup.html', origin = 'chrome-extension://x';
+    for (const sender of [undefined, { id: 'y', url }, { id: 'x', url: 'https://www.youtube.com/watch' }, { id: 'x', url, tab: { id: 1 } },
+        { id: 'x' }, { id: 'y', origin }, { id: 'x', origin: 'https://www.youtube.com' }, { id: 'x', origin, tab: { id: 1 } }, { id: 'x', origin, url: origin + '/other.html' }]) assert.equal(from(sender), undefined);
     assert.equal(w.send({ ...ask, more: 1 }), undefined);
     assert.ok(from({ id: 'x', url }));
+    assert.ok(from({ id: 'x', origin }));
 });
 
 test('two tabs share one budget, and a page of another site gets nothing', async () => {

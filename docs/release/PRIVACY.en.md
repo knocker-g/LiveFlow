@@ -1,6 +1,6 @@
 # Privacy
 
-Applies to LiveFlow 0.9.0 (published 2026-12-26)
+Applies to LiveFlow 1.0.0 (not published yet). What it collects, sends and stores is the same as in 0.9.0 (published 2026-12-26)
 
 LiveFlow sends nothing to its developer or to third parties, and collects no usage data.
 

@@ -577,13 +577,26 @@
                 const rect = space.toLocal(node.getBoundingClientRect());
                 if (![rect.left, rect.top, rect.width, rect.height, trajectory.velocity].every(Number.isFinite) ||
                     rect.width <= 0 || rect.height <= 0 || trajectory.velocity <= 0) return null;
-                result.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+                result.push(Object.freeze({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
                     velocity: trajectory.velocity, anchorIndex: trajectory.anchorIndex,
                     exitX: surfaceBounds.left, surfaceRight: surfaceBounds.right,
                     semanticClass: trajectory.semanticClass,
-                    occlusionEpisodes, occlusionHistoryKnown: occlusionHistoryKnown === true });
+                    occlusionEpisodes, occlusionHistoryKnown: occlusionHistoryKnown === true }));
             }
-            return result;
+            return Object.freeze(result);
+        }
+
+        // Whether all of these changes were made by this renderer to its own drawing. They say nothing about the captions. One change by
+        // anyone else among them, also a foreign element in the layer of the comments, and all of them count.
+        function isOwnDrawing(changes) {
+            const { overlayRoot, overlaySurface } = state;
+            const layer = node => node === overlayRoot || node === overlaySurface;
+            const mine = node => rendererResources.get(node) === instance && !layer(node);
+            return Boolean(overlayRoot) && changes?.length > 0 && Array.from(changes).every(({ type, target, addedNodes, removedNodes }) => {
+                if (layer(target)) return type === 'attributes' || [...addedNodes, ...removedNodes].every(mine);
+                for (let node = target; node; node = node.parentNode) if (mine(node)) return true;
+                return false;
+            });
         }
 
         function readSubtitleGeometry() {
@@ -617,6 +630,19 @@
 
         function planImages(message, normalized, settings, measuring) {
             try { return dependencies.images?.plan(message, normalized, settings, measuring) ?? null; } catch { return null; }
+        }
+
+        // The place of a stamp: 1.2 letters wide and as high as the row. As a picture, its square of 1.1 letters is in the middle.
+        function letterPlace(document, tag, lineHeight) {
+            const place = document.createElement(tag);
+            if (tag === 'img') {
+                place.decoding = 'sync';
+                place.style.cssText = 'box-sizing:border-box;width:1.2em;height:' + lineHeight + 'px;padding:calc((' + lineHeight + 'px - 1.1em) / 2) .05em;object-fit:contain;vertical-align:top;pointer-events:none;';
+            } else {
+                place.style.cssText = 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;';
+                place.setAttribute?.('role', 'img');
+            }
+            return place;
         }
 
         function createDanmakuNode(normalized, settingsSnapshot = state.runtimeSettings, imageSlots = null, imagePlan = null) {
@@ -671,6 +697,7 @@
 
             const content = document.createElement('span');
             content.className = 'liveflow-danmaku-message';
+            const letterPlaces = {};
             let hasBody = normalized.messageType === 'superSticker';
             if (hasBody) {
                 const label = normalized.sticker?.alt?.trim() || 'Super Sticker';
@@ -679,18 +706,26 @@
             for (const run of overlayCore.getRenderableMessageRuns(normalized, settingsSnapshot)) {
                 const displayText = run.type === 'text' ? run.text : run.alt;
                 if (typeof displayText === 'string' && displayText) {
-                    const text = document.createTextNode(displayText);
                     if (run.type === 'image' && imagePlan?.framed(run)) {
-                        const box = document.createElement('span'), hold = document.createElement('span'), compact = imagePlan.compact(run);
                         // An image that is ready, on its way or may be asked for has the size of a letter. Otherwise the place keeps the width of its text.
-                        box.style.cssText = compact ? 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;' : 'position:relative;';
-                        if (compact) { hold.style.visibility = 'hidden'; box.setAttribute?.('role', 'img'); box.setAttribute?.('aria-label', displayText); }
-                        hold.appendChild(text);
-                        box.appendChild(hold);
+                        const compact = imagePlan.compact(run);
+                        if (compact && imageSlots && imagePlan.ready?.(run)) {
+                            // The picture is here: one element for the place and the picture. Its address comes with the confirmed launch.
+                            const make = tag => (letterPlaces[tag] ??= letterPlace(document, tag, lineHeight)).cloneNode(false);
+                            const picture = make('img');
+                            content.appendChild(picture);
+                            imageSlots.push({ run, box: picture, hold: null, compact, whole: () => { const box = make('span'); box.setAttribute('aria-label', displayText); return box; } });
+                            hasBody = true;
+                            continue;
+                        }
+                        // A name that is never drawn is not built either.
+                        const box = compact ? letterPlace(document, 'span', lineHeight) : document.createElement('span'), hold = compact ? null : document.createElement('span');
+                        if (compact) box.setAttribute?.('aria-label', displayText); else box.style.cssText = 'position:relative;';
+                        if (hold) { hold.appendChild(document.createTextNode(displayText)); box.appendChild(hold); }
                         content.appendChild(box);
                         imageSlots?.push({ run, box, hold, compact });
                     } else {
-                        content.appendChild(text);
+                        content.appendChild(document.createTextNode(displayText));
                         if (run.type === 'image') imageSlots?.push({ run });
                     }
                     if (displayText.trim()) hasBody = true;
@@ -716,13 +751,24 @@
             node.style.maxWidth = 'none';
             if (message) message.style.fontSize = '';
             const baseBodyFontSize = Number.parseFloat(window.getComputedStyle(message || body || header).fontSize);
-            const fit = schedulerFoundations.computeSpecialSingleLineFit({
+            const computeFit = () => schedulerFoundations.computeSpecialSingleLineFit({
                 headerNaturalWidth: header?.scrollWidth ?? 0,
                 bodyNaturalWidth: body?.scrollWidth ?? 0,
                 maximumWidth,
                 baseBodyFontSize,
                 minimumBodyFontSize: Math.min(baseBodyFontSize, phase5Tuning.specialMinimumBodyFontSize)
             });
+            let fit = computeFit();
+            if (fit?.result === 'UNREPRESENTABLE_SPECIAL' && node.dataset.messageType === 'superChat' && header && message) {
+                // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
+                header.style.alignSelf = 'flex-start';
+                fit = computeFit();
+                if (fit?.result === 'SCALED') {
+                    // The box holds the whole text and its own edges.
+                    message.style.fontSize = `${fit.bodyFontSize}px`;
+                    return fit;
+                }
+            }
             if (!fit || fit.result === 'UNREPRESENTABLE_SPECIAL') return fit;
             node.style.maxWidth = `${maximumWidth}px`;
             if (fit.result === 'SCALED' && message) message.style.fontSize = `${fit.bodyFontSize}px`;
@@ -734,39 +780,74 @@
             return [...state.activeDanmaku.values()].filter(record => !record.productAttempt || record.productAttempt.started).length;
         }
 
-        function getCandidateProof(entry, geometryState, densityPolicy) {
-            const media = getCurrentMainMedia();
+        // A waiting comment is looked at many times. Its normal form is made once, and its box is measured again only when something that its size
+        // comes from is not the same. The launch uses nothing of it: it measures its own node and refuses another size. After a refusal all is
+        // measured again. What is kept for a comment is gone with its entry in the queue.
+        let waiting = new WeakMap();
+        function forgetSizes() { waiting = new WeakMap(); }
+        function normalOf(entry) {
+            const { message } = entry.payload;
+            let kept = waiting.get(entry);
+            if (!kept || kept.message !== message) waiting.set(entry, kept = { message, normalized: overlayCore.normalizeDanmakuMessage(message), from: null, size: null });
+            return kept;
+        }
+        function sizeComesFrom(normalized, plan, surface, space, settings) {
+            const { rect } = space, from = [settings, window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
+                surface.left, surface.top, surface.width, surface.height, plan?.avatar === true];
+            for (const run of normalized.messageRuns) if (run.type === 'image') from.push(plan?.framed(run) ? plan.compact(run) ? 2 : 1 : 0);
+            return from;
+        }
+        const sameSource = (a, b) => a !== null && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+
+        // What all comments of one look at the queue share is read once for it. Without a `step`, and in the next one, it is read again.
+        const steps = new WeakMap();
+        function readerOf(step) {
+            if (!step) return (_name, read) => read();
+            let known = steps.get(step);
+            if (!known) steps.set(step, known = new Map());
+            return (name, read) => { if (!known.has(name)) known.set(name, read()); return known.get(name); };
+        }
+
+        function getCandidateProof(entry, geometryState, densityPolicy, step) {
+            const once = readerOf(step), media = once('media', getCurrentMainMedia);
             if (!media || !overlayCore.isMainContentPlaybackEligible(media.player, media.video)) return { blockedReason: 'OTHER' };
-            const normalized = overlayCore.normalizeDanmakuMessage(entry.payload.message);
+            const kept = normalOf(entry), { normalized } = kept;
             if (!normalized) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             entry.payload.settingsSnapshot = state.runtimeSettings;
             if (!attachOverlay(media.player) || !state.overlaySurface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            const space = readPlayerSpace(media.player);
-            const surface = surfaceInUse(readVideoSurface(media, space));
+            const space = once('space', () => readPlayerSpace(media.player));
+            const surface = once('surface', () => surfaceInUse(readVideoSurface(media, space)));
             if (!surface) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             if (!applyOverlaySurfaceRect(surface)) {
                 noteSurface();
                 return { blockedReason: state.activeDanmaku.size > 0 ? 'SURFACE_RECT_MISMATCH' : 'CANDIDATE_GEOMETRY_INVALID' };
             }
-            const surfaceBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
-            const probe = createDanmakuNode(normalized, entry.payload.settingsSnapshot, null,
-                planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true));
-            if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            state.overlaySurface.appendChild(probe);
-            const specialFit = applySpecialFit(probe, surface.width);
-            if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
+            // Before the probe, which would have the positions worked out again.
+            const surfaceBounds = once('bounds', () => space.toLocal(state.overlaySurface.getBoundingClientRect()));
+            const readActive = () => once('active', () => snapshotActiveGeometry(surfaceBounds, space));
+            if (step) readActive();
+            const plan = planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true);
+            const from = sizeComesFrom(normalized, plan, surface, space, entry.payload.settingsSnapshot), fontsLoad = document.fonts?.status === 'loading';
+            if (fontsLoad || !sameSource(kept.from, from)) {
+                kept.from = null;
+                const probe = createDanmakuNode(normalized, entry.payload.settingsSnapshot, null, plan);
+                if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
+                state.overlaySurface.appendChild(probe);
+                const specialFit = applySpecialFit(probe, surface.width);
+                if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
+                    probe.remove();
+                    return { unrepresentableSpecial: true };
+                }
+                if (!specialFit) {
+                    probe.remove();
+                    return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
+                }
+                const { width, height } = space.toLocal(probe.getBoundingClientRect());
                 probe.remove();
-                return { unrepresentableSpecial: true };
+                kept.size = { specialFit, width, height };
+                if (!fontsLoad && width > 0 && height > 0) kept.from = from;
             }
-            if (!specialFit) {
-                probe.remove();
-                return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            }
-            const measured = space.toLocal(probe.getBoundingClientRect());
-            probe.remove();
-            const metrics = overlayCore.createRenderedTextMetrics(normalized.text, measured.width);
-            const width = metrics?.renderedWidth;
-            const height = measured.height;
+            const { specialFit, width, height } = kept.size;
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const laneCount = overlayCore.calculateLaneCount(surface.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
             const playbackRate = state.currentChatMode === 'replay' ? media.video.playbackRate : 1;
@@ -783,9 +864,9 @@
                 phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
-            const activeComments = snapshotActiveGeometry(surfaceBounds, space);
+            const activeComments = readActive();
             if (!activeComments) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            const captionsEnabled = isCaptionTrackEnabled(media.player);
+            const captionsEnabled = once('captions', () => isCaptionTrackEnabled(media.player));
             const reservedBottomLaneStart = captionsEnabled ? Math.max(0, laneCount - 2) : laneCount;
             const lanePitch = phase5Tuning.lineHeight + phase5Tuning.laneGap;
             const hardExclusions = geometryState.exclusionRegions.slice();
@@ -915,6 +996,7 @@
             state.overlaySurface.appendChild(node);
             const specialFit = applySpecialFit(node, surfaceRect.width);
             if (!specialFit || specialFit.result === 'UNREPRESENTABLE_SPECIAL') {
+                forgetSizes();
                 node.remove();
                 return { status: 'drop' };
             }
@@ -956,6 +1038,7 @@
                 !(phase5Tuning.normalOverlapPolicy
                     ? window.LiveFlowNormalOverlapPolicy.prove(commitRectangle, activeGeometry, allowance, phase5Tuning.normalOverlapPolicy, ['DENSE', 'MAX_READABLE'].includes(launchProof.density))
                     : window.LiveFlowSchedulerFoundations.proveBoundedCollisionSafe(launchProof.rectangle, activeGeometry, allowance)).safe) {
+                forgetSizes();
                 node.remove();
                 return { status: 'drop' };
             }
@@ -1080,8 +1163,8 @@
                 if (signal === geometryCore.DIRTY_SIGNALS.RESIZE) noteSurface();
                 return marked;
             },
-            noteSurface,
-            snapshotActiveGeometry, readSubtitleGeometry, isCaptionTrackEnabled,
+            noteSurface, forgetSizes,
+            snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, isCaptionTrackEnabled,
             createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
             prepareDanmaku,
             recognizeProof(proof) { const receipt = lifecycleProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
@@ -2264,7 +2347,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         // initialization. Never select a later renderer from a shared pointer.
         const originalRenderer = renderer;
         if (typeof MutationObserver === 'function') {
-            subtitleMutationObserver = new MutationObserver(() => originalRenderer.markSubtitleGeometryDirty(geometryCore.DIRTY_SIGNALS.MUTATION));
+            subtitleMutationObserver = new MutationObserver(changes => {
+                if (!originalRenderer.isOwnDrawing(changes)) originalRenderer.markSubtitleGeometryDirty(geometryCore.DIRTY_SIGNALS.MUTATION);
+            });
             subtitleMutationObserver.observe(player, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-pressed'] });
         }
         if (typeof ResizeObserver === 'function') {
@@ -2499,6 +2584,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     listen(document,'fullscreenchange', handleGeometryChange);
     listen(window.visualViewport,'resize', handleGeometryChange);
     listen(window.visualViewport,'scroll', handleGeometryChange);
+    listen(document.fonts, 'loadingdone', () => renderer.forgetSizes());
 
     function bindManagement(restorePresentation = false) {
         if (!live || !session.managementCurrent()) return;
