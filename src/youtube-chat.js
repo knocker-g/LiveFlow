@@ -729,13 +729,24 @@
             node.style.maxWidth = 'none';
             if (message) message.style.fontSize = '';
             const baseBodyFontSize = Number.parseFloat(window.getComputedStyle(message || body || header).fontSize);
-            const fit = schedulerFoundations.computeSpecialSingleLineFit({
+            const computeFit = () => schedulerFoundations.computeSpecialSingleLineFit({
                 headerNaturalWidth: header?.scrollWidth ?? 0,
                 bodyNaturalWidth: body?.scrollWidth ?? 0,
                 maximumWidth,
                 baseBodyFontSize,
                 minimumBodyFontSize: Math.min(baseBodyFontSize, phase5Tuning.specialMinimumBodyFontSize)
             });
+            let fit = computeFit();
+            if (fit?.result === 'UNREPRESENTABLE_SPECIAL' && node.dataset.messageType === 'superChat' && header && message) {
+                // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
+                header.style.alignSelf = 'flex-start';
+                fit = computeFit();
+                if (fit?.result === 'SCALED') {
+                    // The box holds the whole text and its own edges.
+                    message.style.fontSize = `${fit.bodyFontSize}px`;
+                    return fit;
+                }
+            }
             if (!fit || fit.result === 'UNREPRESENTABLE_SPECIAL') return fit;
             node.style.maxWidth = `${maximumWidth}px`;
             if (fit.result === 'SCALED' && message) message.style.fontSize = `${fit.bodyFontSize}px`;
