@@ -65,6 +65,7 @@ With avatars off, no new avatar is requested. Member emoji always come as pictur
 - Pictures come from `yt3.ggpht.com` and `yt4.ggpht.com`, the servers YouTube itself uses for them.
 - The limits are 64 KiB for one picture and, for all tabs together, 6 requests a second, 240 a minute, 10,800 an hour, and 48 MiB an hour.
 - At a limit, or when a picture can not come, an avatar is left out and an emoji appears as its name. The comments keep moving.
+- "Image status" in the settings tells why new pictures rest and about when they may come back. "Copy status" puts only numbers and fixed words on the clipboard: nothing about the video, no address of a picture, no comment and no author.
 
 ## Good to know
 

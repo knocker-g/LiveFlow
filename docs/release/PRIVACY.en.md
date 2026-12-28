@@ -41,3 +41,5 @@ When more than one case applies, the video ID stays until the last of them is go
 ## What is not kept
 
 No text of comments, names of authors, pictures or login data. Pictures stay in the memory of the browser, up to a fixed number and size, so that the same picture is not requested again. They are gone when you go to another video or close the page.
+
+"Image status" in the settings shows the picture numbers of the table above and counts that are in the memory of the open page, only while you have it open. The counts of the page are neither stored nor sent, and are gone when the page closes. Only when you press "Copy status" are those numbers and fixed words put on the clipboard. They contain no video ID, address, comment or author.

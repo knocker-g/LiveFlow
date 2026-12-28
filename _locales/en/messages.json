@@ -147,7 +147,7 @@
     "message": "Reload page"
   },
   "imagesUnavailable": {
-    "message": "Images are not available right now. Text comments keep flowing."
+    "message": "New images are not available right now. Text comments keep flowing."
   },
   "otherSection": {
     "message": "Other"
@@ -196,5 +196,89 @@
   },
   "areaBottomRight": {
     "message": "Bottom right"
+  },
+  "imageDetail": {
+    "message": "Image status"
+  },
+  "imageDetailCopy": {
+    "message": "Copy status"
+  },
+  "imageDetailCopied": {
+    "message": "Copied"
+  },
+  "imageDetailNotCopied": {
+    "message": "Could not be copied"
+  },
+  "imageWorks": {
+    "message": "New images can be fetched."
+  },
+  "imageRests": {
+    "message": "New images rest because requests failed."
+  },
+  "imageReason": {
+    "message": " Reason: {n}."
+  },
+  "imageRestLeft": {
+    "message": "The next try is expected in about {n} min. It may take longer."
+  },
+  "imageFull": {
+    "message": "New images rest because the limit of an hour is reached."
+  },
+  "imageFullLeft": {
+    "message": "They are expected to come back little by little in about {n} min."
+  },
+  "imageIconsFull": {
+    "message": "Only new avatars rest: their limit of an hour is reached. They are expected back in about {n} min."
+  },
+  "imageRecord": {
+    "message": "New images rest because the record of the limits can not be read. This is expected to take up to about an hour."
+  },
+  "imageInside": {
+    "message": "The extension can not check its limits. Reloading the page may help."
+  },
+  "imageUnknown": {
+    "message": "The status is not known: the record of the limits can not be read now."
+  },
+  "imageNoPage": {
+    "message": "There is no answer from a video page in this tab."
+  },
+  "imageIconsUnknown": {
+    "message": "The setting for avatars could not be read. Reloading the page may help."
+  },
+  "imageKept": {
+    "message": "Ready to show: {n}"
+  },
+  "imageKinds": {
+    "message": "emoji {a}, avatars {b}"
+  },
+  "imageLast": {
+    "message": "Last failure: {n}"
+  },
+  "imageAgo": {
+    "message": " (about {n} min ago)"
+  },
+  "imageFaultTIMEOUT": {
+    "message": "too slow"
+  },
+  "imageFaultNETWORK": {
+    "message": "network error"
+  },
+  "imageFaultBUSY": {
+    "message": "server busy"
+  },
+  "imageFaultREFUSED": {
+    "message": "refused by the server"
+  },
+  "imageFaultANSWER": {
+    "message": "unexpected answer"
+  },
+  "imageFaultFORMAT": {
+    "message": "image format"
+  },
+  "imageFaultOTHER": {
+    "message": "other"
+  },
+  "imageAgoSoon": {
+    "message": " (within the last minute)"
   }
 }

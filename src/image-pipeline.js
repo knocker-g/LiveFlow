@@ -56,6 +56,20 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     let head = null, headTimer = null;
     let scope = null, place = null, waiting = 0;
     let pumpTimer = null, listening = false;
+    // What the viewer may ask for in the popup: how many requests of this page began and how they ended, the bytes that came, and the last
+    // failure. Numbers and fixed words only. Nothing is decided by them, nothing is stored or sent, and they end with the page.
+    const told = { started: 0, ready: 0, stopped: 0, bytes: 0, unsized: 0, faults: { TIMEOUT: 0, NETWORK: 0, BUSY: 0, REFUSED: 0, ANSWER: 0, FORMAT: 0, OTHER: 0 }, last: '', at: 0 };
+    function note(image, code, busy, weak) {
+        if (image.sentAt === undefined) return;
+        if (Number.isSafeInteger(image.bytes)) told.bytes += image.bytes; else told.unsized++;
+        if (code === 'READY') { told.ready++; return; }
+        // Ended by this page: another video, an ad, a comment that is gone.
+        if (code === 'STALE' || code === 'LIMIT') { told.stopped++; return; }
+        told.last = busy ? 'BUSY' : code === 'DEADLINE' ? 'TIMEOUT' : code === 'FETCH_FAILED' ? 'NETWORK' : weak ? 'REFUSED' :
+            /^(RESPONSE|BODY|EMPTY|NO_STREAM)/.test(code) ? 'ANSWER' : code === 'FORMAT' || code === 'DECODE' ? 'FORMAT' : 'OTHER';
+        told.at = now();
+        told.faults[told.last]++;
+    }
 
     const now = () => Math.floor(realm.performance.now());
     const later = (callback, delay) => realm.setTimeout(callback, delay);
@@ -97,11 +111,17 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         if (word) status(word);
     }
     const onHidden = () => { if (document.hidden === true) rest(); };
-    // The popup of this extension may ask one thing: whether images are held back by failures that go on. One fixed word is the answer.
+    // The popup of this extension may ask whether images are held back by failures that go on, one fixed word is the answer, and, while the
+    // viewer has the details open, for the numbers of this page.
     function onAsk(message, sender, answer) {
-        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || message.kind !== 'liveflow-image-state-v1' ||
+        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || !['liveflow-image-state-v1', 'liveflow-image-detail-v1'].includes(message.kind) ||
             sender?.id !== api.runtime.id || sender.tab || sender.url !== api.runtime.getURL('popup/popup.html')) return;
-        answer({ state: live() && permits.failing() ? 'FAILING' : 'OK' });
+        const state = live() && permits.failing() ? 'FAILING' : 'OK';
+        if (message.kind === 'liveflow-image-state-v1') { answer({ state }); return; }
+        const { code, wait } = permits.wait(EMOJI), { granted, unused } = permits.counts(), kept = { AVATAR: 0, CUSTOM_EMOJI: 0 };
+        for (const image of store.values()) if (image.state === 'READY') kept[image.kind]++;
+        answer({ state: state === 'OK' && code ? code : state, wait, icons: iconsKnown ? icons ? 'ON' : 'OFF' : 'UNKNOWN', stamps: kept[EMOJI], photos: kept[AVATAR], granted, unused,
+            started: told.started, ready: told.ready, stopped: told.stopped, bytes: told.bytes, unsized: told.unsized, faults: { ...told.faults }, last: told.last, ago: told.last ? now() - told.at : 0 });
     }
     arm();
     read();
@@ -176,6 +196,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
                 image.lease = permits.take(kind);
                 if (image.lease === null) return false;
                 image.sentAt = now();
+                told.started++;
                 return true;
             },
             observe(image, step, value) {
@@ -215,6 +236,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         const busy = code === 'RESPONSE_STATUS' && (status === 429 || status === 503);
         const weak = code === 'FETCH_FAILED' || code === 'DEADLINE' || code === 'RESPONSE_STATUS' && (status === 403 || status >= 500);
         if (image.lease !== undefined && image.lease !== null) permits.done(image.lease, busy ? 'REFUSED' : weak ? 'FAILED' : came && image.bytes ? 'OK' : 'GONE', image.bytes ?? 0);
+        note(image, code, busy, weak);
         if (code === 'READY') { failed.delete(image.key); return; }
         // Ended from here, or never sent: that says nothing about the image.
         if (image.sentAt === undefined || code === 'STALE' || code === 'LIMIT') return;

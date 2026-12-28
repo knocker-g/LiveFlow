@@ -12,6 +12,8 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
     let port = null, next = 0, faults = 0, quiet = null;
     // Failures since the last grant, and when they began.
     let troubles = 0, since = 0;
+    // How many grants came, and how many of them ended without a request. Told to the viewer who asks, nothing depends on them.
+    let granted = 0, unused = 0;
 
     function block(kind, ms, code) {
         // Without an icon left there may still be a stamp left, not the other way round.
@@ -26,6 +28,7 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
         const old = port;
         port = null;
         for (const timer of asks.values()) cancel(timer.timer);
+        unused += grants.length;
         asks.clear(); grants.length = 0; used.clear();
         try { old?.disconnect(); } catch { /* Already closed. */ }
     }
@@ -46,7 +49,7 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
     // A grant that nobody used in time is given up. Its place is free again, its charge stays.
     function sweep(all = false) {
         const at = clock();
-        for (let i = grants.length - 1; i >= 0; i--) if (all || at > grants[i].until || at < grants[i].at) { const [old] = grants.splice(i, 1); send({ kind: 'DONE', lease: old.lease, end: 'UNUSED', bytes: 0 }); }
+        for (let i = grants.length - 1; i >= 0; i--) if (all || at > grants[i].until || at < grants[i].at) { const [old] = grants.splice(i, 1); unused++; send({ kind: 'DONE', lease: old.lease, end: 'UNUSED', bytes: 0 }); }
     }
     function receive(from, message) {
         if (from !== port) return;
@@ -55,9 +58,10 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
         asks.delete(message.id);
         cancel(ask.timer);
         // Asked for before the pictures of that time ended.
-        if (ask.over && message.kind === 'GRANT' && Number.isSafeInteger(message.lease)) { send({ kind: 'DONE', lease: message.lease, end: 'UNUSED', bytes: 0 }); rest(); changed(); return; }
+        if (ask.over && message.kind === 'GRANT' && Number.isSafeInteger(message.lease)) { granted++; unused++; send({ kind: 'DONE', lease: message.lease, end: 'UNUSED', bytes: 0 }); rest(); changed(); return; }
         if (message.kind === 'GRANT' && Number.isSafeInteger(message.lease) && Number.isSafeInteger(message.until) && Number.isSafeInteger(message.at) && message.until - message.at <= bounds.use) {
             faults = troubles = 0;
+            granted++;
             // Both clocks are the clock of this computer. The Worker reads it once, so a small difference is allowed.
             grants.push({ lease: message.lease, image: ask.image, at: message.at - 50, until: message.until });
         } else {
@@ -116,6 +120,7 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
         giveUp() { for (const ask of asks.values()) ask.over = true; sweep(true); },
         // Failures that go on, not a short wait or a single one. The next grant ends this.
         failing: () => troubles >= 2 && !(clock() - since < bounds.trouble),
+        counts: () => ({ granted, unused }),
         close: shut
     });
 }

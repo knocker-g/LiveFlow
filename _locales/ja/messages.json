@@ -147,7 +147,7 @@
     "message": "再読み込みする"
   },
   "imagesUnavailable": {
-    "message": "現在、画像を取得できません。文字の弾幕は流れ続けます。"
+    "message": "現在、新しい画像を取得できません。文字の弾幕は流れ続けます。"
   },
   "otherSection": {
     "message": "その他"
@@ -196,5 +196,89 @@
   },
   "areaBottomRight": {
     "message": "右下を調整"
+  },
+  "imageDetail": {
+    "message": "画像の状態"
+  },
+  "imageDetailCopy": {
+    "message": "状態をコピー"
+  },
+  "imageDetailCopied": {
+    "message": "コピーしました"
+  },
+  "imageDetailNotCopied": {
+    "message": "コピーできませんでした"
+  },
+  "imageWorks": {
+    "message": "新しい画像を取得できます。"
+  },
+  "imageRests": {
+    "message": "取得の失敗が続いたため、新しい画像を休んでいます。"
+  },
+  "imageReason": {
+    "message": "理由：{n}。"
+  },
+  "imageRestLeft": {
+    "message": "約{n}分後に、もう一度試す見込みです。長くなる場合もあります。"
+  },
+  "imageFull": {
+    "message": "1時間の上限に達したため、新しい画像を休んでいます。"
+  },
+  "imageFullLeft": {
+    "message": "約{n}分後から、少しずつ戻る見込みです。"
+  },
+  "imageIconsFull": {
+    "message": "新しいアイコンだけ、1時間の上限で休んでいます。約{n}分後から戻る見込みです。"
+  },
+  "imageRecord": {
+    "message": "取得量の記録を読めないため、新しい画像を休んでいます。最長で1時間ほどかかる見込みです。"
+  },
+  "imageInside": {
+    "message": "拡張機能の中で確認に失敗しています。ページを再読み込みすると直ることがあります。"
+  },
+  "imageUnknown": {
+    "message": "取得量の記録を今は読めないため、状態は不明です。"
+  },
+  "imageNoPage": {
+    "message": "このタブの動画ページから返事がありません。"
+  },
+  "imageIconsUnknown": {
+    "message": "アイコンの設定を読めていません。ページを再読み込みすると直ることがあります。"
+  },
+  "imageKept": {
+    "message": "すぐに表示できる画像：{n}"
+  },
+  "imageKinds": {
+    "message": "スタンプ {a}、アイコン {b}"
+  },
+  "imageLast": {
+    "message": "直近の失敗：{n}"
+  },
+  "imageAgo": {
+    "message": "（約{n}分前）"
+  },
+  "imageFaultTIMEOUT": {
+    "message": "応答が遅い"
+  },
+  "imageFaultNETWORK": {
+    "message": "通信エラー"
+  },
+  "imageFaultBUSY": {
+    "message": "配信側の混雑"
+  },
+  "imageFaultREFUSED": {
+    "message": "配信側の拒否"
+  },
+  "imageFaultANSWER": {
+    "message": "想定外の応答"
+  },
+  "imageFaultFORMAT": {
+    "message": "画像の形式"
+  },
+  "imageFaultOTHER": {
+    "message": "その他"
+  },
+  "imageAgoSoon": {
+    "message": "（1分以内）"
   }
 }

@@ -40,6 +40,10 @@ button { min-block-size: 34px; max-inline-size: 100%; padding: 0 12px; border: 1
 button:hover:enabled { background: var(--press); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+details { margin-block-start: 2px; font-size: 12px; }
+summary { padding-block: 6px; color: var(--quiet); cursor: pointer; }
+summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#image-detail-text { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
 #reset-settings { margin-block-start: 6px; }
 .reset-confirmation { margin-block-start: 8px; padding: 8px 10px; border: 1px solid var(--off); border-radius: 8px; }
 .reset-confirmation > span { display: block; margin-block-end: 8px; }
@@ -49,6 +53,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 @media (pointer: coarse) {
     html { inline-size: 100%; }
     .setting, button { min-block-size: 48px; }
+    summary { padding-block: 14px; }
     .setting select { min-block-size: 44px; }
     .setting input[type="range"] { block-size: 44px; }
 }
