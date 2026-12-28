@@ -51,7 +51,7 @@ test('grants that are given back or lost with the Worker count as unused', async
 test('only the popup is answered, with numbers and fixed words', async () => {
     const w = await start();
     w.launch(parse(['words ', 1], { author: av(1) })); await w.go(3000);
-    const popup = { id: 'x', url: 'chrome-extension://x/popup/popup.html' }, ask = (message, sender) => { let out; for (const f of w.listeners) f(message, sender, value => { out = value; }); return out; };
+    const popup = { id: 'x', origin: 'chrome-extension://x' }, ask = (message, sender) => { let out; for (const f of w.listeners) f(message, sender, value => { out = value; }); return out; };
     assert.ok(ask(DETAIL, popup));
     for (const [message, sender] of [[DETAIL, { ...popup, id: 'y' }], [DETAIL, { ...popup, tab: { id: 1 } }], [DETAIL, { ...popup, url: 'https://www.youtube.com/' }], [DETAIL, undefined],
         [{ ...DETAIL, more: 1 }, popup], [{ kind: 'liveflow-image-detail-v2' }, popup]]) assert.equal(ask(message, sender), undefined);
