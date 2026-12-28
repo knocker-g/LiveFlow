@@ -9,7 +9,7 @@
 **変更**
 
 - 弾幕の計算、コメントの大きさの計測、ページの中の検索を軽くしました。流すコメントの数、なめらかさ、画質は落としていません。
-- 広告のあとや、通信をつなぎ直したあとも、同じ動画の間は、取得した画像を使い続けます。取り直しが減ります。
+- 弾幕をOFFにして戻したあとや、チャットの読取りを始め直したあとも、同じ動画の間は、取得した画像を使い続けます。取り直しが減ります。
 - 画像のある絵文字を、少ない部品で表示するようにしました。
 
 **修正**
@@ -27,7 +27,7 @@ This version makes LiveFlow lighter and fixes problems. It has no new settings a
 **Changed**
 
 - The work for the comments, for measuring their size and for looking through the page is lighter. The number of comments, the smoothness and the picture quality stay as they were.
-- After an ad or a new connection, the pictures already loaded are used again while the same video goes on, so fewer are loaded twice.
+- After the comments were turned off and on, or the reads started anew, the pictures already loaded are used again while the same video goes on, so fewer are loaded twice.
 - Emoji whose picture is there are drawn with fewer parts.
 
 **Fixed**
