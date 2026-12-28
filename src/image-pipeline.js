@@ -427,7 +427,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         try { for (const image of [...store.values()]) if (image.state === 'QUEUED') unqueue(image, 'LOST'); else drop(image); } finally { quiet--; }
         ahead.clear();
     }
-    // Ads and the background: requests and waiting end, URLs that no comment shows end, checked data stays for the same video.
+    // Ads, the background, a new owner and a display that is off: requests and waiting end, URLs that no comment shows end, checked data stays for the same video.
     function rest() {
         if (!store.size) return;
         quiet++;
@@ -652,7 +652,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             show(attempt, facts, offer);
         },
         // Ads, navigation, a hidden display and a retired owner end the images. The comments end on their own path.
-        lost(reason) { if (reason === 'AD') rest(); else lose(); },
+        // While the same video goes on, the checked pictures stay for its next comments, as in an ad: no address, no request, no grant. Each
+        // of those comments passes every check again. Another video, one that is not known now and a navigation leave nothing.
+        lost(reason) {
+            if (reason !== 'AD') permits.giveUp();
+            if (reason === 'AD' || (reason === 'OWNER' || reason === 'DISPLAY') && place !== null && target() === place) rest(); else lose();
+        },
         dispose() {
             try { api.runtime.onMessage.removeListener(onAsk); } catch { /* Already gone. */ }
             try { api.storage.onChanged.removeListener(onStorage); } catch { /* Already closed. */ }
