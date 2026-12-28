@@ -886,10 +886,11 @@
         }
         const streamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
         // From the size that a look at the comment has left. Null for one that was not looked at yet.
+        const speedFor = (size, surface, video) => speedOf(size.width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, size.width), video, size.specialFit);
         function soonestFor(item, { surface, lanePitch, active, exclusions, video }) {
             const { size } = waiting.get(item) ?? {};
             if (!size) return null;
-            const velocity = speedOf(size.width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, size.width), video, size.specialFit);
+            const velocity = speedFor(size, surface, video);
             return velocity > 0 ? window.LiveFlowPhase5Tuning.soonestRoom({ ...size, velocity }, surface, lanePitch, active, exclusions) : null;
         }
         const isShut = (one, exclusions) => exclusions.some(area => one.y < area.y + area.height && area.y < one.y + one.height);
@@ -987,6 +988,14 @@
                 break;
             }
             return room;
+        }
+
+        // Whether a comment that started now would leave the kept rows before the card could start there anyway.
+        function isOutInTime({ x, y, width, height, velocity }, kept, { surface, active, video }) {
+            const { size } = waiting.get(kept.item) ?? {}, card = size && speedFor(size, surface, video);
+            if (!(card > 0)) return false;
+            const { clearIn, PASS_KEPT_ROWS_MS } = window.LiveFlowPhase5Tuning, until = active.filter(run => sameRows(run, kept)).map(run => clearIn(run, surface, card));
+            return clearIn({ x, width, velocity }, surface, card) + PASS_KEPT_ROWS_MS / 1000 <= Math.max(0, ...until);
         }
 
         // The place for a long Super Chat, or in turn for one of a middle length, beside `held`, the rows that are kept at this moment by the
@@ -1116,7 +1125,8 @@
             const roomShut = held && held.item !== entry && !mayPass ? held : null;
             // The rows for a long card, or one of a middle length, are for it and for the stream side alone.
             const own = once('longRoom', () => longRoomOnSurface(place, held)), ownShut = own && own.item !== entry && !stream ? own : null;
-            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && ![roomShut, ownShut].some(one => one && sameRows(candidate.rectangle, one));
+            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && ![roomShut, ownShut].some(one => one && sameRows(candidate.rectangle, one) &&
+                !((one === room || one === longRoom) && isOutInTime(candidate.rectangle, one, place)));
             if (!generated.candidates.some(reachable)) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };
             const decorate = (candidates) => candidates.filter(reachable).map((candidate) => Object.freeze({ ...candidate, specialFit, settingsSnapshot: entry.payload.settingsSnapshot,
                 rectangle: Object.freeze({ ...candidate.rectangle, snapshotAt: now / 1000, occlusionHistoryKnown: true }),
