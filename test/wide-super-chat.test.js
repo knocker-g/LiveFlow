@@ -93,13 +93,17 @@ test('images between the words count with the width of their own words', () => {
     near(run.node.own.width, widthOf(words + ':cheer:です:wave:') + 16); near(speedOf(run), 440, 0.1); assert.equal(run.place.specialFit.result, 'WIDE');
 });
 
-test('color, amount and author change nothing; stickers, long headers, cards without text and the ordinary look keep their way', () => {
+test('color, amount and author change nothing; a long header is shown; stickers, cards without text and the ordinary look keep their way', () => {
     const long = textOf('japanese', 150), of = (message, options) => cardPage(options).launch(message);
     for (const more of [{ colors: {} }, { colors: { bodyBackgroundColor: 0xFF123456 } }, { colors: { bodyBackgroundColor: 0xFF1E88E5, headerBackgroundColor: 0xFF1565C0 } }, { purchaseAmountText: '' }, { purchaseAmountText: '$500.00', authorRole: 'owner' }])
         assert.equal(of(superChat(long, more)).place.specialFit.result, 'WIDE', JSON.stringify(more));
     assert.equal(of(superChat('', { messageType: 'superSticker', messageRuns: [], sticker: { url: 'https://example.test/s.png', alt: long } })).refused, 'UNREPRESENTABLE_SPECIAL');
-    for (const text of ['ok', long]) assert.equal(of(superChat(text, { authorName: textOf('japanese', 60) })).refused, 'UNREPRESENTABLE_SPECIAL');
-    assert.equal(of(superChat('', { messageRuns: [], authorName: textOf('japanese', 60) })).refused, 'UNREPRESENTABLE_SPECIAL');
+    for (const text of ['ok', long, '']) {
+        const run = of(superChat(text, { authorName: textOf('japanese', 60), ...!text && { messageRuns: [] } })), header = run.node.querySelector('.liveflow-danmaku-special-header').content;
+        assert.ok(header > 60 * 28); near(run.node.own.width, 16 + Math.max(header, text.length * 28 * (text === 'ok' ? 0.56 : 1)));
+        // The speed still comes from the text alone.
+        assert.equal(run.place.specialFit.maximumSpeed, text ? superChatMaximumSpeed(widthOf(text), 28) : undefined);
+    }
     const plain = of(superChat(long, { authorName: '' }), { settings: { specialPresentationMode: 'NORMAL_APPEARANCE' } });
     near(plain.node.own.width, 150 * 28); assert.equal(plain.place.specialFit.result, 'FIT');
     near(of(superChat(long, { messageType: 'text', authorName: '' })).node.own.width, 150 * 28);

@@ -791,21 +791,24 @@
             if (node.dataset.messageType === 'superChat' && message) return fitSuperChatText({ node, header, body, message, maximumWidth, measure });
             if (message) message.style.fontSize = '';
             const baseBodyFontSize = Number.parseFloat(window.getComputedStyle(message || body || header).fontSize);
+            // A name and an amount that are wider than the video go over it as a whole, up to the width of the longest text. What stands below them does not.
+            const headerWidth = header?.scrollWidth ?? 0;
+            const longHeader = headerWidth > maximumWidth && measure(node)?.width <= window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX;
             const fit = schedulerFoundations.computeSpecialSingleLineFit({
-                headerNaturalWidth: header?.scrollWidth ?? 0,
+                headerNaturalWidth: longHeader ? maximumWidth : headerWidth,
                 bodyNaturalWidth: body?.scrollWidth ?? 0,
                 maximumWidth,
                 baseBodyFontSize,
                 minimumBodyFontSize: Math.min(baseBodyFontSize, phase5Tuning.specialMinimumBodyFontSize)
             });
             if (!fit || fit.result === 'UNREPRESENTABLE_SPECIAL') return fit;
-            node.style.maxWidth = `${maximumWidth}px`;
+            if (!longHeader) node.style.maxWidth = `${maximumWidth}px`;
             if (fit.result === 'SCALED' && message) message.style.fontSize = `${fit.bodyFontSize}px`;
             return fit;
         }
 
         // A Super Chat with a text has the letters of any other comment and goes over the video in one card, which may be longer than the video.
-        // Its box has no other limit, so the box that is measured holds the whole text. The length of the text gives its highest speed.
+        // So may its header: a long name is shown as a whole. Its box has no other limit, so the box that is measured holds the whole text. The length of the text gives its highest speed.
         function fitSuperChatText({ node, header, body, message, maximumWidth, measure }) {
             const widest = window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX, inOneRow = () => node.classList.contains('liveflow-danmaku-one-row');
             // A text that is only too long beside its header stands below it, as in every other card.
@@ -815,7 +818,7 @@
             const bodyFontSize = Number.parseFloat(window.getComputedStyle(message).fontSize), card = measure(node), bodyNaturalWidth = body.scrollWidth;
             // The box of the words alone: without the edges of the card and never as wide as a longer header.
             const maximumSpeed = window.LiveFlowPhase5Tuning.superChatMaximumSpeed(measure(message)?.width, bodyFontSize);
-            const accepted = maximumSpeed !== null && schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth, maximumWidth,
+            const accepted = maximumSpeed !== null && schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth, maximumWidth: widest,
                 cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: widest });
             return Object.freeze(accepted ? { result: bodyNaturalWidth <= maximumWidth ? 'FIT' : 'WIDE', bodyFontSize, scale: 1, maximumSpeed }
                 : { result: 'UNREPRESENTABLE_SPECIAL', bodyFontSize, scale: 1 });
