@@ -874,12 +874,15 @@
         }
 
         // The rows that are kept free for one Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
-        // Super Chat itself starts by the same rules as ever. Never more than one, and never without a comment that waits.
+        // Super Chat itself starts by the same rules as ever. Never without a comment that waits, and never more than one,
+        // apart from the one for a long Super Chat: that is another comment, in other rows.
         let room = null, roomRestsUntil = 0, roomSurface = '';
+        let longRoom = null, longSince = null, longRestsUntil = 0, longSurface = '';
         let streamRoom = null, streamRestsUntil = 0, streamSince = null, streamLast = 0;
         let paidRoom = null, paidRestsUntil = 0, lastPaidAt = null;
         function forgetRooms() {
-            room = streamRoom = paidRoom = null; roomRestsUntil = streamRestsUntil = paidRestsUntil = streamLast = 0; streamSince = lastPaidAt = null;
+            room = longRoom = streamRoom = paidRoom = null; roomRestsUntil = longRestsUntil = streamRestsUntil = paidRestsUntil = streamLast = 0;
+            longSince = streamSince = lastPaidAt = null;
         }
         const streamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
         // From the size that a look at the comment has left. Null for one that was not looked at yet.
@@ -935,27 +938,35 @@
         // The first color first, then the oldest one. A color that is not known comes last.
         const colorPlace = item => { const at = window.LiveFlowPendingSelection?.paidColorPlace?.(item) ?? -1; return at < 0 ? Infinity : at; };
         const byColor = items => items.sort((a, b) => colorPlace(a) === colorPlace(b) ? a.enqueuedAt - b.enqueuedAt : colorPlace(a) - colorPlace(b));
+        // From the moment it may start, not from the one it is known.
+        const waitedFor = (item, now) => now - Math.max(item.enqueuedAt, item.releaseAt ?? item.enqueuedAt);
+        const isLongCard = (item, width) => item.semanticClass === 'SPECIAL' && item.payload.message.messageType === 'superChat' &&
+            waiting.get(item)?.size?.width >= window.LiveFlowPhase5Tuning.LONG_CARD_ROOM.widthRatio * width;
+        const sameRows = (one, other) => one.y < other.y + other.height - 0.01 && other.y + 0.01 < one.y + one.height;
+        // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
+        const rowsLeft = ({ surface, laneCount, lanePitch, exclusions }, kept) => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch,
+            exclusions: [...exclusions, ...state.currentChatMode === 'live' && laneCount >= 8 ? [{ y: surface.top, height: 3 * lanePitch }] : [], ...kept] });
         function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
             const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM, live = state.currentChatMode === 'live';
             if ((!live && state.currentChatMode !== 'replay') || laneCount < (hasOneRowCards(settings) ? rule.leastOneRowLanes : rule.leastLanes)) { room = null; roomRestsUntil = 0; return null; }
             const items = state.phase3Runtime?.queue?.snapshot() ?? [], size = `${surface.width} ${surface.height}`;
             // Another size of the picture has other rows.
             if (size !== roomSurface) { room = null; roomRestsUntil = 0; roomSurface = size; }
-            // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
-            const topRows = live && laneCount >= 8 ? [{ y: surface.top, height: 3 * lanePitch }] : [];
-            const leavesRows = one => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch, exclusions: [...exclusions, ...topRows, one] }) >= rule.leftLanes;
+            // The other place, as long as its comment waits: never the same comment, never the same rows, and the rows that it leaves stay.
+            const other = longRoom && items.includes(longRoom.item) && now - longSince < window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM.longestMs ? longRoom : null;
+            const leavesRows = one => rowsLeft({ surface, laneCount, lanePitch, exclusions }, other ? [one, other] : [one]) >=
+                (other ? window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM : rule).leftLanes;
             if (room) {
                 const over = now - room.at >= rule.longestMs;
                 if (over || !items.includes(room.item)) { roomRestsUntil = Math.min(now, room.at + rule.longestMs) + rule.restMs; room = null; }
-                else if (isShut(room, exclusions) || !leavesRows(room)) room = null;
+                else if (isShut(room, exclusions) || !leavesRows(room) || other && (room.item === other.item || sameRows(room, other))) room = null;
             }
             if (!room && now >= roomRestsUntil) for (const item of byColor(items.filter(one => one.semanticClass === 'SPECIAL'))) {
-                // From the moment it may start, not from the one it is known.
-                const waited = now - Math.max(item.enqueuedAt, item.releaseAt ?? item.enqueuedAt);
-                if (item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
+                const waited = waitedFor(item, now);
+                if (item === other?.item || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
                 const { size } = waiting.get(item) ?? {};
                 if (!size || !(size.width >= rule.widthRatio * surface.width || colorPlace(item) < rule.firstColors)) continue;
-                const place = soonestFor(item, { surface, lanePitch, active, exclusions, video });
+                const place = soonestFor(item, { surface, lanePitch, active, exclusions: other ? [...exclusions, other] : exclusions, video });
                 // Not begun when it would most likely be over, or the comment too old, before the rows are free.
                 if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
                 if (!leavesRows(place)) continue;
@@ -963,6 +974,32 @@
                 break;
             }
             return room;
+        }
+
+        // The place for a long Super Chat alone, beside `held`, the rows that are kept at this moment by the rules above. Those go first: when they
+        // need the same comment or rows, or too few would be left, this one ends. It may be made anew elsewhere, within the same six seconds.
+        function longRoomOnSurface(place, held) {
+            const rule = window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM, { now, surface, laneCount, lanePitch, active, exclusions, video } = place;
+            const live = state.currentChatMode === 'live', items = state.phase3Runtime?.queue?.snapshot() ?? [], size = `${surface.width} ${surface.height}`;
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes || size !== longSurface) { longRoom = longSince = null; longRestsUntil = 0; longSurface = size; }
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes) return null;
+            if (longSince !== null && (now - longSince >= rule.longestMs || longRoom && !items.includes(longRoom.item))) {
+                longRestsUntil = Math.min(now, longSince + rule.longestMs) + rule.restMs; longRoom = longSince = null;
+            }
+            const beside = held ? [held] : [];
+            const fits = one => one.item !== held?.item && !isShut(one, exclusions) && !beside.some(other => sameRows(one, other)) && rowsLeft(place, [...beside, one]) >= rule.leftLanes;
+            if (longRoom && !fits(longRoom)) longRoom = null;
+            if (!longRoom && now >= longRestsUntil) for (const item of items) {
+                const waited = waitedFor(item, now);
+                if (!isLongCard(item, surface.width) || waited < rule.afterMs) continue;
+                const soonest = soonestFor(item, { surface, lanePitch, active, exclusions: [...exclusions, ...beside], video });
+                if (!soonest || soonest.waitMs > Math.min(rule.surestMs, rule.longestMs - (now - (longSince ?? now))) || waited + soonest.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
+                const next = { item, y: soonest.y, height: soonest.height };
+                if (!fits(next)) continue;
+                longRoom = next; longSince ??= now;
+                break;
+            }
+            return longRoom;
         }
 
         function getCandidateProof(entry, geometryState, densityPolicy, step) {
@@ -1057,8 +1094,9 @@
             // the stream side too, apart from those of the turn of a paid comment.
             const mayPass = held && (held === streamRoom ? false : stream ? held !== paidRoom : special && entry.enqueuedAt < held.item.enqueuedAt);
             const roomShut = held && held.item !== entry && !mayPass ? held : null;
-            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && !(roomShut &&
-                candidate.rectangle.y < roomShut.y + roomShut.height - 0.01 && roomShut.y + 0.01 < candidate.rectangle.y + candidate.rectangle.height);
+            // The rows for a long card are for it and for the stream side alone.
+            const own = once('longRoom', () => longRoomOnSurface(place, held)), ownShut = own && own.item !== entry && !stream ? own : null;
+            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && ![roomShut, ownShut].some(one => one && sameRows(candidate.rectangle, one));
             if (!generated.candidates.some(reachable)) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };
             const decorate = (candidates) => candidates.filter(reachable).map((candidate) => Object.freeze({ ...candidate, specialFit, settingsSnapshot: entry.payload.settingsSnapshot,
                 rectangle: Object.freeze({ ...candidate.rectangle, snapshotAt: now / 1000, occlusionHistoryKnown: true }),

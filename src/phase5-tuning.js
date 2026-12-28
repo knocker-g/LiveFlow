@@ -64,6 +64,11 @@
     const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
         leftLanes: 1, firstColors: 3, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 
+    // One more place, for a long Super Chat alone, beside the one above: that one is mostly taken by short ones of the first colors while many come.
+    // It may last longer, because the rows for a long card are seldom free at the same time. Six seconds without it follow, and it is only there
+    // while `leftLanes` rows are left that anybody may use, whatever else is kept.
+    const LONG_CARD_OWN_ROOM = Object.freeze({ afterMs: 1000, longestMs: 6000, restMs: 6000, leastLanes: 8, leftLanes: 4, surestMs: 5500, lastMs: 7600, liveLastMs: 9600 });
+
     // The rows for one comment of the streamer or a moderator that has found no place for so long although it may start. Another such room may
     // follow at once when the comment has started, for so long in all (`most`); then, and after one that was of no use, nothing is kept for a while.
     const STREAM_ROOM = Object.freeze({ afterMs: 600, longestMs: 3000, restMs: 3000, leastLanes: 4, most: 6000, pauseMs: 2000 });
@@ -188,7 +193,7 @@
                 COLLISION_BLOCKED: high.collisionBlockedCount, NO_SAFE_LANE: high.noSafeLaneCount, OTHER: 0 }) });
     }
 
-    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, LONG_CARD_ROOM, STREAM_ROOM, PAID_TURN_ROOM, soonestRoom, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
+    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, LONG_CARD_ROOM, LONG_CARD_OWN_ROOM, STREAM_ROOM, PAID_TURN_ROOM, soonestRoom, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.LiveFlowPhase5Tuning = api;
 })(typeof window !== 'undefined' ? window : globalThis);

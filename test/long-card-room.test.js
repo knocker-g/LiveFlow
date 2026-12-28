@@ -105,8 +105,11 @@ function waitingPage(entries, more) {
 }
 const long = (at, more) => entryOf(blueChat(textOf('japanese', 60)), at, more);
 
-test('two rows are kept for a long Super Chat that has waited for a second, for three seconds at most, and then none for three', () => {
-    const { w } = waitingPage([long(1000)]);
+// A long one may have a place of its own as well (long-card-own-room.test.js), so the times of this one are seen with a short red one.
+const red = at => inColor(0, at);
+
+test('two rows are kept for a red Super Chat that has waited for a second, for three seconds at most, and then none for three', () => {
+    const { w } = waitingPage([red(1000)]);
     w.after(999); assert.equal(rowsOf(w).length, ALL);
     w.after(1);
     // The first two rows, and the places between them and the third one: the card is 38 high.
@@ -126,12 +129,12 @@ test('the rest is three seconds from the end, also when the end is seen late', (
 });
 
 test('the rows are free again at once when the comment has started or is gone', () => {
-    const { w, queue } = waitingPage([long(1000)]);
+    const { w, queue } = waitingPage([red(1000)]);
     w.after(1000); assert.equal(rowsOf(w).length, ALL - 3);
     queue.length = 0; assert.equal(rowsOf(w).length, ALL);
-    queue.push(long(w.now() - 2000)); look(w, queue[0]);
+    queue.push(red(w.now() - 2000)); look(w, queue[0]);
     w.after(2999); assert.equal(rowsOf(w).length, ALL);
-    w.after(1); queue[0] = long(w.now() - 2000); look(w, queue[0]); assert.equal(rowsOf(w).length, ALL - 3);
+    w.after(1); queue[0] = red(w.now() - 2000); look(w, queue[0]); assert.equal(rowsOf(w).length, ALL - 3);
 });
 
 test('the second counts from the moment the comment may start', () => {
@@ -210,7 +213,7 @@ test('captions and an area that is kept free win over kept rows', () => {
 
 test('a surface that is placed anew, and the end of the drawing, forget the kept rows and the rest', () => {
     for (const end of ['renew', 'cleanup']) {
-        const { w } = waitingPage([long(1000)]);
+        const { w } = waitingPage([red(1000)]);
         w.after(1000); assert.equal(rowsOf(w).length, ALL - 3);
         w.after(3000); assert.equal(rowsOf(w).length, ALL);
         if (end === 'cleanup') { const { phase3Runtime } = w.state; w.renderer.cleanupOverlay(); w.state.phase3Runtime = { queue: phase3Runtime.queue }; assert.equal(rowsOf(w).length, ALL - 3); continue; }
