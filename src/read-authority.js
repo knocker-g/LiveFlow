@@ -3,13 +3,23 @@
 const {captureNativeAccess}=require('./native-facts.js');
 const {validateEnvelope}=require('./bootstrap-contract.js');
 // The same strict URL predicate as in production-content.js; it grants nothing.
-function targetFromURL(raw){try{if(typeof raw!=='string')return undefined;const u=new URL(raw);if(u.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(u.hostname)||u.port||u.username||u.password)return undefined;if(u.pathname==='/watch'){const v=u.searchParams.getAll('v');return v.length===1&&v[0]?v[0]:undefined;}const m=/^\/live\/([^/]+)$/.exec(u.pathname);return m?decodeURIComponent(m[1]):u.pathname==='/live/'?undefined:null;}catch{return undefined;}}
+function parseTarget(raw){try{if(typeof raw!=='string')return undefined;const u=new URL(raw);if(u.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(u.hostname)||u.port||u.username||u.password)return undefined;if(u.pathname==='/watch'){const v=u.searchParams.getAll('v');return v.length===1&&v[0]?v[0]:undefined;}const m=/^\/live\/([^/]+)$/.exec(u.pathname);return m?decodeURIComponent(m[1]):u.pathname==='/live/'?undefined:null;}catch{return undefined;}}
+// The page is asked for its address every time. Only the reading of the same text again is saved: the answer depends on nothing else.
+let lastAddress,lastTarget;
+function targetFromURL(raw){if(typeof raw!=='string')return undefined;if(raw!==lastAddress){lastTarget=parseTarget(raw);lastAddress=raw;}return lastTarget;}
+// The operations of the browser are taken once for each realm of the extension. What they read is read anew by every call.
+const taken=new WeakMap();
+function nativeAccess(realm,replay=false){
+  let both=taken.get(realm);if(!both)taken.set(realm,both={});
+  const key=replay?'replay':'usual';
+  return both[key]??=captureNativeAccess(realm,replay);
+ }
 const candidates=new WeakMap(),tickets=new WeakMap(),samples=new WeakMap(),dataReceipts=new WeakMap();
 const contentChannels=new WeakMap();
 let generation=0;
 function observeTarget(realm,initial){
   try{
-   const raw=captureNativeAccess(realm).url(realm.document);
+   const raw=nativeAccess(realm).url(realm.document);
    const target=targetFromURL(raw);
    if(initial&&target===null)initial.home=new URL(raw).pathname==='/';
    return target;
@@ -27,7 +37,7 @@ function slateShown(realm,n,watch){
 function observe(realm,route,snapshot,replay=false){
   let reason='SOURCE_OBSERVATION_UNKNOWN';
   try{
-   const n=captureNativeAccess(realm,replay);
+   const n=nativeAccess(realm,replay);
    const d=realm.document,targetId=targetFromURL(n.url(d));if(snapshot)snapshot.target=targetId;
    if(targetId===undefined){return {state:'UNKNOWN',reason:'NAVIGATION_OBSERVATION_FAILED'};}
    if(!targetId){return {state:'NONWATCH'};}

@@ -1,5 +1,43 @@
 # 変更履歴 / Changelog
 
+## 1.0.0（公開日は未定 / not published yet）
+
+### 日本語
+
+動きを軽くし、不具合を直した版です。新しい設定や表示の機能はありません。
+
+**変更**
+
+- 弾幕の計算、コメントの大きさの計測、ページの中の検索を軽くしました。流すコメントの数、なめらかさ、画質は落としていません。
+- 弾幕をOFFにして戻したあとや、チャットの読取りを始め直したあとも、同じ動画の間は、取得した画像を使い続けます。取り直しが減ります。
+- 画像のある絵文字を、少ない部品で表示するようにしました。
+
+**修正**
+
+- Super Chatの本文のメンバー絵文字が、名前の文字のまま出る不具合を直しました。画像で表示します。
+- 本文が長めのSuper Chatが、文字を小さくすれば入るのに表示されないことがある不具合を直しました。
+- 画像の取得に失敗し続けているときの案内が、設定画面に出ない不具合を直しました。
+
+権限、通信先、取得の上限、保存する内容は、0.9.0と同じです。設定もそのまま引き継ぎます。
+
+### English
+
+This version makes LiveFlow lighter and fixes problems. It has no new settings and no new way to show comments.
+
+**Changed**
+
+- The work for the comments, for measuring their size and for looking through the page is lighter. The number of comments, the smoothness and the picture quality stay as they were.
+- After the comments were turned off and on, or the reads started anew, the pictures already loaded are used again while the same video goes on, so fewer are loaded twice.
+- Emoji whose picture is there are drawn with fewer parts.
+
+**Fixed**
+
+- Member emoji in the text of a Super Chat were shown as names. They are pictures now.
+- Some Super Chats with a longer text were not shown although smaller letters would have made them fit.
+- The settings did not show the hint that pictures keep failing to load.
+
+Permissions, targets, limits and what is stored are the same as in 0.9.0. Your settings stay.
+
 ## 0.9.0（2026-12-26）
 
 ### 日本語

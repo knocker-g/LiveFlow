@@ -23,6 +23,10 @@ const retention = Object.freeze({ CUSTOM_EMOJI: Object.freeze({ resources: 700, 
 // `ahead` comments at the head of Pending may have their images asked for; such a wait ends unless it is renewed within `hold` ms.
 const bounds = Object.freeze({ ahead: 24, hold: 3000, waiting: 256, queue: 64, wait: 1200, waitIcon: 2400, next: 2, late: 1200, failed: 2000, tries: 3, again: Object.freeze([60000, 600000]), fade: 160 });
 const settingFor = { AVATAR: 'showAvatars', CUSTOM_EMOJI: 'emojiImages' };
+// Whose member emoji come as pictures: those of a usual comment and of the text of a Super Chat. Icons stay with usual comments, and a
+// Super Sticker has neither.
+const hasEmoji = ({ messageType }) => !messageType || messageType === 'superChat';
+const hasIcon = ({ messageType }) => !messageType;
 const qualified = (kind, url) => qualifiedForms[kind].includes(classifyImageUrl(kind, url));
 // One per Document. Member emoji always come as pictures, icons unless the user turned them off. Each request needs a comment of a current owner, every check of the
 // modules before it, and a grant of the budget that all tabs share. `status` gets one fixed word when images rest or cannot come.
@@ -93,9 +97,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     const onHidden = () => { if (document.hidden === true) rest(); };
     // The popup of this extension may ask one thing: whether images are held back by failures that go on. One fixed word is the answer.
+    // Chrome does not tell a page the address of a sender that is not a tab, only its extension and origin. An address that is told must be the popup.
+    const POPUP = 'popup/popup.html';
+    const fromPopup = sender => !!sender && sender.id === api.runtime.id && !sender.tab &&
+        (sender.url === undefined ? sender.origin + '/' + POPUP : sender.url) === api.runtime.getURL(POPUP);
     function onAsk(message, sender, answer) {
-        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || message.kind !== 'liveflow-image-state-v1' ||
-            sender?.id !== api.runtime.id || sender.tab || sender.url !== api.runtime.getURL('popup/popup.html')) return;
+        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || message.kind !== 'liveflow-image-state-v1' || !fromPopup(sender)) return;
         answer({ state: live() && permits.failing() ? 'FAILING' : 'OK' });
     }
     arm();
@@ -265,10 +272,10 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     // Images for the comments at the head of Pending, at most `ahead`. Only an order seen now is used, nothing about later.
     function prefetch({ message, normalized, settings }, rank) {
-        if (!message || !normalized || normalized.messageType) return;
+        if (!message || !normalized || !hasEmoji(normalized)) return;
         const wants = [];
         if (allowed(EMOJI, settings)) for (const run of normalized.messageRuns ?? []) if (run?.isCustomEmoji === true) wants.push([EMOJI, run]);
-        if (allowed(AVATAR, settings)) wants.push([AVATAR, normalized]);
+        if (hasIcon(normalized) && allowed(AVATAR, settings)) wants.push([AVATAR, normalized]);
         let mine = ahead.get(message);
         const seen = new Set();
         for (const [kind, source] of wants) {
@@ -293,7 +300,8 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     const quietReasons = new Set(['LOST', 'NOT_CURRENT', 'ENDED']);
     let quiet = 0;
     function mark(slot, reason = 'OTHER') {
-        if (slot.kind !== EMOJI || slot.marked || slot.comment?.ended && state !== 'CLOSED') return;
+        plain(slot);
+        if (slot.kind !== EMOJI || slot.marked || leaving(slot)) return;
         if (quiet || quietReasons.has(reason)) return;
         // A place of text width shows its text.
         if (!slot.compact || !slot.box) return;
@@ -307,6 +315,16 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
                 'background:linear-gradient(to top right,transparent calc(50% - .05em),currentColor calc(50% - .05em),currentColor calc(50% + .05em),transparent calc(50% + .05em));';
             slot.box.appendChild(sign);
         } catch { /* The place stays empty. */ }
+    }
+    // A comment that has ended is taken away in the same step: nothing is built for it any more.
+    const leaving = slot => slot.comment?.ended === true && state !== 'CLOSED';
+    // A place that was built as a picture and does not get it, or loses it, becomes a usual place of the same size.
+    function plain(slot) {
+        if (!slot.whole) return;
+        const box = slot.whole();
+        slot.box.replaceWith(box);
+        slot.box = box;
+        slot.whole = null;
     }
     // Emoji first, as before: those on screen, oldest first, then candidates. Icons: the next comments to start, so that they start with
     // their picture, then comments on screen, the last one to start first, then the other candidates, nearest the head of Pending first.
@@ -399,7 +417,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         try { for (const image of [...store.values()]) if (image.state === 'QUEUED') unqueue(image, 'LOST'); else drop(image); } finally { quiet--; }
         ahead.clear();
     }
-    // Ads and the background: requests and waiting end, URLs that no comment shows end, checked data stays for the same video.
+    // Ads, the background, a new owner and a display that is off: requests and waiting end, URLs that no comment shows end, checked data stays for the same video.
     function rest() {
         if (!store.size) return;
         quiet++;
@@ -425,7 +443,18 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
 
     // ---- Comments. An emoji is drawn over its own text, an avatar in its box. Nothing moves.
     function build(slot, image, launching) {
-        const { kind } = slot, element = document.createElement('img');
+        const { kind } = slot;
+        if (slot.whole) {
+            const picture = slot.box;
+            picture.src = image.src;
+            // After the address: a picture without one would show its name as a text.
+            picture.alt = slot.source.alt;
+            slot.element = picture;
+            slot.restore = () => { slot.restore = null; if (leaving(slot)) picture.remove(); else mark(slot); };
+            confirmPicture(slot, image, picture);
+            return;
+        }
+        const element = document.createElement('img');
         // Drawn together with its place, not one frame later.
         element.decoding = 'sync';
         element.src = image.src;
@@ -439,7 +468,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             element.style.cssText = 'position:absolute;left:50%;top:50%;height:1.1em;width:auto;max-width:none;transform:translate(-50%,-50%);pointer-events:none;';
             // The place was built before the comment was measured. Only the picture is added, and the text is hidden in it.
             const { box, hold } = slot;
-            hold.style.visibility = 'hidden';
+            if (hold) hold.style.visibility = 'hidden';
             box.style.overflow = 'visible';
             box.appendChild(element);
             slot.restore = () => {
@@ -452,7 +481,10 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         slot.element = element;
         // A picture that comes after its comment began fades in.
         if (!launching) try { element.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: bounds.fade }); } catch { /* It is simply there. */ }
-        // The first place of an object URL decodes it again and checks its size. A failure there returns the text.
+        confirmPicture(slot, image, element);
+    }
+    // The first place of an object URL decodes it again and checks its size. A failure there returns the text.
+    function confirmPicture(slot, image, element) {
         if (image.checked === image.src) return;
         const src = image.src;
         Promise.resolve().then(() => element.decode()).then(() => element.naturalWidth === image.width && element.naturalHeight === image.height, () => false)
@@ -521,26 +553,27 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         items.forEach((item, rank) => { if (item) prefetch(item, rank); });
         pump();
     }
-    const noPlan = Object.freeze({ avatar: false, reason: 'NOT_CURRENT', compact: () => false, framed: () => false });
+    const noPlan = Object.freeze({ ready: () => false, avatar: false, reason: 'NOT_CURRENT', compact: () => false, framed: () => false });
     function choose(message, normalized, settings) {
         let chosen = noPlan;
-        if (!normalized.messageType && live() && document.hidden !== true) {
+        if (hasEmoji(normalized) && live() && document.hidden !== true) {
             // Images of the video before are of no use here, but a place still gets its final structure.
             const here = place === null || target() === place;
-            const fit = new Set(), framed = new Set();
+            const fit = new Set(), framed = new Set(), ready = new Set();
             for (const run of allowed(EMOJI, settings) ? normalized.messageRuns ?? [] : []) {
                 const url = run?.isCustomEmoji === true ? getImageCandidate(run, EMOJI) : null;
                 if (url === null || !qualified(EMOJI, url)) continue;
                 framed.add(url);
                 if (!here) continue;
                 // Ready, on its way, or one that may be asked for now. An image that can not come keeps the width of its text.
-                const known = store.get(keyOf(EMOJI, url))?.state;
+                const one = store.get(keyOf(EMOJI, url)), known = one?.state;
+                if (known === 'READY' && one.width === one.height) ready.add(url);
                 if (known === 'READY' || known === 'QUEUED' || known === 'LOADING' || !known && refusal(EMOJI, keyOf(EMOJI, url)) === '') fit.add(url);
             }
             let reason = here ? 'DENIED' : 'NOT_CURRENT';
-            const photo = here && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
+            const photo = here && hasIcon(normalized) && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
             if (photo !== null && qualified(AVATAR, photo)) reason = store.has(keyOf(AVATAR, photo)) ? '' : refusal(AVATAR, keyOf(AVATAR, photo));
-            chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, compact: run => run.isCustomEmoji === true && fit.has(run.url),
+            chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, ready: run => run.isCustomEmoji === true && ready.has(run.url), compact: run => run.isCustomEmoji === true && fit.has(run.url),
                 framed: run => run.isCustomEmoji === true && framed.has(run.url) });
         }
         plans.set(message, chosen);
@@ -548,14 +581,14 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     function show(attempt, facts, offer) {
         const { message, slots, plan } = offer;
-        if (message.messageType) return;
+        if (!hasEmoji(message)) return;
         const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, read: offer.read ?? null, launchedAt: now() };
-        for (const { run, box, hold, compact, avatar } of slots) {
+        for (const { run, box, hold, compact, avatar, whole } of slots) {
             if (avatar) comment.avatar = { kind: AVATAR, comment, source: message, box: avatar };
-            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact });
+            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact, whole: whole ?? null });
         }
         const list = [...comment.slots];
-        if (message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
+        if (hasIcon(message) && message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
         if (comment.avatar) comment.slots.push(comment.avatar);
         if (!list.length) return;
         const facing = target();
@@ -585,6 +618,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         }
         // What is ready goes first, so that making room can not take it away.
         attach(pairs, true);
+        for (const slot of comment.slots) if (!slot.element) plain(slot);
         pump();
         // A comment that is already gone will not report its end.
         if (facts().active !== true) end(comment);
@@ -606,7 +640,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         },
         // A comment was admitted. After all comments of this answer are in, one look at the head of Pending. Nothing is asked for here.
         admitted(message) {
-            if (state !== 'ARMED' || !message || message.messageType) return;
+            if (state !== 'ARMED' || !message || !hasEmoji(message)) return;
             if (head && headTimer === null) headTimer = later(() => { headTimer = null; lookAhead(); }, 0);
         },
         // The head of Pending as the renderer sees it now: each item gives message, normalized and settings. Read only when armed.
@@ -623,7 +657,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             show(attempt, facts, offer);
         },
         // Ads, navigation, a hidden display and a retired owner end the images. The comments end on their own path.
-        lost(reason) { if (reason === 'AD') rest(); else lose(); },
+        // While the same video goes on, the checked pictures stay for its next comments, as in an ad: no address, no request, no grant. Each
+        // of those comments passes every check again. Another video, one that is not known now and a navigation leave nothing.
+        lost(reason) {
+            if (reason !== 'AD') permits.giveUp();
+            if (reason === 'AD' || (reason === 'OWNER' || reason === 'DISPLAY') && place !== null && target() === place) rest(); else lose();
+        },
         dispose() {
             try { api.runtime.onMessage.removeListener(onAsk); } catch { /* Already gone. */ }
             try { api.storage.onChanged.removeListener(onStorage); } catch { /* Already closed. */ }

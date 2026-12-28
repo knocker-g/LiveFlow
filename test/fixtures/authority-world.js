@@ -120,19 +120,24 @@ function world() {
         class Node { contains(node) { for (let n = node; n; n = n.up) if (n === this) return true; return false; } }
         class Element extends Node { querySelectorAll(selector) { return new NodeList(selector.startsWith('video') ? [video] : [player]); } closest() { return null; } }
         class Document extends Node { querySelectorAll() { return new NodeList([watch]); } }
+        class HTMLCollection { constructor(list) { this.list = list; } item(i) { return this.list[i]; } }
+        Element.prototype.getElementsByTagNameNS = function (_, name) { return new HTMLCollection(name === 'ytd-live-chat-frame' ? this.querySelectorAll(name).list : []); };
+        Element.prototype.getElementsByClassName = function (name) { return new HTMLCollection(name === 'html5-video-player' ? this.querySelectorAll('#movie_player, .html5-video-player').list : this.querySelectorAll('.' + name).list); };
+        Document.prototype.getElementsByTagNameNS = function (_, name) { return new HTMLCollection(this.querySelectorAll(name).list); };
         class NodeList { constructor(list) { this.list = list; } item(i) { return this.list[i]; } }
         class DOMTokenList { contains(name) { return state.ad && name === 'ad-showing'; } }
         class HTMLIFrameElement extends Element {}
         class HTMLMediaElement extends Element {}
         getters(Node, { ownerDocument: () => document, isConnected: () => true });
         getters(NodeList, { length() { return this.list.length; } });
+        getters(HTMLCollection, { length() { return this.list.length; } });
         getters(Element, { classList: () => new DOMTokenList() });
         getters(HTMLIFrameElement, { contentDocument: () => null });
         getters(Document, { URL: () => state.url, hidden: () => state.hidden, visibilityState: () => state.hidden ? 'hidden' : 'visible' });
         getters(HTMLMediaElement, { readyState: () => state.readyState, ended: () => state.ended, seeking: () => state.seeking, paused: () => state.paused,
             currentTime: () => state.position, playbackRate: () => state.rate, duration: () => 100 });
         const document = new Document(), watch = Object.assign(new Element(), { up: document }), player = Object.assign(new Element(), { up: watch }), video = Object.assign(new HTMLMediaElement(), { up: player });
-        const realm = { ...clock, document, AbortController, Node, Element, Document, NodeList, DOMTokenList, HTMLIFrameElement, HTMLMediaElement };
+        const realm = { ...clock, document, AbortController, Node, Element, Document, NodeList, HTMLCollection, DOMTokenList, HTMLIFrameElement, HTMLMediaElement };
         let pair;
         // A page the browser took into its memory: its ports are closed before anything is delivered, and it is no longer frame 0.
         const api = { runtime: { connect: ({ name }) => (pair = w.port(name, w.sender(tab))).page,

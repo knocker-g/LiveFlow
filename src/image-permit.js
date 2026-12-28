@@ -44,9 +44,9 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
         quiet = later(() => { quiet = null; sweep(); if (port && !asks.size && !grants.length && !used.size) shut(); else if (port) rest(); }, bounds.quiet);
     }
     // A grant that nobody used in time is given up. Its place is free again, its charge stays.
-    function sweep() {
+    function sweep(all = false) {
         const at = clock();
-        for (let i = grants.length - 1; i >= 0; i--) if (at > grants[i].until || at < grants[i].at) { const [old] = grants.splice(i, 1); send({ kind: 'DONE', lease: old.lease, end: 'UNUSED', bytes: 0 }); }
+        for (let i = grants.length - 1; i >= 0; i--) if (all || at > grants[i].until || at < grants[i].at) { const [old] = grants.splice(i, 1); send({ kind: 'DONE', lease: old.lease, end: 'UNUSED', bytes: 0 }); }
     }
     function receive(from, message) {
         if (from !== port) return;
@@ -54,6 +54,8 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
         if (!ask) return;
         asks.delete(message.id);
         cancel(ask.timer);
+        // Asked for before the pictures of that time ended.
+        if (ask.over && message.kind === 'GRANT' && Number.isSafeInteger(message.lease)) { send({ kind: 'DONE', lease: message.lease, end: 'UNUSED', bytes: 0 }); rest(); changed(); return; }
         if (message.kind === 'GRANT' && Number.isSafeInteger(message.lease) && Number.isSafeInteger(message.until) && Number.isSafeInteger(message.at) && message.until - message.at <= bounds.use) {
             faults = troubles = 0;
             // Both clocks are the clock of this computer. The Worker reads it once, so a small difference is allowed.
@@ -110,6 +112,8 @@ function createImagePermits({ connect, clock, later, cancel, changed, refused = 
             send({ kind: 'DONE', lease, end, bytes: Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : 0 });
             rest();
         },
+        // Nobody takes over a grant of the time before, neither one that is here nor one on its way. Their charge stays.
+        giveUp() { for (const ask of asks.values()) ask.over = true; sweep(true); },
         // Failures that go on, not a short wait or a single one. The next grant ends this.
         failing: () => troubles >= 2 && !(clock() - since < bounds.trouble),
         close: shut

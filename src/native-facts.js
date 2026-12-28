@@ -17,9 +17,29 @@ function captureNativeAccess(realm, replay = false) {
         if (!descriptor || typeof descriptor.value !== 'function') throw new TypeError('NATIVE_ACCESS_UNAVAILABLE');
         return (receiver, ...args) => Reflect.apply(descriptor.value, receiver, args);
     };
-    const query = method('Element', 'querySelectorAll');
-    const queryDocument = method('Document', 'querySelectorAll');
-    const length = get('NodeList', 'length'), item = method('NodeList', 'item');
+    const search = method('Element', 'querySelectorAll'), searchDocument = method('Document', 'querySelectorAll');
+    const nodeLength = get('NodeList', 'length'), nodeItem = method('NodeList', 'item');
+    const size = get('HTMLCollection', 'length'), at = method('HTMLCollection', 'item');
+    const tagsOfDocument = method('Document', 'getElementsByTagNameNS'), tags = method('Element', 'getElementsByTagNameNS');
+    const classes = method('Element', 'getElementsByClassName'), above = method('Element', 'closest');
+    // A search reads the whole page each time, and the same few places are asked for many times a second. The lists that the browser keeps up
+    // to date itself give the same elements in the same order. Every call asks the page now, and no answer is kept for another call.
+    const listed = found => { const all = []; for (let i = 0, count = size(found); i < count; i++) all.push(at(found, i)); return all; };
+    const queryDocument = (receiver, selector) => selector === 'ytd-watch-flexy' ? listed(tagsOfDocument(receiver, '*', selector)) : searchDocument(receiver, selector);
+    const query = (receiver, selector) => {
+        if (selector === '#movie_player, .html5-video-player') {
+            const all = listed(classes(receiver, 'html5-video-player')), named = search(receiver, '#movie_player');
+            for (let i = 0, count = nodeLength(named); i < count; i++) { const one = nodeItem(named, i); if (!all.includes(one)) all.push(one); }
+            // Two lists have no common order. More than one is searched for as before.
+            return all.length > 1 ? search(receiver, selector) : all;
+        }
+        if (selector === 'ytd-live-chat-frame') return listed(tags(receiver, '*', selector));
+        if (selector === 'ytd-live-chat-frame iframe') return listed(tags(receiver, '*', 'iframe')).filter(frame => above(frame, 'ytd-live-chat-frame') !== null);
+        // Any other place is searched for as before. The slate is rare: without its class there is none.
+        if (selector === '#movie_player .ytp-offline-slate' && size(classes(receiver, 'ytp-offline-slate')) === 0) return [];
+        return search(receiver, selector);
+    };
+    const length = list => Array.isArray(list) ? list.length : nodeLength(list), item = (list, i) => Array.isArray(list) ? list[i] ?? null : nodeItem(list, i);
     const contains = method('DOMTokenList', 'contains'), classList = get('Element', 'classList');
     return Object.freeze({
         url: get('Document', 'URL'), hidden: get('Document', 'hidden'),
