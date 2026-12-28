@@ -74,7 +74,7 @@ LiveFlow shows the comments of YouTube over the video, with the chat panel close
 
 [How to update and remove it](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/README.en.md#install-and-update)
 
-**When you update from 0.9.0**: replace what is in the same folder, press the update button (↻) in the list of extensions, and reload the YouTube tabs. The permissions are the same and your settings stay.
+**When you update from 0.9.0**: replace what is in the same folder, press the reload button (↻) of LiveFlow in the list of extensions, and reload the YouTube tabs. The permissions are the same and your settings stay.
 
 **When you update from 0.1.0**: `scripting` and the access to `www.youtube.com` and `youtube.com` are new, and the browser may ask you to confirm them. [The reasons](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/README.en.md#permissions)
 
