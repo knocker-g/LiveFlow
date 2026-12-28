@@ -319,15 +319,14 @@ test('physical saturation protects normalized roles after ordinary NORMAL and cl
     assert.deepEqual(h.runtime.queue.snapshot().map(({ id }) => id), ['owner', 'moderator', 'special']);
     safe = true;
     h.fire(); h.fire(); h.fire();
-    assert.equal(h.launched[0], 'special');
-    assert.deepEqual(h.launched.slice(1).sort(), ['moderator', 'owner']);
+    assert.deepEqual(h.launched, ['owner', 'moderator', 'special']);
     const explicit = events.filter(({ type }) => ['CAPACITY_DROPPED', 'STALE_PRUNED', 'EMERGENCY_PENDING_DROPPED'].includes(type))
         .reduce((count, event) => count + event.count, 0);
     assert.equal(explicit, 2);
     assert.equal(5 - h.launched.length - explicit - h.runtime.status().pendingCount, 0, 'lostUnaccounted=0');
 });
 
-test('normalized roles have bounded launch preference, shared stale expiry and emergency oldest drop', () => {
+test('the stream side is launched first, has the shared stale expiry and is the last one an overflow takes', () => {
     const roles = ['guest', 'member', 'moderator', 'owner'];
     const safe = harness({ config: { scanDepth: 10, cohortMaximumItems: 10 } });
     roles.forEach((role) => safe.enqueue(role, undefined, 100, role));
@@ -336,7 +335,7 @@ test('normalized roles have bounded launch preference, shared stale expiry and e
     roles.forEach((role) => ordinary.enqueue(role));
     roles.forEach(() => ordinary.fire());
     assert.deepEqual(ordinary.launched, ['guest', 'moderator', 'member', 'owner']);
-    assert.deepEqual(safe.launched, ['guest', 'moderator', 'owner', 'member'], 'only the owner passes one ordinary comment');
+    assert.deepEqual(safe.launched, ['moderator', 'owner', 'guest', 'member'], 'the oldest of the stream side, then the others');
     assert.equal(safe.runtime.status().pendingCount, 0);
     const events = [];
     const stale = harness({ safe: false, observe: (event) => events.push(event) });
@@ -350,7 +349,7 @@ test('normalized roles have bounded launch preference, shared stale expiry and e
     const emergency = harness({ config: { maxPendingCount: 1 } });
     emergency.enqueue('owner-oldest', undefined, 100, 'owner');
     emergency.enqueue('guest-newest');
-    assert.deepEqual(emergency.runtime.queue.snapshot().map(({ id }) => id), ['guest-newest']);
+    assert.deepEqual(emergency.runtime.queue.snapshot().map(({ id }) => id), ['owner-oldest']);
 });
 
 test('emergency pending overflow remains distinct from physical saturation relief', () => {

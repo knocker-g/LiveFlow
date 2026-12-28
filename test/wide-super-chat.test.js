@@ -219,11 +219,11 @@ test('an area that is kept free changes what is seen of the long card, and nothi
     assert.deepEqual(plain.calls.events.filter(x => x[1] === 'STRUCTURAL_DROPPED').map(x => x.slice(2)), [['UNREPRESENTABLE_SPECIAL', 1]]);
 });
 
-test('a long red Super Chat is compared and passes a short blue one; an owner does not pass any of them', async () => {
+test('a long red Super Chat is compared and passes a short blue one; an owner passes both of them', async () => {
     const blue = { bodyBackgroundColor: 0xFF1E88E5, headerBackgroundColor: 0xFF1565C0 };
     const w = await show([superChat('ok', { id: 'blue', colors: blue }), superChat(textOf('japanese', 200), { id: 'red' }),
         superChat('hello', { id: 'owner', messageType: 'text', authorRole: 'owner' })]);
-    assert.deepEqual(w.calls.launches.filter(x => x[4] === 'rendered').map(x => x[0]), ['first', 'red', 'blue', 'owner']);
+    assert.deepEqual(w.calls.launches.filter(x => x[4] === 'rendered').map(x => x[0]), ['first', 'owner', 'red', 'blue']);
 });
 
 test('the first rule is not changed', () => {

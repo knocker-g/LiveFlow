@@ -71,8 +71,9 @@ test('only the first two safe paid ones of the usual scan are compared', () => {
     const queue = () => queueOf(paid('blocked', BLUE), paid('yellow', YELLOW), paid('red', RED));
     assert.equal(choose(queue(), one => one.id !== 'blocked').item.id, 'red');
     assert.equal(choose(queue(), one => one.id !== 'yellow').item.id, 'red', 'the unsafe one between them does not count');
-    assert.equal(choose(queueOf(text('a'), paid('blue', BLUE), text('owner', 'owner'), paid('red', RED))).item.id, 'red', 'ordinary comments between them do not count');
-    assert.equal(choose(queueOf(text('a'), text('owner', 'owner'), paid('blue', BLUE))).item.id, 'blue', 'any paid one still goes before ordinary ones');
+    assert.equal(choose(queueOf(text('a'), paid('blue', BLUE), text('b', 'member'), paid('red', RED))).item.id, 'red', 'ordinary comments between them do not count');
+    assert.equal(choose(queueOf(text('a'), text('b', 'member'), paid('blue', BLUE))).item.id, 'blue', 'any paid one still goes before ordinary ones');
+    assert.equal(choose(queueOf(paid('blue', BLUE), text('owner', 'owner'), paid('red', RED))).item.id, 'owner', 'the stream side goes before both');
 });
 
 test('the scan, its calls and what stays waiting are the same with and without colors', () => {
@@ -116,7 +117,7 @@ test('after one went ahead, the next paid launch takes the usual order, whatever
     assert.deepEqual(turns, [false, true], 'one paid launch in the usual order gives the turn back');
 });
 
-test('the turn of the authors and the turn of the colors do not touch each other', () => {
+test('a launch of the stream side does not touch the turn of the colors', () => {
     const turnsAfter = steps => {
         const queue = pending.createPendingQueue();
         for (const [items, expected] of steps) { items.forEach(one => queue.enqueue(one)); assert.equal(launch(queue), expected); }
@@ -126,11 +127,12 @@ test('the turn of the authors and the turn of the colors do not touch each other
         return turns;
     };
     const authors = [[text('a'), text('owner', 'owner')], 'owner'], colors = [[paid('blue', BLUE), paid('red', RED)], 'red'];
-    assert.deepEqual(turnsAfter([]), [true, true]);
+    assert.deepEqual(turnsAfter([]), [false, true]);
     assert.deepEqual(turnsAfter([authors]), [false, true]);
-    assert.deepEqual(turnsAfter([colors]), [true, false]);
+    assert.deepEqual(turnsAfter([colors]), [false, false]);
     assert.deepEqual(turnsAfter([authors, colors]), [false, false]);
-    assert.equal(choose(queueOf(paid('blue', BLUE, { role: 'guest' }), paid('blue-owner', BLUE, { role: 'owner' }))).item.id, 'blue', 'the author of a paid comment does not count');
+    assert.deepEqual(turnsAfter([colors, [[text('owner-2', 'owner')], 'owner-2']]), [false, false]);
+    assert.equal(choose(queueOf(paid('blue', BLUE, { role: 'guest' }), paid('blue-member', BLUE, { role: 'member' }))).item.id, 'blue', 'a member does not go ahead with a paid comment');
     assert.equal(choose(queueOf(text('a'), item('b', colorsOf(RED), { type: TEXT }))).item.id, 'a', 'colors of an ordinary comment do not count');
 });
 

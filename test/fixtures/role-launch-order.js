@@ -46,13 +46,13 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
     const tuning = tuningCore.CURRENT, live = mode === 'live';
     const video = { x: 0, y: 0, ...surface }, lanePitch = tuning.lineHeight + tuning.laneGap;
     const laneCount = core.calculateLaneCount(surface.height, tuning.lineHeight, tuning.laneGap);
-    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, colorAhead = false, refused = 0;
+    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, colorAhead = false, refused = 0, inARow = 0, othersSeen = 0;
     const waitingIds = new Set(), noPlace = new Set(), lost = new Map(), completed = new Set();
     const active = [], launches = [], events = [], facts = [], densities = {}, choices = { paid: 0, single: 0, several: 0, mixed: 0, paidSeveral: 0, paidComparable: 0, paidHigherSecond: 0 };
     const binding = { target: 'fixture', timeline: 'fixed', generation: 1 };
     const adapter = geometry.createSubtitleGeometryAdapter({ authority: geometry.createGeometryAuthority({ epsilon: 1 }),
         readGeometry: () => ({ state: 'KNOWN_EMPTY', exclusionRegions: [], capabilityAvailable: true }) });
-    // Seen from outside: whether the chosen one is not the first candidate although no paid comment is among them.
+    const streamSide = item => ['owner', 'moderator'].includes(item.payload.message.authorRole);
     const makePolicy = pending.createSpecialPreferencePolicy;
     pending.createSpecialPreferencePolicy = () => {
         const policy = makePolicy();
@@ -65,7 +65,6 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             if (paid.length > 1) choices.paidSeveral++;
             if (paid.length > 1 && !places.includes(null)) { choices.paidComparable++; if (places[1] < places[0]) choices.paidHigherSecond++; }
             colorAhead = chosen?.item.semanticClass === 'SPECIAL' && chosen !== paid[0];
-            ahead = Boolean(chosen) && chosen !== candidates[0] && chosen.item.semanticClass !== 'SPECIAL';
             return chosen;
         } };
     };
@@ -90,6 +89,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             sourceActivityBinding: () => binding, sourceActivityTime: () => now, geometryAdapter: adapter, observe: event => { events.push(event); if (DROPS[event.type]) news.push(DROPS[event.type]); },
             candidateProof(item, state, policy) {
                 evaluations++;
+                if (!streamSide(item)) othersSeen++;
                 // No width: a card that the fit refuses.
                 if (item.payload.width === null) { noPlace.add(item.payload.id); return { unrepresentableSpecial: true }; }
                 const { special, width, velocity, id } = item.payload, height = special ? Math.max(68, 2 * tuning.lineHeight * letterScale) : tuning.lineHeight * letterScale;
@@ -109,6 +109,11 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             },
             launch(payload, proof) {
                 if (launchFails(payload, now)) { refused++; return false; }
+                // Seen from outside: whether a streamer or moderator went before another comment that came first and could go too.
+                const waiting = runtime.queue.snapshot().filter(item => !(item.releaseAt > now)), mine = waiting.findIndex(item => item.payload === payload);
+                ahead = streamSide(waiting[mine]) && waiting.slice(0, mine).some(item => !streamSide(item));
+                inARow = !streamSide(waiting[mine]) ? 0 : inARow + 1;
+                if (inARow > 3 && waiting.some(item => !streamSide(item)) && othersSeen === 0) throw new Error('the others were not asked after three of the stream side');
                 const record = { ...proof.rectangle, startX: proof.rectangle.x, startAt: now, id: payload.id };
                 const episodes = overlap.recordEpisodes(record, active, now / 1000);
                 // Seen from outside of the rules: how deep a paid card and another comment of its rows ever get into each other, now or when the first of them leaves.
@@ -161,7 +166,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
         if (now % 100 === 0) { if (runtime.queue.snapshot().some(item => (item.releaseAt ?? 0) <= now)) longestStop = Math.max(longestStop, now - lastLaunch); else lastLaunch = now; }
         if (now % 200 === 0) runtime.observeSourceActivity({ eventBinding: binding, mediaTimeMs: now, windowStartMs: Math.max(0, now - 10000), windowEndMs: now, facts: facts.splice(0) });
         if (timer && timer.due <= now) {
-            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; ahead = false; colorAhead = false;
+            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; othersSeen = 0; ahead = false; colorAhead = false;
             callback();
             settle();
             most = Math.max(most, evaluations);

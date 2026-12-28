@@ -171,14 +171,14 @@ test('SPECIAL preference applies only within the bounded temporal cohort', () =>
     assert.equal(evaluate(outsideQueue, { scanDepth: 2, cohortMaximumItems: 1 }).item.id, 'normal');
 });
 
-test('stale and hard-count drops are FIFO and ignore semantic class', () => {
+test('stale drops are FIFO and ignore semantic class; hard-count drops take the oldest NORMAL first', () => {
     const stale = createPendingQueue();
     fill(stale, [item('old-special', 0, 'liveChatPaidMessageRenderer'), item('old-normal', 1), item('current', 90)]);
     assert.deepEqual(stale.pruneStale(100, 20).map(({ id }) => id), ['old-special', 'old-normal']);
 
     const bounded = createPendingQueue();
     fill(bounded, [item('special', 0, 'liveChatPaidStickerRenderer'), item('normal', 1), item('new', 2)]);
-    assert.deepEqual(bounded.enforceHardCount(2).map(({ id }) => id), ['special']);
+    assert.deepEqual(bounded.enforceHardCount(2).map(({ id }) => id), ['normal']);
 });
 
 test('saturation relief drops the oldest NORMAL before SPECIAL without changing emergency FIFO', () => {
@@ -198,15 +198,15 @@ test('saturation relief drops the oldest NORMAL before SPECIAL without changing 
     assert.equal(specialOnly.snapshot().length, 2);
 });
 
-test('capacity relief uses ordinary, protected NORMAL, then existing SPECIAL protection', () => {
+test('capacity relief takes ordinary NORMAL only, never the stream side or SPECIAL', () => {
     const queue = createPendingQueue();
     const roles = ['owner', 'moderator', 'member', 'guest', 'UNKNOWN'];
     fill(queue, [item('special', 0, 'liveChatPaidMessageRenderer'), ...roles.map((role, index) =>
         createPendingItem({ id: role, enqueuedAt: index + 1, rendererType: 'liveChatTextMessageRenderer',
             payload: { message: { authorRole: role } }, footprint: { width: 50, height: 20 } }))]);
-    assert.deepEqual(queue.relieveSaturation(5).map(({ id }) => id), ['member', 'guest', 'UNKNOWN', 'owner', 'moderator']);
-    assert.deepEqual(queue.snapshot().map(({ id }) => id), ['special']);
-    assert.deepEqual(queue.relieveSaturation(1), [], 'SPECIAL-only saturation keeps existing protection');
+    assert.deepEqual(queue.relieveSaturation(5).map(({ id }) => id), ['member', 'guest', 'UNKNOWN']);
+    assert.deepEqual(queue.snapshot().map(({ id }) => id), ['special', 'owner', 'moderator']);
+    assert.deepEqual(queue.relieveSaturation(1), [], 'what is left stays until its age ends it');
 });
 
 test('items are neither aggregated nor deduplicated', () => {

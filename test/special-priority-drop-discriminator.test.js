@@ -18,7 +18,7 @@ test('same temporal cohort SPECIAL completes omitted rotating scan with31 pendin
  const control=harness();control.enqueue('special','liveChatPaidMessageRenderer');control.fire();assert.deepEqual(Array.from(control.launched),['special']);
  const cohort=foundations.temporalCohort(Array.from({length:31},()=>({enqueuedAt:100})),{maximumItems:5,maximumSpan:800});assert.ok(cohort.some(c=>c.index===1));
 });
-test('stale and capacity removals are explicit and unchanged by SPECIAL',()=>{
+test('stale removals are unchanged by SPECIAL, capacity takes the NORMAL one',()=>{
  const q=pending.createPendingQueue();for(const [id,at,type]of [['special',0,'liveChatPaidMessageRenderer'],['normal',1,'liveChatTextMessageRenderer']])q.enqueue(pending.createPendingItem({id,enqueuedAt:at,rendererType:type,payload:{},footprint:{}}));assert.equal(q.pruneStale(100,20).length,2);
- const h=harness({config:{maxPendingCount:1}});h.enqueue('old-special','liveChatPaidMessageRenderer');h.enqueue('new-normal');h.fire();assert.deepEqual(Array.from(h.launched),['new-normal']);
+ const h=harness({config:{maxPendingCount:1}});h.enqueue('old-special','liveChatPaidMessageRenderer');h.enqueue('new-normal');h.fire();assert.deepEqual(Array.from(h.launched),['old-special']);
 });

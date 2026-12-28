@@ -1,5 +1,11 @@
 # Bounded role retention evidence
 
+> **Changed since.** The text below is the evidence of the first rule. Now a full picture takes only ordinary NORMAL comments; neither SPECIAL nor
+> the streamer and the moderators are given up for it. An overflow of the queue takes ordinary NORMAL first, then SPECIAL, then the streamer and the
+> moderators, each from the oldest on. The stale expiry is the same for all, and emptying the queue still gives up everything in order.
+> `test/role-launch-order.test.js` holds the present rules, with the launch order: the stream side first, at most three in a row while others can start,
+> and at most ten looks at each opportunity.
+
 ## Boundary and minimal change
 
 `scheduleDanmakuBatch` passes the normalized comment as `payload.message` to Scheduler enqueue. The accepted author-role contract supplies lower-case owner/moderator/member/guest; raw badge interpretation is unchanged.
