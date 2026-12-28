@@ -875,14 +875,14 @@
 
         // The rows that are kept free for one Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
         // Super Chat itself starts by the same rules as ever. Never without a comment that waits, and never more than one,
-        // apart from the one for a long Super Chat: that is another comment, in other rows.
+        // apart from the one for a long Super Chat or one of a middle length: that is another comment, in other rows.
         let room = null, roomRestsUntil = 0, roomSurface = '';
-        let longRoom = null, longSince = null, longRestsUntil = 0, longSurface = '';
+        let longRoom = null, longSince = null, longRestsUntil = 0, longSurface = '', middleTurn = false;
         let streamRoom = null, streamRestsUntil = 0, streamSince = null, streamLast = 0;
         let paidRoom = null, paidRestsUntil = 0, lastPaidAt = null;
         function forgetRooms() {
             room = longRoom = streamRoom = paidRoom = null; roomRestsUntil = longRestsUntil = streamRestsUntil = paidRestsUntil = streamLast = 0;
-            longSince = streamSince = lastPaidAt = null;
+            longSince = streamSince = lastPaidAt = null; middleTurn = false;
         }
         const streamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
         // From the size that a look at the comment has left. Null for one that was not looked at yet.
@@ -942,6 +942,10 @@
         const waitedFor = (item, now) => now - Math.max(item.enqueuedAt, item.releaseAt ?? item.enqueuedAt);
         const isLongCard = (item, width) => item.semanticClass === 'SPECIAL' && item.payload.message.messageType === 'superChat' &&
             waiting.get(item)?.size?.width >= window.LiveFlowPhase5Tuning.LONG_CARD_ROOM.widthRatio * width;
+        // The letters of the text, a picture in it as one. Counted once for a waiting comment.
+        const lettersOf = item => { const kept = normalOf(item); return kept.letters ??= (kept.normalized?.messageRuns ?? []).reduce((sum, run) => sum + (run.type === 'text' ? overlayCore.segmentGraphemes(run.text).length : 1), 0); };
+        const isMiddleCard = (item, width) => item.semanticClass === 'SPECIAL' && item.payload.message.messageType === 'superChat' && !isLongCard(item, width) &&
+            lettersOf(item) >= window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM.middleLetters;
         const sameRows = (one, other) => one.y < other.y + other.height - 0.01 && other.y + 0.01 < one.y + one.height;
         // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
         const rowsLeft = ({ surface, laneCount, lanePitch, exclusions }, kept) => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch,
@@ -981,12 +985,13 @@
             return room;
         }
 
-        // The place for a long Super Chat alone, beside `held`, the rows that are kept at this moment by the rules above. Those go first: when they
-        // need the same comment or rows, or too few would be left, this one ends. It may be made anew elsewhere, within the same six seconds.
+        // The place for a long Super Chat, or in turn for one of a middle length, beside `held`, the rows that are kept at this moment by the
+        // rules above. Those go first: when they need the same comment or rows, or too few would be left, this one ends. It may be made anew
+        // elsewhere, within the same six seconds.
         function longRoomOnSurface(place, held) {
             const rule = window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM, { now, surface, laneCount, lanePitch, active, exclusions, video } = place;
             const live = state.currentChatMode === 'live', items = state.phase3Runtime?.queue?.snapshot() ?? [], size = `${surface.width} ${surface.height}`;
-            if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes || size !== longSurface) { longRoom = longSince = null; longRestsUntil = 0; longSurface = size; }
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes || size !== longSurface) { longRoom = longSince = null; longRestsUntil = 0; longSurface = size; middleTurn = false; }
             if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes) return null;
             if (longSince !== null && (now - longSince >= rule.longestMs || longRoom && !items.includes(longRoom.item))) {
                 longRestsUntil = Math.min(now, longSince + rule.longestMs) + rule.restMs; longRoom = longSince = null;
@@ -994,15 +999,21 @@
             const beside = held ? [held] : [];
             const fits = one => one.item !== held?.item && !isShut(one, exclusions) && !beside.some(other => sameRows(one, other)) && rowsLeft(place, [...beside, one]) >= rule.leftLanes;
             if (longRoom && !fits(longRoom)) longRoom = null;
-            if (!longRoom && now >= longRestsUntil) for (const item of items) {
-                const waited = waitedFor(item, now);
-                if (!isLongCard(item, surface.width) || waited < rule.afterMs) continue;
-                const soonest = soonestFor(item, { surface, lanePitch, active, exclusions: [...exclusions, ...beside], video });
-                if (!soonest || soonest.waitMs > Math.min(rule.surestMs, rule.longestMs - (now - (longSince ?? now))) || waited + soonest.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
-                const next = { item, y: soonest.y, height: soonest.height };
-                if (!fits(next)) continue;
-                longRoom = next; longSince ??= now;
-                break;
+            if (!longRoom && now >= longRestsUntil) {
+                const long = items.filter(item => isLongCard(item, surface.width) && waitedFor(item, now) >= rule.afterMs);
+                const middle = items.filter(item => waitedFor(item, now) >= rule.middleAfterMs && isMiddleCard(item, surface.width));
+                // A place that had to move is still in the turn in which it was made.
+                const first = longSince === null ? middleTurn : !middleTurn;
+                for (const item of first ? [...middle, ...long] : [...long, ...middle]) {
+                    const waited = waitedFor(item, now);
+                    const soonest = soonestFor(item, { surface, lanePitch, active, exclusions: [...exclusions, ...beside], video });
+                    if (!soonest || soonest.waitMs > Math.min(rule.surestMs, rule.longestMs - (now - (longSince ?? now))) || waited + soonest.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
+                    const next = { item, y: soonest.y, height: soonest.height };
+                    if (!fits(next)) continue;
+                    longRoom = next;
+                    if (longSince === null) { longSince = now; middleTurn = isLongCard(item, surface.width); }
+                    break;
+                }
             }
             return longRoom;
         }
@@ -1099,7 +1110,7 @@
             // the stream side too, apart from those of the turn of a paid comment.
             const mayPass = held && (held === streamRoom ? false : stream ? held !== paidRoom : special && entry.enqueuedAt < held.item.enqueuedAt);
             const roomShut = held && held.item !== entry && !mayPass ? held : null;
-            // The rows for a long card are for it and for the stream side alone.
+            // The rows for a long card, or one of a middle length, are for it and for the stream side alone.
             const own = once('longRoom', () => longRoomOnSurface(place, held)), ownShut = own && own.item !== entry && !stream ? own : null;
             const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && ![roomShut, ownShut].some(one => one && sameRows(candidate.rectangle, one));
             if (!generated.candidates.some(reachable)) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };

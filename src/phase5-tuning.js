@@ -64,10 +64,13 @@
     const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
         leftLanes: 1, firstColors: 3, agedMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 
-    // One more place, for a long Super Chat alone, beside the one above: that one is mostly taken by short ones of the first colors while many come.
-    // It may last longer, because the rows for a long card are seldom free at the same time. Six seconds without it follow, and it is only there
+    // One more place, for a long Super Chat, beside the one above: that one is mostly taken by short ones of the first colors while many come.
+    // It may last longer, because the rows for a long card are seldom free at the same time. Three seconds without it follow, and it is only there
     // while `leftLanes` rows are left that anybody may use, whatever else is kept.
-    const LONG_CARD_OWN_ROOM = Object.freeze({ afterMs: 1000, longestMs: 6000, restMs: 6000, leastLanes: 8, leftLanes: 4, surestMs: 5500, lastMs: 7600, liveLastMs: 9600 });
+    // A Super Chat of `middleLetters` or more that is not a long one is nearly as hard to place. After each turn of a long one it goes first, once
+    // it has waited for `middleAfterMs`; at any other time it has the place when no long one can use it.
+    const LONG_CARD_OWN_ROOM = Object.freeze({ afterMs: 1000, longestMs: 6000, restMs: 3000, leastLanes: 8, leftLanes: 4, middleLetters: 20, middleAfterMs: 3000,
+        surestMs: 5500, lastMs: 7600, liveLastMs: 9600 });
 
     // The rows for one comment of the streamer or a moderator that has found no place for so long although it may start. Another such room may
     // follow at once when the comment has started, for so long in all (`most`); then, and after one that was of no use, nothing is kept for a while.
