@@ -1266,14 +1266,15 @@
         let active = null, delivering = false, processing = false;
         const pacer = overlayCore?.createArrivalPacer?.() ?? null;
         const isSpecial = message => message.messageType === 'superChat' || message.messageType === 'superSticker';
-        // One release time for each comment, in their order. A paid comment is not held.
+        // One release time for each comment, in their order. A paid comment and one of the streamer or a moderator is not held.
+        const isHeld = message => !isSpecial(message) && !['owner', 'moderator'].includes(message.authorRole);
         function planReleases(runtime, messages) {
             if (state.currentChatMode !== 'live' || !pacer) return null;
             const waiting = runtime.queue.snapshot(), now = performance.now();
-            const times = pacer.plan({ now, count: messages.filter(message => !isSpecial(message)).length, waiting: waiting.length,
+            const times = pacer.plan({ now, count: messages.filter(isHeld).length, waiting: waiting.length,
                 heldUntil: waiting.reduce((latest, item) => Math.max(latest, item.releaseAt ?? now), now) });
             let index = 0;
-            return messages.map(message => isSpecial(message) ? undefined : times[index++]);
+            return messages.map(message => isHeld(message) ? times[index++] : undefined);
         }
         function productInvalidated(lease) {
             return (typeof privateEntry?.isProductInvalidated === 'function' &&

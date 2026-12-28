@@ -146,11 +146,12 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
         while (index < comments.length && comments[index].at <= now) answer.push(comments[index++]);
         if (answer.length) {
             const waiting = runtime.queue.snapshot();
-            const times = live ? pacer.plan({ now, count: answer.filter(c => !c.special).length, waiting: waiting.length,
+            const held = c => !c.special && !(showRole && ['owner', 'moderator'].includes(c.role));
+            const times = live ? pacer.plan({ now, count: answer.filter(held).length, waiting: waiting.length,
                 heldUntil: waiting.reduce((latest, item) => Math.max(latest, item.releaseAt ?? now), now) }) : [];
             let slot = 0;
             for (const comment of answer) {
-                const releaseAt = live && !comment.special ? times[slot++] : undefined;
+                const releaseAt = live && held(comment) ? times[slot++] : undefined;
                 const velocity = comment.width === null ? null : tuningCore.applyLengthAwareVelocity(core.calculateDanmakuSpeed({ overlayWidth: surface.width, commentWidth: comment.width,
                     targetDurationMs: core.calculateCompensatedDanmakuDuration(surface.width, comment.width) / playbackRate, minSpeed: tuning.minimumSpeed * playbackRate, maxSpeed: (comment.speedLimit ?? tuning.maximumSpeed) * playbackRate }),
                     comment.width, surface.width, tuning.lengthVelocity, (comment.speedLimit ?? tuning.maximumSpeed) * playbackRate);

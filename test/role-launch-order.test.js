@@ -187,8 +187,14 @@ test('a streamer who writes without a pause does not hold the others back', () =
     assert.ok(now.ahead > 0);
     for (const role of ['member', 'guest']) {
         assert.equal(now.groups[role].shown, before.groups[role].shown);
-        assert.ok(now.groups[role].meanWait - before.groups[role].meanWait < 50);
     }
+    // From the answer on, with the time over which the comments of a live chat are spread: that one is counted here too.
+    const wait = (result, stream) => {
+        const waits = result.order.filter(one => /owner|moderator/.test(one.role) === stream && !one.special).map(one => one.launchedAt - one.at);
+        return waits.reduce((a, b) => a + b, 0) / waits.length;
+    };
+    assert.ok(wait(now, false) - wait(before, false) < 250, 'half of all comments are of the streamer here');
+    assert.ok(wait(now, true) < wait(before, true) - 800);
 });
 
 test('above the limit of the screen the counts close and the drops stay the same rule', () => {
