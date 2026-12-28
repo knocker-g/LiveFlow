@@ -189,6 +189,25 @@ for (const mode of ['live', 'replay']) test(`busy ${mode} without paid comments:
     assert.ok(waits[0] < waits[1] * 1.02, waits.join(' / '));
 });
 
+// With paid comments the sum of the waits is no limit, but it is written down with each run. A sum of the comments that were shown alone gets
+// better when more of them are given up, so there is a second one in which a lost comment counts as one that waited to the very end.
+for (const mode of ['live', 'replay']) for (const paid of [.02, .3]) test(`busy ${mode} with ${paid * 100} % paid comments: the sum of the waits for reference, and what is lost`, t => {
+    const longest = mode === 'live' ? 10000 : 8000, sums = [0, 1].map(() => ({ shown: 0, withLost: 0, lost: 0, received: 0 }));
+    for (let seed = 1; seed <= 2; seed++) {
+        const comments = makeComments({ ...BUSY[mode], seed, paid });
+        for (const showRole of [true, false]) {
+            const result = run(comments, { mode, showRole }), sum = sums[showRole ? 0 : 1]; checkCounts(result, comments);
+            for (const [role, group] of Object.entries(result.groups)) {
+                const wait = (group.meanWait ?? 0) * group.shown; sum.shown += wait; sum.withLost += wait + group.dropped * longest; sum.lost += group.dropped; sum.received += group.received;
+                if (showRole && /owner|moderator/.test(role)) assert.equal(group.dropped, 0, 'nothing of the stream side is lost');
+            }
+        }
+    }
+    const [now, without] = sums, more = key => `${((now[key] / without[key] - 1) * 100).toFixed(2)} %`;
+    t.diagnostic(`sum of waits, shown comments alone: ${more('shown')}; with lost ones as the longest wait: ${more('withLost')}; lost ${now.lost} instead of ${without.lost} of ${now.received}`);
+    assert.ok(now.lost - without.lost <= now.received * .02);
+});
+
 test('a streamer who writes without a pause does not hold the others back', () => {
     const comments = makeComments({ rate: 8, seconds: 60, seed: 3, streams: [{ from: 10000, to: 50000, role: 'owner', share: .5 }] });
     const [now, before] = [true, false].map(showRole => run(comments, { showRole }));
