@@ -14,7 +14,7 @@ const said = (text, authorRole = 'guest') => superChat(text, { messageType: 'tex
 const paid = (letters, colors) => superChat(textOf('japanese', letters), { colors });
 const look = (w, entry) => w.renderer.getCandidateProof(entry, { exclusionRegions: [] }, getDensityVisualPolicy('MAX_READABLE'));
 const start = (w, entry, place) => w.renderer.renderDanmaku(entry.payload.message, w.state.rendererGeneration, w.video, { ...place, density: 'MAX_READABLE', geometryRevision: 1 }, w.state.runtimeSettings);
-const random = seed => () => { seed = (Math.imul(seed ^ (seed >>> 15), 0x2C1B3C6D) + 0x6D2B79F5) >>> 0; return (seed ^ (seed >>> 13)) / 2 ** 32 % 1; };
+const random = seed => () => { seed = (Math.imul(seed ^ (seed >>> 15), 0x2C1B3C6D) + 0x6D2B79F5) >>> 0; return ((seed ^ (seed >>> 13)) >>> 0) / 2 ** 32; };
 const meets = (one, other) => one.y < other.y + other.height - 0.01 && other.y + 0.01 < one.y + one.height;
 
 test('the time until a running comment is out of the way is the one that the place is looked for with', () => {
