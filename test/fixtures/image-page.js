@@ -68,7 +68,7 @@ function page(o={}){
  // The real renderer, for the structure of a comment. It draws on nothing here.
  let made=null;const renderer=()=>made??=require('../../src/youtube-chat.js').createRenderer({state:{overlayRoot:null,overlaySurface:null,laneStates:[],activeDanmaku:new Map(),rendererGeneration:0,runtimeSettings:w.settings,currentChatMode:w.mode??'live'},document:doc,window:{LiveFlowPhase5Tuning:tuning},performance:realm.performance,overlayCore:overlay,schedulerFoundations:{},geometryCore:{},phase5Tuning:tuning.CURRENT,PHASE3_UNTUNED_RUNTIME:{},images});
  Object.assign(w,{doc,realm,images,now:()=>now,urls:()=>w.requests.map(r=>r.url),shown:()=>doc.root.all('img').length,
-  send:m=>{let out;for(const f of w.listeners)f(m,{id:'x',url:'chrome-extension://x/popup/popup.html'},v=>{out=v});return out},
+  send:m=>{let out;for(const f of w.listeners)f(m,{id:'x',origin:'chrome-extension://x'},v=>{out=v});return out},
   move(ms){const end=now+ms;for(;;){const next=[...w.timers].filter(([,t])=>t.at<=end).sort((x,y)=>x[1].at-y[1].at||x[0]-y[0])[0];if(!next)break;w.timers.delete(next[0]);now=Math.max(now,next[1].at);next[1].f()}now=end},
   // In small steps: an answer that is on its way arrives before the clock goes on.
   async go(ms){const end=now+ms;for(;;){const next=[...w.timers].filter(([,t])=>t.at<=end).sort((x,y)=>x[1].at-y[1].at||x[0]-y[0])[0];const near=Math.min(end,now+100);if((next?.[1].at??Infinity)>near){if(near===end)break;now=near;await settle(3);continue}w.timers.delete(next[0]);now=Math.max(now,next[1].at);next[1].f();await settle(2)}now=end;await settle()},
