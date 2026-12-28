@@ -950,10 +950,14 @@
         // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
         const rowsLeft = ({ surface, laneCount, lanePitch, exclusions }, kept) => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch,
             exclusions: [...exclusions, ...state.currentChatMode === 'live' && laneCount >= 8 ? [{ y: surface.top, height: 3 * lanePitch }] : [], ...kept] });
-        // The long ones that have waited for so long, the oldest first, and then the others by their color.
+        // A Super Chat that has little time left to start.
+        const isDue = (item, now) => { const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM; return item.payload.message.messageType === 'superChat' &&
+            waitedFor(item, now) >= (state.currentChatMode === 'live' ? rule.liveLastMs : rule.lastMs) - rule.dueMs; };
+        // The long ones that have waited for so long, then the ones with little time left, each the oldest first, and then the others by their color.
         const agedFirst = (items, now, width) => {
             const aged = items.filter(item => isLongCard(item, width) && waitedFor(item, now) >= window.LiveFlowPhase5Tuning.LONG_CARD_ROOM.agedMs);
-            return [...aged, ...byColor(items.filter(item => !aged.includes(item)))];
+            const due = items.filter(item => !aged.includes(item) && isDue(item, now));
+            return [...aged, ...due, ...byColor(items.filter(item => !aged.includes(item) && !due.includes(item)))];
         };
         function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
             const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM, live = state.currentChatMode === 'live';
@@ -974,7 +978,7 @@
                 const waited = waitedFor(item, now);
                 if (item === other?.item || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
                 const { size } = waiting.get(item) ?? {};
-                if (!size || !(size.width >= rule.widthRatio * surface.width || colorPlace(item) < rule.firstColors)) continue;
+                if (!size || !(size.width >= rule.widthRatio * surface.width || colorPlace(item) < rule.firstColors || isDue(item, now))) continue;
                 const place = soonestFor(item, { surface, lanePitch, active, exclusions: other ? [...exclusions, other] : exclusions, video });
                 // Not begun when it would most likely be over, or the comment too old, before the rows are free.
                 if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;

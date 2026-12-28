@@ -196,6 +196,29 @@ test('a long one that has waited for three seconds comes before the colors, the 
     }
 });
 
+test('three seconds before the last moment to start, one of any color and length may have the rows, but no sticker and no usual comment', () => {
+    const sticker = at => entryOf(superChat('', { messageType: 'superSticker', messageRuns: [], sticker: { alt: 'label' } }), at), text = at => entryOf(superChat('short', { messageType: 'text' }), at);
+    for (const [mode, last] of [['live', 9600], ['replay', 7600]]) {
+        // Seen by a later paid comment.
+        const kept = (make, wait) => { const { w } = waitingPage([], { mode, width: 1280, height: 720 }), { queue } = w.state.phase3Runtime; w.after(12000); const entry = make(w.now() - wait); queue.snapshot().push(entry); look(w, entry); return Math.min(...rowsOf(w, inColor(6, w.now()))) > 0; };
+        for (const make of [at => inColor(6, at), at => inColor(3, at), at => inColor({}, at), at => inColor(6, at, textOf('japanese', 19))]) {
+            assert.equal(kept(make, last - 3001), false, mode); assert.equal(kept(make, last - 3000), true, mode); assert.equal(kept(make, last), true, mode); assert.equal(kept(make, last + 1), false, mode);
+        }
+        for (const make of [sticker, text]) assert.equal(kept(make, last - 2000), false, mode);
+    }
+});
+
+test('one with little time left comes after a long one that has waited, and before the colors', () => {
+    for (const [mode, last] of [['live', 9600], ['replay', 7600]]) {
+        const first = (...makes) => { const { w } = waitingPage([], { mode, width: 1280, height: 720 }), { queue } = w.state.phase3Runtime; w.after(12000);
+            // One that came before the one that has the first rows may start there too, one that came later may not.
+            const list = makes.map(make => make(w.now())); for (const one of list) look(w, one); queue.snapshot().push(...list); rowsOf(w); return list.map(one => Math.min(...rowsOf(w, one)) === 0); };
+        const due = now => inColor(6, now - last + 2500), red = now => inColor(0, now - 1500), long = now => inColor(6, now - 3500, textOf('japanese', 75));
+        assert.deepEqual(first(red, due), [false, true]); assert.deepEqual(first(long, due), [true, true]); assert.deepEqual(first(red, long), [false, true]);
+        assert.deepEqual(first(red, long, due), [false, true, true]);
+    }
+});
+
 test('one row at least is left to the others, or none is kept', () => {
     const free = (more, exclusions) => { const { w } = waitingPage([long(1000, {}, 300)], more); w.after(1500); return rowsOf(w, usual(), exclusions?.(w)); };
     for (let height = 196; height <= 720; height += 4) for (const mode of ['live', 'replay']) for (const captions of [false, true]) {
@@ -243,5 +266,5 @@ test('a surface that is placed anew, and the end of the drawing, forget the kept
 
 test('the limits are the ones that were agreed', () => {
     assert.deepEqual({ ...LONG_CARD_ROOM }, { widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
-        leftLanes: 1, firstColors: 3, agedMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
+        leftLanes: 1, firstColors: 3, agedMs: 3000, dueMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 });

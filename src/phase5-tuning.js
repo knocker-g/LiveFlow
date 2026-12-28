@@ -61,8 +61,9 @@
     // The rows that one Super Chat may have kept free for it: a long one, from this part of the picture on, or one of the first colors.
     // It has waited for a second then. Nothing is kept for longer than three seconds, and after that nothing is kept for three.
     // A long one that has waited for `agedMs` comes before the colors. `leftLanes` rows that others may use are left in any case. A picture with cards of one row may have one row less.
+    // One of any color and length may have them when it is `dueMs` or less away from the last moment to start; it comes after the aged long ones.
     const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
-        leftLanes: 1, firstColors: 3, agedMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
+        leftLanes: 1, firstColors: 3, agedMs: 3000, dueMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 
     // One more place, for a long Super Chat, beside the one above: that one is mostly taken by short ones of the first colors while many come.
     // It may last longer, because the rows for a long card are seldom free at the same time. Three seconds without it follow, and it is only there
