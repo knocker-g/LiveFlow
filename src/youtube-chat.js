@@ -946,6 +946,11 @@
         // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
         const rowsLeft = ({ surface, laneCount, lanePitch, exclusions }, kept) => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch,
             exclusions: [...exclusions, ...state.currentChatMode === 'live' && laneCount >= 8 ? [{ y: surface.top, height: 3 * lanePitch }] : [], ...kept] });
+        // The long ones that have waited for so long, the oldest first, and then the others by their color.
+        const agedFirst = (items, now, width) => {
+            const aged = items.filter(item => isLongCard(item, width) && waitedFor(item, now) >= window.LiveFlowPhase5Tuning.LONG_CARD_ROOM.agedMs);
+            return [...aged, ...byColor(items.filter(item => !aged.includes(item)))];
+        };
         function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
             const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM, live = state.currentChatMode === 'live';
             if ((!live && state.currentChatMode !== 'replay') || laneCount < (hasOneRowCards(settings) ? rule.leastOneRowLanes : rule.leastLanes)) { room = null; roomRestsUntil = 0; return null; }
@@ -961,7 +966,7 @@
                 if (over || !items.includes(room.item)) { roomRestsUntil = Math.min(now, room.at + rule.longestMs) + rule.restMs; room = null; }
                 else if (isShut(room, exclusions) || !leavesRows(room) || other && (room.item === other.item || sameRows(room, other))) room = null;
             }
-            if (!room && now >= roomRestsUntil) for (const item of byColor(items.filter(one => one.semanticClass === 'SPECIAL'))) {
+            if (!room && now >= roomRestsUntil) for (const item of agedFirst(items.filter(one => one.semanticClass === 'SPECIAL'), now, surface.width)) {
                 const waited = waitedFor(item, now);
                 if (item === other?.item || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
                 const { size } = waiting.get(item) ?? {};

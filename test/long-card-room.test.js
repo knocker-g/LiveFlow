@@ -179,6 +179,23 @@ test('of several, the first color has the rows, then the oldest, and one that is
     }
 });
 
+test('a long one that has waited for three seconds comes before the colors, the oldest first', () => {
+    const text = textOf('japanese', 75);
+    for (const mode of ['live', 'replay']) for (const color of [6, {}]) {
+        const first = (wait, more = []) => { const { w } = waitingPage([], { mode, width: 1280, height: 720 }), { queue } = w.state.phase3Runtime; w.after(9000);
+            // The red one came last.
+            const waits = [wait, ...more, 1500], list = waits.map((_, i) => i === waits.length - 1 ? inColor(0, w.now()) : inColor(color, w.now(), text));
+            // All of them are measured before any of them has waited for long enough.
+            queue.snapshot().push(...list); for (const one of list) look(w, one);
+            list.forEach((one, i) => { one.enqueuedAt = w.now() - waits[i]; });
+            // Which of them may start in the first rows: the one that they are kept for, and who came before it.
+            return list.map(one => Math.min(...rowsOf(w, one)) === 0); };
+        assert.equal(first(2900).at(-1), true, 'kept for the red one'); assert.deepEqual(first(3000), [true, false], 'kept for the long one');
+        // Of two long ones the older one has them, and the other one has the second place.
+        assert.deepEqual(first(3100, [3000]), [true, false, false]); assert.deepEqual(first(4000, [2000]), [true, false, false]);
+    }
+});
+
 test('one row at least is left to the others, or none is kept', () => {
     const free = (more, exclusions) => { const { w } = waitingPage([long(1000, {}, 300)], more); w.after(1500); return rowsOf(w, usual(), exclusions?.(w)); };
     for (let height = 196; height <= 720; height += 4) for (const mode of ['live', 'replay']) for (const captions of [false, true]) {
@@ -226,5 +243,5 @@ test('a surface that is placed anew, and the end of the drawing, forget the kept
 
 test('the limits are the ones that were agreed', () => {
     assert.deepEqual({ ...LONG_CARD_ROOM }, { widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
-        leftLanes: 1, firstColors: 3, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
+        leftLanes: 1, firstColors: 3, agedMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 });
