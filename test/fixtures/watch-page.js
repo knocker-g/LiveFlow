@@ -8,7 +8,7 @@ const { createManagementUI, startContent } = require('../../src/youtube-chat.js'
 const { createSchedulerRuntime } = require('../../src/scheduler-runtime.js');
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 
-async function open({ width = 1280, height = 720, video = null, scale = 1, picture = [1920, 1080], css = {}, language = 'ja', support = true, textWidth = 160 } = {}) {
+async function open({ width = 1280, height = 720, video = null, scale = 1, picture = [1920, 1080], css = {}, language = 'ja', support = true, textWidth = 160, mode = 'live', media = () => true } = {}) {
     let now = 1000, count = 0;
     const view = { scale, scaleY: scale, left: 24, top: 56, turned: false }, timers = new Map(), frames = new Map(), calls = { styles: 0, network: 0, launches: [], events: [], runtimes: 0 };
     const observers = [];
@@ -122,7 +122,7 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
     function owner() {
         const made = {};
         startContent({ managementUI: w.ui, images: null, resetDisplay: () => true, managementCurrent: () => w.current && !made.gone, lifecycle: { capture: shell => { made.shell = shell; } },
-            createBridge: () => ({ privateEntry: {}, rendererEpoch: {}, bind(value) { hooks = made.hooks = value; }, start() { made.hooks.setBinding('live'); made.hooks.setReadIndicatorState('active'); }, synchronize() {}, retire() {}, mediaChanged: () => true,
+            createBridge: () => ({ privateEntry: {}, rendererEpoch: {}, bind(value) { hooks = made.hooks = value; }, start() { made.hooks.setBinding(mode); made.hooks.setReadIndicatorState('active'); }, synchronize() {}, retire() {}, mediaChanged: held => media(held),
                 geometryChanged: () => true, navigationChanged: () => w.changed, cleanupPresentation: renderer => renderer.cleanupOverlay(),
                 createRuntime(options) {
                     calls.runtimes++;

@@ -2891,7 +2891,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     }
 
     function handleReplayMediaContextChange(event) {
-        if (!privateBridge.mediaChanged(currentChatMode === 'live' && (event.type === 'seeking' || event.type === 'pause'))) return;
+        if (!privateBridge.mediaChanged(event.type === 'seeking' || event.type === 'pause')) return;
         const media = getCurrentMainMedia();
         if (!media || event.target !== media.video) return;
         if (currentChatMode === 'live' && ['pause', 'seeking'].includes(event.type)) {

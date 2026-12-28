@@ -306,13 +306,14 @@ function createProductionBridge({ realm, successor, session }) {
         return retirementCoordinator.endFencedPresentation(token, () => !drainQueued && !readCallbacks.size &&
             registry.pendingRuntime.fencedCallbacksQuiescent()) ? token : null;
     }
-    function mediaChanged(liveHold) {
+    // A play and the end of a seek are not asked about, so the next pause or seek looks like the last one: `held` is for these two, each of which counts.
+    function mediaChanged(held) {
         synchronize();
         const sample = nativeAdapter?.readFacts();
         const value = sampleMedia(sample);
         if (!value) return false;
         const changed = lastMedia && value.some((field,i) => field !== lastMedia[i]); lastMedia = value;
-        return Boolean(changed || (liveHold && sample.facts.mode.value === 'live' &&
+        return Boolean(changed || (held && ['live', 'replay'].includes(sample.facts.mode.value) &&
             (sample.facts.seeking.value === true || sample.facts.paused.value === true)));
     }
     function geometryChanged() {
