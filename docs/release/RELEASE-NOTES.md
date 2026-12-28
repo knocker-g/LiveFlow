@@ -1,6 +1,6 @@
 # リリースノート / Release notes
 
-1.0.0のGitHub Releaseに載せる文章の**下書き**です。まだ公開していません。 / A **draft** of the text for the GitHub Release of 1.0.0. It is not published yet.
+[GitHub Release](https://github.com/knocker-g/LiveFlow/releases/tag/v1.0.0) の説明文の控えです。 / A copy of the text of the GitHub Release.
 
 ## LiveFlow 1.0.0
 
@@ -8,12 +8,23 @@ English follows the Japanese text.
 
 動きを軽くし、不具合を直した版です。新しい設定や表示の機能はありません。
 
-- 弾幕の計算とページの確認を軽くしました。流すコメントの数、なめらかさ、画質は落としていません。
-- 弾幕をOFFにして戻したあとや、チャットの読取りを始め直したあとも、同じ動画の間は、取得した画像を使い続けます。
-- Super Chatの本文のメンバー絵文字を、画像で表示します。
-- 本文が長めのSuper Chatが、入るのに表示されないことがある不具合を直しました。
+**軽くしたこと**
 
-LiveFlowは、チャット欄を閉じたまま、YouTubeのコメントを動画の上に流す拡張機能です。パソコン版のChromeとEdge（バージョン123以上）と、AndroidのQuetta（PC版サイト）に対応しています。読み取り専用で、投稿やアカウントの操作はしません。[変更点の一覧](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/CHANGELOG.md)
+- 弾幕の計算、コメントの大きさの計測、ページの確認を減らしました。コメントを間引く、なめらかさや画質を下げるといった方法は使っていません。
+- 作り物のページで比べた測定では、処理の負荷が0.9.0より下がりました。発熱や電池の減り方は、機種、動画、コメントの量、ほかの拡張機能によって変わります。軽くなることを、すべての環境で約束するものではありません。
+
+**画像の表示**
+
+- 弾幕をOFFにして戻したあとや、チャットの読取りを始め直したあとも、同じ動画の間は、取得した画像を使い続けます。取り直しが減ります。
+- 流しきれないほどコメントが多いときは、アイコンが人型の絵のままになるコメントが、0.9.0より増えることがあります。
+- 画像の取得に失敗し続けているときの案内が、設定画面に出ない不具合を直しました。
+
+**Super Chat**
+
+- 本文のメンバー絵文字が、名前の文字のまま出る不具合を直しました。画像で表示します。
+- 本文が長めのSuper Chatが、文字を小さくすれば入るのに表示されないことがある不具合を直しました。
+
+LiveFlowは、チャット欄を閉じたまま、YouTubeのコメントを動画の上に流す拡張機能です。パソコン版のChromeとEdge（バージョン123以上）と、AndroidのQuetta（PC版サイト）に対応しています。読み取り専用で、投稿やアカウントの操作はしません。[変更点の一覧](https://github.com/knocker-g/LiveFlow/blob/main/CHANGELOG.md)
 
 ### 使う前に
 
@@ -36,6 +47,14 @@ LiveFlowは、チャット欄を閉じたまま、YouTubeのコメントを動�
 
 **0.1.0から更新する人へ**：`scripting` と、`www.youtube.com`・`youtube.com` へのアクセスが増えたため、ブラウザが確認を求めることがあります。[理由](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/README.md#権限)
 
+### 分かっている制約
+
+- 短い時間に続けて動画を移ると、流れ始めが遅れることがあります。
+- シークや広告のあと、20秒ほど流れないことがあります。
+- ライブが終わってリプレイへ切り替わるとき、再読み込みが必要な場合があります。
+
+[すべての制約](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/docs/release/PRE-RELEASE.md)
+
 ### 困ったとき
 
 - 動画の下のバーに「―」や「⚠」が出たら、押すと理由と再読み込みのボタンが出ます。
@@ -50,12 +69,23 @@ Fork、外部の開発者、保守の協力者を歓迎します。[参加の方
 
 This version makes LiveFlow lighter and fixes problems. It has no new settings and no new way to show comments.
 
-- The work for the comments and for looking at the page is lighter. The number of comments, the smoothness and the picture quality stay as they were.
-- After the comments were turned off and on, or the reads started anew, the pictures already loaded are used again while the same video goes on.
-- Member emoji in the text of a Super Chat are pictures now.
-- Some Super Chats with a longer text were not shown although they would have fitted. They are shown now.
+**Lighter**
 
-LiveFlow shows the comments of YouTube over the video, with the chat panel closed. It is for Chrome and Edge on a computer, version 123 or later, and for Quetta on Android, on the desktop site. It only reads. It never posts and never acts on your account. [All changes](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/CHANGELOG.md)
+- There is less work for the comments, for measuring their size and for looking at the page. This was not done by leaving out comments or by lowering the smoothness or the picture quality.
+- In measurements with a made-up page the load was lower than with 0.9.0. Heat and battery use depend on the device, the video, the number of comments and other extensions. There is no promise that it is lighter everywhere.
+
+**Pictures**
+
+- After the comments were turned off and on, or the reads started anew, the pictures already loaded are used again while the same video goes on, so fewer are loaded twice.
+- When there are more comments than fit on the screen, more avatars than with 0.9.0 may stay a plain figure.
+- The settings did not show the hint that pictures keep failing to load. They do now.
+
+**Super Chat**
+
+- Member emoji in the text were shown as names. They are pictures now.
+- Some Super Chats with a longer text were not shown although smaller letters would have made them fit. They are shown now.
+
+LiveFlow shows the comments of YouTube over the video, with the chat panel closed. It is for Chrome and Edge on a computer, version 123 or later, and for Quetta on Android, on the desktop site. It only reads. It never posts and never acts on your account. [All changes](https://github.com/knocker-g/LiveFlow/blob/main/CHANGELOG.md)
 
 ### Before you use it
 
@@ -78,6 +108,14 @@ LiveFlow shows the comments of YouTube over the video, with the chat panel close
 
 **When you update from 0.1.0**: `scripting` and the access to `www.youtube.com` and `youtube.com` are new, and the browser may ask you to confirm them. [The reasons](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/README.en.md#permissions)
 
+### Known limits
+
+- After many quick changes of the video, the comments may start late.
+- After a seek or an ad there may be no comments for about 20 seconds.
+- When a live stream ends and turns into its replay, you may have to reload the page.
+
+[All limits, in Japanese](https://github.com/knocker-g/LiveFlow/blob/v1.0.0/docs/release/PRE-RELEASE.md)
+
 ### When something is wrong
 
 - When the bar below the video shows "―" or "⚠", press it to see why and to get a reload button.
@@ -89,4 +127,5 @@ Forks, other developers and people who want to help maintain it are welcome. [Ho
 ---
 
 `liveflow-1.0.0-product.zip`
-SHA-256: （公開するときに書く / written when it is published）
+SHA-256: `e2fb3977c3bf60220fab40d345a665baffe4f43900b9a3a19f48457dd6ac3aa2`
+Commit: `032a932cfc1148ed470a0774a6ed19dca7775e63`
