@@ -9,7 +9,7 @@ English follows the Japanese text.
 動きを軽くし、不具合を直した版です。新しい設定や表示の機能はありません。
 
 - 弾幕の計算とページの確認を軽くしました。流すコメントの数、なめらかさ、画質は落としていません。
-- 広告のあとや、通信をつなぎ直したあとも、同じ動画の間は、取得した画像を使い続けます。
+- 弾幕をOFFにして戻したあとや、チャットの読取りを始め直したあとも、同じ動画の間は、取得した画像を使い続けます。
 - Super Chatの本文のメンバー絵文字を、画像で表示します。
 - 本文が長めのSuper Chatが、入るのに表示されないことがある不具合を直しました。
 
@@ -51,7 +51,7 @@ Fork、外部の開発者、保守の協力者を歓迎します。[参加の方
 This version makes LiveFlow lighter and fixes problems. It has no new settings and no new way to show comments.
 
 - The work for the comments and for looking at the page is lighter. The number of comments, the smoothness and the picture quality stay as they were.
-- After an ad or a new connection, the pictures already loaded are used again while the same video goes on.
+- After the comments were turned off and on, or the reads started anew, the pictures already loaded are used again while the same video goes on.
 - Member emoji in the text of a Super Chat are pictures now.
 - Some Super Chats with a longer text were not shown although they would have fitted. They are shown now.
 
