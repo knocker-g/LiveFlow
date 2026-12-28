@@ -97,9 +97,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     const onHidden = () => { if (document.hidden === true) rest(); };
     // The popup of this extension may ask one thing: whether images are held back by failures that go on. One fixed word is the answer.
+    // Chrome does not tell a page the address of a sender that is not a tab, only its extension and origin. An address that is told must be the popup.
+    const POPUP = 'popup/popup.html';
+    const fromPopup = sender => !!sender && sender.id === api.runtime.id && !sender.tab &&
+        (sender.url === undefined ? sender.origin + '/' + POPUP : sender.url) === api.runtime.getURL(POPUP);
     function onAsk(message, sender, answer) {
-        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || message.kind !== 'liveflow-image-state-v1' ||
-            sender?.id !== api.runtime.id || sender.tab || sender.url !== api.runtime.getURL('popup/popup.html')) return;
+        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || message.kind !== 'liveflow-image-state-v1' || !fromPopup(sender)) return;
         answer({ state: live() && permits.failing() ? 'FAILING' : 'OK' });
     }
     arm();
