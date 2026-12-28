@@ -80,9 +80,10 @@ test('the comment starts in the row that was looked for, and the rows for captio
     }
 });
 
-test('a paid comment that waits and is not long takes no rows from the others of a replay', () => {
+const BLUE = { bodyBackgroundColor: 0xFF1E88E5, headerBackgroundColor: 0xFF1565C0 };
+test('a paid comment that waits, is not long and has none of the first colors takes no rows from the others of a replay', () => {
     for (const height of [224, 240, 252, 255]) {
-        const w = page(height), item = { semanticClass: 'SPECIAL', enqueuedAt: w.now() - 5000, footprint: {}, payload: { message: superChat('ありがとう') } };
+        const w = page(height), item = { semanticClass: 'SPECIAL', enqueuedAt: w.now() - 5000, footprint: {}, payload: { message: superChat('ありがとう', { colors: BLUE }) } };
         w.state.phase3Runtime = { queue: { snapshot: () => [item] } };
         w.renderer.getCandidateProof(item, { exclusionRegions: [] }, getDensityVisualPolicy('NORMAL'));
         assert.equal(Math.min(...rowsOf(w, 28)), 0);

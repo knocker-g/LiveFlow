@@ -85,8 +85,14 @@ test('the place that is free first has as many rows as the card needs, and lies 
 });
 
 let next = 0;
-const entryOf = (message, at = 0, more = {}) => ({ id: `q${next += 1}`, semanticClass: message.messageType === 'text' ? 'NORMAL' : 'SPECIAL', enqueuedAt: at, footprint: {}, payload: { message: { ...message, id: `q${next}` } }, ...more });
-const usual = () => entryOf(superChat('fixture', { messageType: 'text' }));
+// The last color, unless another one is given: only the length counts then.
+const PAIRS = [[0xFFE62117, 0xFFD00000], [0xFFE91E63, 0xFFC2185B], [0xFFF57C00, 0xFFE65100], [0xFFFFCA28, 0xFFFFB300], [0xFF1DE9B6, 0xFF00BFA5], [0xFF00E5FF, 0xFF00B8D4], [0xFF1E88E5, 0xFF1565C0]];
+const paint = place => ({ bodyBackgroundColor: PAIRS[place][0], headerBackgroundColor: PAIRS[place][1] });
+const blueChat = (text, more) => superChat(text, { colors: paint(6), ...more });
+const inColor = (place, at, text = 'short') => entryOf(blueChat(text, { colors: typeof place === 'number' ? paint(place) : place }), at);
+const RENDERERS = { superChat: 'liveChatPaidMessageRenderer', superSticker: 'liveChatPaidStickerRenderer', text: 'liveChatTextMessageRenderer' };
+const entryOf = (message, at = 0, more = {}) => ({ id: `q${next += 1}`, rendererType: RENDERERS[message.messageType], semanticClass: message.messageType === 'text' ? 'NORMAL' : 'SPECIAL', enqueuedAt: at, footprint: {}, payload: { message: { ...message, id: `q${next}` } }, ...more });
+const usual = () => entryOf(blueChat('fixture', { messageType: 'text' }));
 const look = (w, entry, exclusionRegions = []) => w.renderer.getCandidateProof(entry, { exclusionRegions }, getDensityVisualPolicy('MAX_READABLE'));
 // The rows that a usual comment, or the one that is given, is offered now.
 const rowsOf = (w, entry = usual(), exclusions) => (look(w, entry, exclusions).candidates ?? []).map(one => Math.round((one.rectangle.y - one.surfaceBounds.top) / 14) / 2);
@@ -97,9 +103,9 @@ function waitingPage(entries, more) {
     for (const entry of entries) look(w, entry);
     return { w, queue };
 }
-const long = (at, more) => entryOf(superChat(textOf('japanese', 60)), at, more);
+const long = (at, more) => entryOf(blueChat(textOf('japanese', 60)), at, more);
 
-test('two rows are kept for a long Super Chat that has waited for a second, for three seconds at most, and then none for six', () => {
+test('two rows are kept for a long Super Chat that has waited for a second, for three seconds at most, and then none for three', () => {
     const { w } = waitingPage([long(1000)]);
     w.after(999); assert.equal(rowsOf(w).length, ALL);
     w.after(1);
@@ -107,14 +113,15 @@ test('two rows are kept for a long Super Chat that has waited for a second, for 
     assert.deepEqual(rowsOf(w).sort((a, b) => a - b), [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7]);
     w.after(2999); assert.equal(rowsOf(w).length, ALL - 3);
     w.after(1); assert.equal(rowsOf(w).length, ALL);
-    w.after(5999); assert.equal(rowsOf(w).length, ALL);
+    w.after(2999); assert.equal(rowsOf(w).length, ALL);
+    w.after(1); assert.equal(rowsOf(w).length, ALL - 3);
 });
 
-test('the rest is six seconds from the end, also when the end is seen late', () => {
+test('the rest is three seconds from the end, also when the end is seen late', () => {
     const first = long(1000), { w, queue } = waitingPage([first]);
     w.after(1000); assert.equal(rowsOf(w).length, ALL - 3);
-    // Nothing looks for ten seconds, as during a pause. Three of them were kept rows and six the rest.
-    w.after(10000); queue.splice(0, 1, long(w.now() - 1000)); look(w, queue[0]);
+    // Nothing looks for seven seconds, as during a pause. Three of them were kept rows and three the rest.
+    w.after(7000); queue.splice(0, 1, long(w.now() - 1000)); look(w, queue[0]);
     assert.equal(rowsOf(w).length, ALL - 3);
 });
 
@@ -123,7 +130,7 @@ test('the rows are free again at once when the comment has started or is gone', 
     w.after(1000); assert.equal(rowsOf(w).length, ALL - 3);
     queue.length = 0; assert.equal(rowsOf(w).length, ALL);
     queue.push(long(w.now() - 2000)); look(w, queue[0]);
-    w.after(5999); assert.equal(rowsOf(w).length, ALL);
+    w.after(2999); assert.equal(rowsOf(w).length, ALL);
     w.after(1); queue[0] = long(w.now() - 2000); look(w, queue[0]); assert.equal(rowsOf(w).length, ALL - 3);
 });
 
@@ -133,20 +140,58 @@ test('the second counts from the moment the comment may start', () => {
     w.after(1); assert.equal(rowsOf(w).length, ALL - 3);
 });
 
-test('no rows are kept for a short card, a sticker, a usual comment, one that is nearly too old, and in no other mode or size', () => {
-    const others = [entryOf(superChat('short')), entryOf(superChat(textOf('japanese', 60), { messageType: 'text' })),
+test('no rows are kept for a short card of another color, a sticker, a usual comment, one that is nearly too old, in an unknown mode and with too few rows', () => {
+    const others = [entryOf(blueChat('short')), entryOf(blueChat(textOf('japanese', 60), { messageType: 'text' })),
         entryOf(superChat('', { messageType: 'superSticker', messageRuns: [], sticker: { alt: textOf('japanese', 60) } }))];
     for (const entry of others) { const { w } = waitingPage([entry]); w.after(3000); assert.equal(rowsOf(w).length, ALL); }
     const old = waitingPage([long(1000)]); old.w.after(7700); assert.equal(rowsOf(old.w).length, ALL);
-    for (const more of [{ mode: 'unknown', height: 385 }, { width: 1280, height: 720 }, { height: 216 }, { settings: { fontSizeMode: 'manual', fontScalePercent: 70 } }]) {
+    for (const more of [{ mode: 'unknown', height: 385 }, { height: 195 }, { settings: { fontSizeMode: 'manual', fontScalePercent: 70 } }]) {
         const { w } = waitingPage([long(1000)], more), before = rowsOf(w).length; w.after(3000); assert.equal(rowsOf(w).length, before, JSON.stringify(more));
     }
     // The width counts and not the number of letters: 1.5 times the picture is the limit.
-    for (const [count, kept] of [[19, false], [22, true]]) { const { w } = waitingPage([entryOf(superChat(textOf('japanese', count)), 1000)]); w.after(1000); assert.equal(rowsOf(w).length, kept ? ALL - 3 : ALL, String(count)); }
+    for (const [count, kept] of [[19, false], [22, true]]) { const { w } = waitingPage([entryOf(blueChat(textOf('japanese', count)), 1000)]); w.after(1000); assert.equal(rowsOf(w).length, kept ? ALL - 3 : ALL, String(count)); }
+});
+
+test('red, pink and orange have rows kept whatever their length, the other colors and one that is not known only when they are long', () => {
+    // Seen by a later paid comment, which may not start in the kept rows, in every mode.
+    for (const mode of ['live', 'replay']) for (const [width, height, letters] of [[480, 270, 60], [1280, 720, 75]]) {
+        const kept = entry => { const { w } = waitingPage([entry], { mode, width, height }), later = inColor(6, 1500), first = () => Math.min(...rowsOf(w, later)); w.after(999); assert.equal(first(), 0); w.after(1); return first() > 0; };
+        PAIRS.forEach((_, place) => assert.equal(kept(inColor(place, 1000)), place < 3, mode + width + place));
+        for (const odd of [{}, { bodyBackgroundColor: PAIRS[0][0], headerBackgroundColor: PAIRS[6][1] }, { bodyBackgroundColor: PAIRS[0][0] + 1, headerBackgroundColor: PAIRS[0][1] }, { bodyBackgroundColor: String(PAIRS[0][0]), headerBackgroundColor: PAIRS[0][1] }]) {
+            assert.equal(kept(inColor(odd, 1000)), false); assert.equal(kept(inColor(odd, 1000, textOf('japanese', letters))), true);
+        }
+        assert.equal(kept(entryOf(superChat('', { messageType: 'superSticker', messageRuns: [], sticker: { alt: 'label' } }), 1000)), false);
+        assert.equal(kept(entryOf(superChat('short', { messageType: 'text' }), 1000)), false);
+    }
+});
+
+test('of several, the first color has the rows, then the oldest, and one that is not known is the last', () => {
+    for (const mode of ['live', 'replay']) {
+        const owner = list => { const { w } = waitingPage(list, { mode, width: 1280, height: 720 }); w.after(1500); rowsOf(w); return list.filter(entry => rowsOf(w, entry).includes(0)); };
+        const text = textOf('japanese', 75), blue = inColor(6, 1000, text), orange = inColor(2, 1100), red = inColor(0, 1200), late = inColor(0, 1300), odd = inColor({}, 1000, text);
+        // Who came before the one that has the rows may start there too, who came later may not.
+        assert.deepEqual(owner([blue, orange, red, late]), [blue, orange, red]);
+        assert.deepEqual(owner([orange, inColor(2, 1150), late]).length, 3); assert.deepEqual(owner([inColor(2, 1100), inColor(2, 1150)]).length, 1);
+        assert.deepEqual(owner([odd, inColor(6, 1100, text)]).length, 2);
+    }
+});
+
+test('one row at least is left to the others, or none is kept', () => {
+    const free = (more, exclusions) => { const { w } = waitingPage([long(1000, {}, 300)], more); w.after(1500); return rowsOf(w, usual(), exclusions?.(w)); };
+    for (let height = 196; height <= 720; height += 4) for (const mode of ['live', 'replay']) for (const captions of [false, true]) {
+        const { w } = waitingPage([long(1000)], { mode, height, width: 411.43 }); w.captions.on = captions; w.after(1500);
+        assert.ok(rowsOf(w).some(row => Number.isInteger(row)), [mode, height, captions].join());
+    }
+    // Three rows are open: two for the card and one for the others. With two open ones nothing is kept.
+    const area = rows => w => { const { surfaceBounds } = look(w, usual()).candidates[0]; return [{ x: surfaceBounds.left, y: surfaceBounds.top, width: surfaceBounds.width, height: (8 - rows) * 28 }]; };
+    assert.deepEqual(free({}, area(3)).filter(Number.isInteger), [7]); assert.deepEqual(free({}, area(2)).filter(Number.isInteger).sort(), [6, 7]);
+    // Captions that come later take rows from the card and not from the others.
+    const { w } = waitingPage([long(1000)]), four = area(4)(w); w.after(1500); assert.deepEqual(rowsOf(w, usual(), four).filter(Number.isInteger).sort(), [6, 7]);
+    w.captions.on = true; assert.deepEqual(rowsOf(w, usual(), four).filter(Number.isInteger).sort(), [4, 5]);
 });
 
 test('the comment itself and a paid one from before may start in the kept rows, a later one may not', () => {
-    const before = entryOf(superChat('before'), 900), first = long(1000), after = entryOf(superChat('after'), 1100), { w } = waitingPage([before, first, after]);
+    const before = entryOf(blueChat('before'), 900), first = long(1000), after = entryOf(blueChat('after'), 1100), { w } = waitingPage([before, first, after]);
     w.after(1000); assert.equal(rowsOf(w).length, ALL - 3);
     assert.ok(rowsOf(w, first).includes(0)); assert.ok(rowsOf(w, before).includes(0));
     assert.equal(Math.min(...rowsOf(w, after)), 2);
@@ -177,5 +222,6 @@ test('a surface that is placed anew, and the end of the drawing, forget the kept
 });
 
 test('the limits are the ones that were agreed', () => {
-    assert.deepEqual({ ...LONG_CARD_ROOM }, { widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 6000, leastLanes: 8, surestMs: 2550, lastMs: 7600 });
+    assert.deepEqual({ ...LONG_CARD_ROOM }, { widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
+        leftLanes: 1, firstColors: 3, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 });

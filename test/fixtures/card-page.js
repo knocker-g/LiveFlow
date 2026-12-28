@@ -88,7 +88,8 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
         subtitleGeometryAdapter: { markDirty() {}, refresh: () => ({ geometry: { state: 'KNOWN_EMPTY' }, revision: 1 }) } };
     const document = { createElement: tag => new Node(tag), createTextNode: text => Object.assign(new Node('#text'), { textContent: text }) };
     const window = { getComputedStyle: node => node === player ? { width: `${width}px`, height: `${height}px` } : { fontSize: `${node.fontSize}px`, display: 'block', visibility: 'visible', opacity: '1' },
-        LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density };
+        LiveFlowPhase5Tuning: tuning, LiveFlowSchedulerFoundations: schedulerFoundations, LiveFlowNormalOverlapPolicy: overlap, LiveFlowOpportunityAwareDensity: density,
+        LiveFlowPendingSelection: require('../../src/pending-selection.js') };
     const renderer = createRenderer({ state, document, window,
         performance: { now: () => now }, overlayCore, schedulerFoundations, geometryCore, phase5Tuning: tuning.CURRENT, PHASE3_UNTUNED_RUNTIME: { subtitleMargin: 8 },
         isEffectiveDisplayActive: () => true, getCurrentMainMedia: () => ({ player, video }), ensureSubtitleGeometryObservers() {}, disconnectSubtitleGeometryObservers() {},

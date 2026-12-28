@@ -873,9 +873,9 @@
             return (name, read) => { if (!known.has(name)) known.set(name, read()); return known.get(name); };
         }
 
-        // The rows that are kept free for one long Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
+        // The rows that are kept free for one Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
         // Super Chat itself starts by the same rules as ever. Never more than one, and never without a comment that waits.
-        let room = null, roomRestsUntil = 0;
+        let room = null, roomRestsUntil = 0, roomSurface = '';
         let streamRoom = null, streamRestsUntil = 0, streamSince = null, streamLast = 0;
         let paidRoom = null, paidRestsUntil = 0, lastPaidAt = null;
         function forgetRooms() {
@@ -932,24 +932,33 @@
             }
             return paidRoom;
         }
+        // The first color first, then the oldest one. A color that is not known comes last.
+        const colorPlace = item => { const at = window.LiveFlowPendingSelection?.paidColorPlace?.(item) ?? -1; return at < 0 ? Infinity : at; };
+        const byColor = items => items.sort((a, b) => colorPlace(a) === colorPlace(b) ? a.enqueuedAt - b.enqueuedAt : colorPlace(a) - colorPlace(b));
         function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
-            const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM;
-            if (state.currentChatMode !== 'replay' || !hasOneRowCards(settings) || laneCount < rule.leastLanes) { room = null; roomRestsUntil = 0; return null; }
-            const items = state.phase3Runtime?.queue.snapshot() ?? [];
+            const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM, live = state.currentChatMode === 'live';
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < (hasOneRowCards(settings) ? rule.leastOneRowLanes : rule.leastLanes)) { room = null; roomRestsUntil = 0; return null; }
+            const items = state.phase3Runtime?.queue?.snapshot() ?? [], size = `${surface.width} ${surface.height}`;
+            // Another size of the picture has other rows.
+            if (size !== roomSurface) { room = null; roomRestsUntil = 0; roomSurface = size; }
+            // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
+            const topRows = live && laneCount >= 8 ? [{ y: surface.top, height: 3 * lanePitch }] : [];
+            const leavesRows = one => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch, exclusions: [...exclusions, ...topRows, one] }) >= rule.leftLanes;
             if (room) {
                 const over = now - room.at >= rule.longestMs;
                 if (over || !items.includes(room.item)) { roomRestsUntil = Math.min(now, room.at + rule.longestMs) + rule.restMs; room = null; }
-                else if (isShut(room, exclusions)) room = null;
+                else if (isShut(room, exclusions) || !leavesRows(room)) room = null;
             }
-            if (!room && now >= roomRestsUntil) for (const item of items) {
+            if (!room && now >= roomRestsUntil) for (const item of byColor(items.filter(one => one.semanticClass === 'SPECIAL'))) {
                 // From the moment it may start, not from the one it is known.
                 const waited = now - Math.max(item.enqueuedAt, item.releaseAt ?? item.enqueuedAt);
-                if (item.semanticClass !== 'SPECIAL' || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
+                if (item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
                 const { size } = waiting.get(item) ?? {};
-                if (!(size?.width >= rule.widthRatio * surface.width)) continue;
+                if (!size || !(size.width >= rule.widthRatio * surface.width || colorPlace(item) < rule.firstColors)) continue;
                 const place = soonestFor(item, { surface, lanePitch, active, exclusions, video });
                 // Not begun when it would most likely be over, or the comment too old, before the rows are free.
-                if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > rule.lastMs) continue;
+                if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
+                if (!leavesRows(place)) continue;
                 room = { item, at: now, y: place.y, height: place.height };
                 break;
             }

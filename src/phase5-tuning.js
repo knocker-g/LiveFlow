@@ -58,9 +58,11 @@
         return before === 'KEPT' && seen >= 216 && seen < 264 ? 'KEPT' : 'SMALL';
     }
 
-    // The rows that a long Super Chat may have kept free for it in a replay on a small picture. It is long from this part of the picture on.
-    // It has waited for a second then. Nothing is kept for longer than three seconds, and after that nothing is kept for six.
-    const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 6000, leastLanes: 8, surestMs: 2550, lastMs: 7600 });
+    // The rows that one Super Chat may have kept free for it: a long one, from this part of the picture on, or one of the first colors.
+    // It has waited for a second then. Nothing is kept for longer than three seconds, and after that nothing is kept for three.
+    // `leftLanes` rows that others may use are left in any case. A picture with cards of one row may have one row less.
+    const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
+        leftLanes: 1, firstColors: 3, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
 
     // The rows for one comment of the streamer or a moderator that has found no place for so long although it may start. Another such room may
     // follow at once when the comment has started, for so long in all (`most`); then, and after one that was of no use, nothing is kept for a while.

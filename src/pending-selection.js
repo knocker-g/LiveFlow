@@ -327,6 +327,7 @@
         clonePendingOwner,
         samePendingOwner,
         classifySemanticClass,
+        paidColorPlace,
         createPendingItem,
         createSpecialPreferencePolicy,
         createFifoPolicy,
