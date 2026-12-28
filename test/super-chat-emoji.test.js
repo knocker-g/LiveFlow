@@ -107,7 +107,7 @@ for (const mode of ['live', 'replay']) for (const [width, height] of [[480, 270]
         assert.equal(run.place.rectangle.height, run.node.own.height);
         if (look !== 'CARD') continue;
         const header = run.node.querySelector('.liveflow-danmaku-special-header').content;
-        near(run.node.own.width, mode === 'replay' && height < 432 ? 16 + header + 8 + text : Math.max(16 + text, header + 16, 180));
+        near(run.node.own.width, height < 432 ? 16 + header + 8 + text : Math.max(16 + text, header + 16, 180));
         assert.equal(run.place.specialFit.maximumSpeed, superChatMaximumSpeed(text, size));
         assert.ok(speedOf(run) <= superChatMaximumSpeed(text, size) + 1e-9);
         assert.equal(run.to, -run.node.own.width);

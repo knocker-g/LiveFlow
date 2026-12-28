@@ -24,8 +24,8 @@ for (const mode of ['live', 'replay']) for (const [width, height] of SURFACES) t
         assert.equal(words.text, text, name); assert.equal(words.fontSize, size, name);
         // The box that was looked for a place is the box that is drawn.
         assert.equal(run.place.rectangle.width, card.width); assert.equal(run.place.rectangle.height, card.height);
-        // A replay on a small picture shows who, how much and the text in one row, as long as that is not wider than the limit.
-        const beside = widthOf(text, size) + 16 + (mode === 'replay' && height < 432 ? run.node.querySelector('.liveflow-danmaku-special-header').content + 8 : 0);
+        // A small picture shows who, how much and the text in one row, as long as that is not wider than the limit.
+        const beside = widthOf(text, size) + 16 + (height < 432 ? run.node.querySelector('.liveflow-danmaku-special-header').content + 8 : 0);
         near(card.width, beside > LIMIT ? widthOf(text, size) + 16 : beside); assert.equal(run.node.style.maxWidth, 'none'); if (card.width > width) long++;
         assert.equal(run.from, width); assert.equal(run.to, -card.width);
         const limit = fastest(widthOf(text, size) / size); assert.ok(speedOf(run) <= limit + 1e-9, name); if (card.width > 2 * width) near(speedOf(run), limit, 0.1);
@@ -79,7 +79,7 @@ test('300 letters are read as one text, 301 stay outside as before', () => {
     const family = '👩‍👩‍👧';
     for (const [width, height] of SURFACES) {
         const run = cardPage({ width, height }).launch(superChat(textOf('latin', 300)));
-        assert.equal(run.node.querySelector('.liveflow-danmaku-message').text, textOf('latin', 300)); near(run.node.own.width, 300 * 0.56 * sizeOf(height) + 16); near(speedOf(run), 480, 0.1);
+        assert.equal(run.node.querySelector('.liveflow-danmaku-message').text, textOf('latin', 300)); near(run.node.own.width, 300 * 0.56 * sizeOf(height) + 16 + (height < 432 ? run.node.querySelector('.liveflow-danmaku-special-header').content + 8 : 0)); near(speedOf(run), 480, 0.1);
         assert.equal(cardPage({ width, height }).launch(superChat(textOf('latin', 301))).refused, 'CANDIDATE_GEOMETRY_INVALID');
         // One picture of several signs is one letter: 149 of them are 5716 wide.
         assert.equal(cardPage({ width, height }).launch(superChat(family.repeat(149))).place.specialFit.result, 'WIDE');
@@ -188,7 +188,7 @@ test('the long card keeps away from the rows of the subtitles', () => {
     for (const [width, height] of SURFACES) {
         const f = cardPage({ width, height }), row = rowOf(height), lines = Math.floor(height / row);
         f.captions.on = true;
-        for (let i = 0; i < 12; i++) { const run = f.launch(superChat(textOf('japanese', 200), { id: 's' + i }), 'MAX_READABLE'); if (!run.refused) assert.ok(run.node.own.top + 68 <= (lines - 2) * row); f.after(1500); }
+        for (let i = 0; i < 12; i++) { const run = f.launch(superChat(textOf('japanese', 200), { id: 's' + i }), 'MAX_READABLE'); if (!run.refused) assert.ok(run.node.own.top + run.node.own.height <= (lines - 2) * row); f.after(1500); }
         assert.ok(f.animations.length > 0);
     }
 });

@@ -23,9 +23,20 @@ test('a Super Chat stands in one row of a small replay, with the letters it alwa
     }
 });
 
+test('it does so on a small live picture too, with the letters and the speed that it has there', () => {
+    // From 224 to 256 a live picture keeps the usual letters and rows.
+    for (const [height, size] of [[216, 25], [224, 28], [240, 28], [255, 28], [270, 25], [385, 25]]) {
+        const text = textOf('japanese', 40), run = page({ mode: 'live', height }).launch(superChat(text));
+        assert.equal(oneRow(run), true, String(height)); assert.equal(run.node.own.height, size === 25 ? 38 : 42);
+        assert.ok(Math.abs(run.node.own.width - (16 + headerOf(run) + 8 + widthOf(text, size))) < 0.05);
+        assert.equal(run.node.querySelector('.liveflow-danmaku-message').fontSize, size); assert.equal(run.place.specialFit.maximumSpeed, 340);
+    }
+    for (const height of [464, 720]) assert.equal(oneRow(page({ mode: 'live', height }).launch(superChat(textOf('japanese', 40)))), false);
+});
+
 test('everywhere else a card keeps its rows', () => {
     const text = superChat(textOf('japanese', 40));
-    for (const more of [{ mode: 'live' }, { mode: 'live', height: 385 }, { mode: 'unknown' }, { mode: 'unknown', height: 385 }, { width: 1280, height: 720 }, { settings: { fontSizeMode: 'manual', fontScalePercent: 100 } }]) {
+    for (const more of [{ mode: 'unknown' }, { mode: 'unknown', height: 385 }, { width: 1280, height: 720 }, { mode: 'live', width: 1280, height: 720 }, { mode: 'live', settings: { fontSizeMode: 'manual', fontScalePercent: 100 } }, { settings: { fontSizeMode: 'manual', fontScalePercent: 100 } }]) {
         const run = page(more).launch(text); assert.equal(oneRow(run), false, JSON.stringify(more)); assert.equal(run.node.own.height, 68);
     }
     const sticker = page().launch(superChat('', { messageType: 'superSticker', messageRuns: [], sticker: { alt: 'label' } }));

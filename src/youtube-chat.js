@@ -481,8 +481,9 @@
         let surfaceSize = 'USUAL';
         // One source for the candidate and for the launch. A size chosen by hand is what the user chose, on every surface.
         const metricsOf = settings => surfaceSize === 'SMALL' && settings?.fontSizeMode !== 'manual' ? window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS : phase5Tuning;
-        // A replay on a small picture, with letters that the program chose. A mode that is not known is none.
-        const hasOneRowCards = settings => state.currentChatMode === 'replay' && metricsOf(settings) === window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS;
+        // A small picture, with letters that the program chose. In a live chat the size at which the usual rows are kept counts too. A mode that is not known is none.
+        const hasOneRowCards = settings => settings?.fontSizeMode !== 'manual' &&
+            (state.currentChatMode === 'replay' ? surfaceSize === 'SMALL' : state.currentChatMode === 'live' && surfaceSize !== 'USUAL');
 
         // The player as the boxes around it show it now, measured with the ruler that lies in the overlay itself.
         function readPlayerSpace(player) {
