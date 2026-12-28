@@ -29,7 +29,8 @@
             // A custom author badge thumbnail is the membership discriminator, not its URL or tooltip.
             else if (badge.icon === undefined && normalizeThumbnailImage(badge.customThumbnail)) roles.add('member');
         }
-        // The existing single-role schema cannot express conflicting role evidence safely.
+        // The streamer and a moderator may be members too. Any other conflict stays without a role. This is for what is shown, never for a right.
+        if (roles.size === 2) roles.delete('member');
         return roles.size === 1 ? roles.values().next().value : 'guest';
     }
 
