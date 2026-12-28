@@ -301,7 +301,7 @@ test('special card color alpha is bounded and invalid colors fail closed', () =>
 
 test('rich text uses sharp strokes and special cards keep opaque white flexible headers', () => {
     assert.doesNotMatch(runtimeSource, /text-shadow\s*:/);
-    assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="guest"\][^}]*-webkit-text-stroke:\s*1\.4px #101010;[^}]*paint-order:\s*stroke fill/);
+    assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="guest"\][^}]*-webkit-text-stroke:\s*2\.4px #101010;[^}]*paint-order:\s*stroke fill/);
     assert.match(runtimeSource, /liveflow-danmaku\.liveflow-danmaku-special[^}]*-webkit-text-stroke:\s*\.8px rgba\(0,0,0,\.85\);[^}]*paint-order:\s*stroke fill/);
     assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="member"\][^}]*-webkit-text-stroke:\s*1\.1px #0b2011/);
     assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="moderator"\][^}]*-webkit-text-stroke:\s*1\.1px #0e2338/);

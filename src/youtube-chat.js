@@ -692,7 +692,8 @@
                 node.style.color = '#FFFFFF';
             } else if (special || settingsSnapshot.roleColorsEnabled === false) {
                 node.style.color = '#FFFFFF';
-                node.style.webkitTextStroke = '1.4px #101010';
+                // The outline of an ordinary comment is the wider one, as in the style sheet.
+                node.style.webkitTextStroke = !special && normalized.authorRole === 'guest' ? '2.4px #101010' : '1.4px #101010';
                 node.style.paintOrder = 'stroke fill';
             }
 
@@ -2051,7 +2052,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             .liveflow-danmaku-special .liveflow-danmaku-author { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; color: #fff; }
             .liveflow-danmaku-amount { flex: 0 0 auto; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.25); color: #fff; font-weight: 700; }
             .liveflow-danmaku-sticker { flex: 0 0 32px; width: 32px; height: 32px; object-fit: contain; }
-            .liveflow-danmaku[data-author-role="guest"] { color: #fff; -webkit-text-stroke: 1.4px #101010; paint-order: stroke fill; }
+            .liveflow-danmaku[data-author-role="guest"] { color: #fff; -webkit-text-stroke: 2.4px #101010; paint-order: stroke fill; }
             .liveflow-danmaku[data-author-role="member"] { color: #66e08a; -webkit-text-stroke: 1.1px #0b2011; paint-order: stroke fill; }
             .liveflow-danmaku[data-author-role="moderator"] { color: #70b7ff; -webkit-text-stroke: 1.1px #0e2338; paint-order: stroke fill; }
             .liveflow-danmaku[data-author-role="owner"] { color: #ffd75e; -webkit-text-stroke: 1.1px #302709; paint-order: stroke fill; }

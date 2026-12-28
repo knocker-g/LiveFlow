@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const overlayCore = require('../src/overlay-core.js');
 const { ChatMessage } = require('../src/chat-read-core.js');
+const { cardPage, superChat } = require('./fixtures/card-page.js');
 const source = fs.readFileSync(require.resolve('../src/youtube-chat.js'), 'utf8');
 
 function node() {
@@ -26,6 +27,20 @@ test('selected Typography A strengthens outlines and preserves normalized role f
         assert.match(rule, /paint-order: stroke fill;/, 'role fill must cover inward stroke at glyph junctions');
         assert.doesNotMatch(rule, /font|width|height|animation|position|lane/);
     }
-    assert.match(source, /data-author-role="guest"\] \{ color: #fff; -webkit-text-stroke: 1\.4px #101010; paint-order: stroke fill/);
+    assert.match(source, /data-author-role="guest"\] \{ color: #fff; -webkit-text-stroke: 2\.4px #101010; paint-order: stroke fill/);
 });
 
+
+test('with the role colors off only an ordinary comment has the wider outline', () => {
+    const text = role => ({ id: 'x-' + role, messageType: 'text', message: 'fixture', authorRole: role, authorName: '', messageRuns: [{ type: 'text', text: 'fixture' }] });
+    const outline = (message, settings) => { const run = cardPage({ settings }).launch(message); assert.equal(run.refused, undefined); return run.node.style.webkitTextStroke; };
+    assert.equal(outline(text('guest'), { roleColorsEnabled: false }), '2.4px #101010');
+    for (const role of ['member', 'moderator', 'owner']) assert.equal(outline(text(role), { roleColorsEnabled: false }), '1.4px #101010', role);
+    // With the colors the style sheet alone decides.
+    for (const role of ['guest', 'member', 'moderator', 'owner']) assert.equal(outline(text(role), { roleColorsEnabled: true }), undefined, role);
+    // A Super Chat keeps its own outline, as a card and without one.
+    for (const roleColorsEnabled of [true, false]) {
+        assert.equal(outline(superChat('fixture'), { roleColorsEnabled, specialPresentationMode: 'NORMAL_APPEARANCE' }), '1.4px #101010');
+        assert.equal(outline(superChat('fixture'), { roleColorsEnabled }), undefined);
+    }
+});
