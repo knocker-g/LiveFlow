@@ -113,7 +113,7 @@ On Android, turn on "Desktop site" in the browser and open `www.youtube.com`. It
 | `scripting` | Reads the first position of the chat from the page, for each video, and finds out whether a page that disappeared in the middle of a read is really gone |
 | Access to `www.youtube.com` and `youtube.com` | Runs on the pages of YouTube and reads the chat |
 
-`scripting` and the access to YouTube are new since 0.1.0. The browser may ask you to confirm them when it updates.
+They are the same as in 0.9.0. When you update from 0.1.0, `scripting` and the access to YouTube are new, and the browser may ask you to confirm them.
 
 ## Privacy
 

@@ -74,7 +74,7 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 4. 製品フォルダーの中身をそのままZIPにします。
 5. 公開候補は、注釈付きのタグ `v<版>-rc.<番号>` で固定します。固定したあとに製品を変えたら、次の番号を使います。タグと成果物は上書きしません。
 6. 固定したものを実際のブラウザで確かめてから、公開に進みます。
-7. 公開は、GitHubのReleasesだけで行います。ストアへの提出は、v2.0以降に改めて判断します。
+7. 公開は、GitHubのReleasesだけで行います。ストアへの提出は、v2.1以降に改めて判断します。
 
 ### 配布を止めるとき
 
@@ -179,7 +179,7 @@ The public tests use made-up pages and answers only. The real YouTube and real b
 4. Make the ZIP from the product folder as it is.
 5. Freeze a candidate with an annotated tag `v<version>-rc.<number>`. When the product changes afterwards, take the next number. A tag and its files are never replaced.
 6. Check the frozen files in a real browser. Then comes the publication.
-7. Publish through GitHub Releases only. Whether to go to a store is decided anew from v2.0 on.
+7. Publish through GitHub Releases only. Whether to go to a store is decided anew from v2.1 on.
 
 ### When the distribution stops
 
