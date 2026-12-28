@@ -62,6 +62,13 @@
     // It has waited for a second then. Nothing is kept for longer than three seconds, and after that nothing is kept for six.
     const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 6000, leastLanes: 8, surestMs: 2550, lastMs: 7600 });
 
+    // The rows for one comment of the streamer or a moderator that has found no place for so long although it may start. Another such room may
+    // follow at once when the comment has started, for so long in all (`most`); then, and after one that was of no use, nothing is kept for a while.
+    const STREAM_ROOM = Object.freeze({ afterMs: 600, longestMs: 3000, restMs: 3000, leastLanes: 4, most: 6000, pauseMs: 2000 });
+
+    // The turn of a paid comment: only when none has started for so long although one waits, and when so many rows are left for the others.
+    const PAID_TURN_ROOM = Object.freeze({ emptyMs: 15000, afterMs: 2000, longestMs: 4000, restMs: 4000, leftLanes: 2 });
+
     // Where a card could start first if nothing else came: the row that its top is on, and the time until every running comment there is
     // out of its way. It takes as many rows as it is high. Null without a place that is outside of every exclusion.
     function soonestRoom(card, surface, lanePitch, active, exclusions) {
@@ -179,7 +186,7 @@
                 COLLISION_BLOCKED: high.collisionBlockedCount, NO_SAFE_LANE: high.noSafeLaneCount, OTHER: 0 }) });
     }
 
-    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, LONG_CARD_ROOM, soonestRoom, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
+    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, LONG_CARD_ROOM, STREAM_ROOM, PAID_TURN_ROOM, soonestRoom, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.LiveFlowPhase5Tuning = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -346,7 +346,7 @@
             if (proofDelivering) latchFault('PROOF_REENTRANT');
             try {
                 state.rendererGeneration += 1;
-                forgetRoom();
+                forgetRooms();
                 state.activeDanmaku.forEach(({ animation, node }, token) => {
                     const value = state.activeDanmaku.get(token);
                     if (!entryOwned(value)) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); return; }
@@ -411,7 +411,7 @@
                 return Object.freeze({ status: 'NOT_APPLIED_UNKNOWN' });
             return withPresentationCleanup(productLease, () => cleanupTransaction(() => {
                 state.rendererGeneration += 1;
-                forgetRoom();
+                forgetRooms();
                 state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
                 state.activeDanmaku.forEach(({ animation, node }, token) => {
                     const value = state.activeDanmaku.get(token), product = originalProductAttempt(token, value);
@@ -548,7 +548,7 @@
             cleanupTransaction(() => {
                 const before = state.rendererGeneration, video = getCurrentMainMedia()?.video;
                 state.rendererGeneration += 1;
-                forgetRoom();
+                forgetRooms();
                 state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
                 for (const [token, value] of [...state.activeDanmaku]) {
                     const product = originalProductAttempt(token, value);
@@ -871,15 +871,70 @@
         // The rows that are kept free for one long Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
         // Super Chat itself starts by the same rules as ever. Never more than one, and never without a comment that waits.
         let room = null, roomRestsUntil = 0;
-        function forgetRoom() { room = null; roomRestsUntil = 0; }
+        let streamRoom = null, streamRestsUntil = 0, streamSince = null, streamLast = 0;
+        let paidRoom = null, paidRestsUntil = 0, lastPaidAt = null;
+        function forgetRooms() {
+            room = streamRoom = paidRoom = null; roomRestsUntil = streamRestsUntil = paidRestsUntil = streamLast = 0; streamSince = lastPaidAt = null;
+        }
+        const streamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
+        // From the size that a look at the comment has left. Null for one that was not looked at yet.
+        function soonestFor(item, { surface, lanePitch, active, exclusions, video }) {
+            const { size } = waiting.get(item) ?? {};
+            if (!size) return null;
+            const velocity = speedOf(size.width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, size.width), video, size.specialFit);
+            return velocity > 0 ? window.LiveFlowPhase5Tuning.soonestRoom({ ...size, velocity }, surface, lanePitch, active, exclusions) : null;
+        }
+        const isShut = (one, exclusions) => exclusions.some(area => one.y < area.y + area.height && area.y < one.y + one.height);
+        // The same for one comment of the streamer or a moderator, in every mode and size.
+        function streamRoomOnSurface(place) {
+            const rule = window.LiveFlowPhase5Tuning.STREAM_ROOM, { now, laneCount, exclusions } = place, items = state.phase3Runtime?.queue?.snapshot() ?? [];
+            if (laneCount < rule.leastLanes) { streamRoom = null; return null; }
+            const waits = streamRoom && items.includes(streamRoom.item);
+            if (streamRoom && (!waits || now - streamRoom.at >= rule.longestMs || isShut(streamRoom, exclusions))) {
+                streamRestsUntil = waits ? now + rule.restMs : now - streamSince >= rule.most ? now + rule.pauseMs : now;
+                if (streamRestsUntil > now) streamSince = null;
+                streamRoom = null;
+            }
+            if (!streamRoom && now >= streamRestsUntil) for (const item of items) {
+                if (!streamSide(item) || now - Math.max(item.enqueuedAt, item.releaseAt ?? 0) < rule.afterMs) continue;
+                const soonest = soonestFor(item, place);
+                if (!soonest || soonest.waitMs > rule.longestMs) continue;
+                streamRoom = { item, at: now, y: soonest.y, height: soonest.height };
+                // Rooms that follow each other closely are one time.
+                if (streamSince === null || now - streamLast > 1500) streamSince = now;
+                break;
+            }
+            if (streamRoom) streamLast = now;
+            return streamRoom;
+        }
+        // And for a paid comment that the others would keep out for too long.
+        function paidRoomOnSurface(place) {
+            const rule = window.LiveFlowPhase5Tuning.PAID_TURN_ROOM, { now, surface, laneCount, lanePitch, exclusions } = place, items = state.phase3Runtime?.queue?.snapshot() ?? [];
+            lastPaidAt ??= now;
+            if (paidRoom && (now - paidRoom.at >= rule.longestMs || !items.includes(paidRoom.item) || isShut(paidRoom, exclusions))) {
+                paidRoom = null; paidRestsUntil = now + rule.restMs;
+            }
+            if (!paidRoom && now >= paidRestsUntil && now - lastPaidAt >= rule.emptyMs) for (const item of items) {
+                if (item.semanticClass !== 'SPECIAL' || now - item.enqueuedAt < rule.afterMs) continue;
+                const soonest = soonestFor(item, place);
+                if (!soonest || soonest.waitMs > rule.longestMs) continue;
+                const usable = overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch, rowHeight: lanePitch, exclusions });
+                if (usable < Math.ceil(soonest.height / lanePitch) + rule.leftLanes) continue;
+                const oldest = state.currentChatMode === 'live' ? overlayCore.DANMAKU_LIVE_MAX_WAIT_MS : overlayCore.DANMAKU_TARGET_DURATION_MS;
+                if (now - item.enqueuedAt + soonest.waitMs > oldest - 300) continue;
+                paidRoom = { item, at: now, y: soonest.y, height: soonest.height };
+                break;
+            }
+            return paidRoom;
+        }
         function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
-            const { LONG_CARD_ROOM: rule, soonestRoom } = window.LiveFlowPhase5Tuning;
-            if (!isSmallReplay(settings) || laneCount < rule.leastLanes) { forgetRoom(); return null; }
+            const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM;
+            if (!isSmallReplay(settings) || laneCount < rule.leastLanes) { room = null; roomRestsUntil = 0; return null; }
             const items = state.phase3Runtime?.queue.snapshot() ?? [];
             if (room) {
-                const over = now - room.at >= rule.longestMs, shut = one => room.y < one.y + one.height && one.y < room.y + room.height;
+                const over = now - room.at >= rule.longestMs;
                 if (over || !items.includes(room.item)) { roomRestsUntil = Math.min(now, room.at + rule.longestMs) + rule.restMs; room = null; }
-                else if (exclusions.some(shut)) room = null;
+                else if (isShut(room, exclusions)) room = null;
             }
             if (!room && now >= roomRestsUntil) for (const item of items) {
                 // From the moment it may start, not from the one it is known.
@@ -887,8 +942,7 @@
                 if (item.semanticClass !== 'SPECIAL' || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
                 const { size } = waiting.get(item) ?? {};
                 if (!(size?.width >= rule.widthRatio * surface.width)) continue;
-                const velocity = speedOf(size.width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, size.width), video, size.specialFit);
-                const place = velocity > 0 ? soonestRoom({ ...size, velocity }, surface, lanePitch, active, exclusions) : null;
+                const place = soonestFor(item, { surface, lanePitch, active, exclusions, video });
                 // Not begun when it would most likely be over, or the comment too old, before the rows are free.
                 if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > rule.lastMs) continue;
                 room = { item, at: now, y: place.y, height: place.height };
@@ -979,13 +1033,16 @@
             // The Renderer has lanes 0 to laneCount - 1. A lane below them would be refused after the selection.
             const inside = candidate => candidate.lane + candidate.laneSpan <= laneCount;
             if (!generated.candidates.some(inside)) return { blockedReason: 'NO_USABLE_LANE' };
-            // A paid comment is taller and never placed between lanes. While one has waited for a second, the top rows are left to it.
-            const paidRows = live && !special && laneCount >= 8 && state.phase3Runtime?.queue.snapshot().some(item =>
+            // A paid comment is taller and never placed between lanes. While one has waited for a second, the top rows are left to it,
+            // and to the streamer and the moderators.
+            const stream = streamSide(entry), paidRows = live && !special && !stream && laneCount >= 8 && state.phase3Runtime?.queue.snapshot().some(item =>
                 item.semanticClass === 'SPECIAL' && now - item.enqueuedAt >= 1000) ? 3 : 0;
-            const held = once('room', () => roomOnSurface({ now, surface: surfaceBounds, laneCount, lanePitch, active: activeComments, exclusions: hardExclusions,
-                video: media.video, settings: entry.payload.settingsSnapshot }));
-            // Another paid comment may still start there if it came before.
-            const roomShut = held && held.item !== entry && !(special && entry.enqueuedAt < held.item.enqueuedAt) ? held : null;
+            const place = { now, surface: surfaceBounds, laneCount, lanePitch, active: activeComments, exclusions: hardExclusions, video: media.video };
+            const held = once('room', () => paidRoomOnSurface(place) ?? streamRoomOnSurface(place) ?? roomOnSurface({ ...place, settings: entry.payload.settingsSnapshot }));
+            // Rows for one of the stream side are for it alone. In the others, another paid comment may still start if it came before, and
+            // the stream side too, apart from those of the turn of a paid comment.
+            const mayPass = held && (held === streamRoom ? false : stream ? held !== paidRoom : special && entry.enqueuedAt < held.item.enqueuedAt);
+            const roomShut = held && held.item !== entry && !mayPass ? held : null;
             const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && !(roomShut &&
                 candidate.rectangle.y < roomShut.y + roomShut.height - 0.01 && roomShut.y + 0.01 < candidate.rectangle.y + candidate.rectangle.height);
             if (!generated.candidates.some(reachable)) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };
@@ -1117,6 +1174,7 @@
                 node.remove();
                 return { status: 'drop' };
             }
+            if (special) lastPaidAt = now;
             const laneSpan = 1;
             const anchorIndex = Number.isInteger(launchProof?.anchorIndex) && launchProof.anchorIndex >= 0 && launchProof.anchorIndex < anchorCount ? launchProof.anchorIndex : -1;
             if (anchorIndex < 0 || !Number.isFinite(launchProof?.lane)) {
