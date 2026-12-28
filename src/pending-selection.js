@@ -25,6 +25,9 @@
     // The stream side is looked at first: its oldest ones, and one more place that goes around the rest, so that long ones that find no
     // place do not hide the others. After so many launches of it in a row, another comment goes if one can.
     const STREAM_SIDE = Object.freeze({ oldest: 2, inARow: 3 });
+    // Then so many paid ones: the first by color and the oldest, one after the other in turn, and one more place that goes around the rest.
+    // After so many launches of them in a row the usual scan alone decides, if anything else waits.
+    const PAID_SIDE = Object.freeze({ seats: 3, inARow: 3 });
     const privateQueues = new WeakMap();
 
     function clonePendingOwner(value) {
@@ -97,6 +100,8 @@
         let selectionNonce = 0;
         // Confirmed launches of the stream side since the last one of another author.
         let streamRun = 0;
+        // Confirmed paid launches since the last ordinary one. Those of the stream side do not count.
+        let paidRun = 0;
         // After a paid comment went ahead for its color, the next paid launch takes the usual order.
         let colorTurn = true;
         let colorAheadNonce = null;
@@ -171,8 +176,15 @@
                 seats.push(stream[seats.length + (successfulLaunchSequence + scanRotationCursor) % (stream.length - seats.length)]);
             }
             let item = streamTurn ? seats.find(startable) : undefined, colorAhead = false, refused = false;
-            if (!item && others.length) {
-                const found = selectAmong(others, { scanDepth: streamTurn ? Math.max(1, scanDepth - seats.length) : scanDepth, most: MOST_LOOKED_AT - seats.length,
+            // None is looked at twice: who found no place here is not offered to the usual scan.
+            const paidSeats = item ? [] : seatsOfPaid(others);
+            if (paidSeats.length) {
+                item = paidSeats.find(startable);
+                colorAhead = item !== undefined && item !== firstPaid(others) && item === firstByColor(others);
+            }
+            const unseen = paidSeats.length ? others.filter(one => !paidSeats.includes(one)) : others;
+            if (!item && unseen.length) {
+                const found = selectAmong(unseen, { scanDepth: streamTurn ? Math.max(1, scanDepth - seats.length) : scanDepth, most: MOST_LOOKED_AT - seats.length - paidSeats.length,
                     cohortMaximumItems, cohortMaximumSpan, startable, policy });
                 if (found) ({ item, colorAhead } = found); else refused = true;
             }
@@ -207,6 +219,23 @@
                 index,
                 inspectedCount: looked
             });
+        }
+
+        const isPaid = one => one.semanticClass === SEMANTIC_CLASSES.SPECIAL;
+        const firstPaid = list => list.find(isPaid);
+        // The oldest paid one gives way only to a known color that goes first, and only if its own color is known too.
+        function firstByColor(list) {
+            const first = firstPaid(list);
+            if (paidColorPlace(first) < 0) return first;
+            return list.filter(one => paidColorPlace(one) >= 0).reduce((best, one) => paidColorPlace(one) < paidColorPlace(best) ? one : best, first);
+        }
+        function seatsOfPaid(list) {
+            const paid = list.filter(isPaid);
+            if (!paid.length || (paidRun >= PAID_SIDE.inARow && paid.length < list.length)) return [];
+            const best = firstByColor(paid), chosen = [...new Set(colorTurn ? [best, paid[0]] : [paid[0], best])];
+            const rest = paid.filter(one => !chosen.includes(one));
+            if (rest.length && chosen.length < PAID_SIDE.seats) chosen.push(rest[(successfulLaunchSequence + scanRotationCursor) % rest.length]);
+            return chosen;
         }
 
         // The usual scan. An answer without an item when none can start, and null when the policy names one that was not offered.
@@ -254,6 +283,7 @@
             successfulLaunchSequence += 1;
             scanRotationCursor = 0;
             streamRun = isStreamSide(removed[0]) ? streamRun + 1 : 0;
+            if (!isStreamSide(removed[0])) paidRun = isPaid(removed[0]) ? paidRun + 1 : 0;
             // Only a confirmed launch of a paid comment changes the turn of the colors. An ordinary one in between does not.
             if (removed[0].semanticClass === SEMANTIC_CLASSES.SPECIAL) colorTurn = token.nonce !== colorAheadNonce;
             if (itemObserver) itemObserver.deliverItem(removed[0], 'ITEM_REMOVED', 'CONFIRMED_LAUNCH', token);

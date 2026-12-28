@@ -67,7 +67,7 @@ test('without a streamer or moderator, the scan and its limits are those of befo
         assert.deepEqual(seen(i => i % 2 ? 'member' : 'OWNER'), seen(() => 'guest'));
     }
     assert.equal(choose(queueOf(item('guest', 'guest'), item('paid', 'guest', { at: 900, type: PAID }))).item.id, 'paid');
-    assert.equal(choose(queueOf(item('guest', 'guest'), item('paid', 'guest', { at: 901, type: PAID }))).item.id, 'guest');
+    assert.equal(choose(queueOf(item('guest', 'guest'), item('paid', 'guest', { at: 901, type: PAID }))).item.id, 'paid', 'the places for paid ones have no period');
 });
 
 test('a comment that is still held is not a candidate', () => {
@@ -176,8 +176,17 @@ for (const mode of ['live', 'replay']) test(`busy ${mode}: the streamer and mode
     assert.ok(mean('with', 'preferred') < mean('without', 'preferred') * .85);
     // The time that the stream side no longer waits is what the others wait, and no more of it.
     assert.ok(mean('with', 'ordinary') - mean('without', 'ordinary') < 35, 'the others wait a few hundredths of a second longer at most');
-    const all = key => Object.values(sums[key]).reduce((sum, one) => sum + one.wait, 0);
-    assert.ok(all('with') < all('without') * 1.02);
+    // Paid ones go before ordinary ones by a rule of their own, which hides what the stream side costs. They are not worse off than before that rule: 600 ms then.
+    assert.ok(mean('with', 'paid') < 600);
+});
+
+for (const mode of ['live', 'replay']) test(`busy ${mode} without paid comments: what the stream side gains costs all together no more than 2 %`, () => {
+    const waits = [0, 0];
+    for (let seed = 1; seed <= 8; seed++) {
+        const comments = makeComments({ ...BUSY[mode], seed, paid: 0 });
+        for (const showRole of [true, false]) for (const group of Object.values(run(comments, { mode, showRole }).groups)) waits[showRole ? 0 : 1] += (group.meanWait ?? 0) * group.shown;
+    }
+    assert.ok(waits[0] < waits[1] * 1.02, waits.join(' / '));
 });
 
 test('a streamer who writes without a pause does not hold the others back', () => {

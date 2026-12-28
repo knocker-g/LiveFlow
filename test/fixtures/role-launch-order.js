@@ -46,7 +46,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
     const tuning = tuningCore.CURRENT, live = mode === 'live';
     const video = { x: 0, y: 0, ...surface }, lanePitch = tuning.lineHeight + tuning.laneGap;
     const laneCount = core.calculateLaneCount(surface.height, tuning.lineHeight, tuning.laneGap);
-    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, colorAhead = false, refused = 0, inARow = 0, othersSeen = 0;
+    let now = 0, timer = null, evaluations = 0, most = 0, ahead = false, colorAhead = false, refused = 0, inARow = 0, othersSeen = 0, asked = new Set(), oldestAsked = false;
     const waitingIds = new Set(), noPlace = new Set(), lost = new Map(), completed = new Set();
     const active = [], launches = [], events = [], facts = [], densities = {}, choices = { paid: 0, single: 0, several: 0, mixed: 0, paidSeveral: 0, paidComparable: 0, paidHigherSecond: 0 };
     const binding = { target: 'fixture', timeline: 'fixed', generation: 1 };
@@ -64,7 +64,6 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             const paid = candidates.filter(c => c.item.semanticClass === 'SPECIAL'), places = paid.slice(0, 2).map(c => c.item.payload.sticker ? null : c.item.payload.color);
             if (paid.length > 1) choices.paidSeveral++;
             if (paid.length > 1 && !places.includes(null)) { choices.paidComparable++; if (places[1] < places[0]) choices.paidHigherSecond++; }
-            colorAhead = chosen?.item.semanticClass === 'SPECIAL' && chosen !== paid[0];
             return chosen;
         } };
     };
@@ -88,7 +87,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
             cancelOneShot(value) { if (timer === value) timer = null; },
             sourceActivityBinding: () => binding, sourceActivityTime: () => now, geometryAdapter: adapter, observe: event => { events.push(event); if (DROPS[event.type]) news.push(DROPS[event.type]); },
             candidateProof(item, state, policy) {
-                evaluations++;
+                evaluations++; asked.add(item.payload.id);
                 if (!streamSide(item)) othersSeen++;
                 // No width: a card that the fit refuses.
                 if (item.payload.width === null) { noPlace.add(item.payload.id); return { unrepresentableSpecial: true }; }
@@ -112,6 +111,10 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
                 // Seen from outside: whether a streamer or moderator went before another comment that came first and could go too.
                 const waiting = runtime.queue.snapshot().filter(item => !(item.releaseAt > now)), mine = waiting.findIndex(item => item.payload === payload);
                 ahead = streamSide(waiting[mine]) && waiting.slice(0, mine).some(item => !streamSide(item));
+                // The same for the colors: whether it went before an older paid one of a lower known color, and whether the oldest paid one was asked before.
+                const paidBefore = waiting.slice(0, mine).filter(item => item.payload.special && !streamSide(item)), place = item => showColors && !item.payload.sticker ? item.payload.color : null;
+                colorAhead = payload.special && !streamSide(waiting[mine]) && place(waiting[mine]) !== null && paidBefore.some(item => place(item) !== null && place(item) > place(waiting[mine]));
+                oldestAsked = paidBefore.length > 0 && asked.has(paidBefore[0].payload.id);
                 inARow = !streamSide(waiting[mine]) ? 0 : inARow + 1;
                 if (inARow > 3 && waiting.some(item => !streamSide(item)) && othersSeen === 0) throw new Error('the others were not asked after three of the stream side');
                 const record = { ...proof.rectangle, startX: proof.rectangle.x, startAt: now, id: payload.id };
@@ -124,7 +127,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
                 active.forEach((other, i) => { other.occlusionHistoryKnown = overlap.historyKnown(other, active.filter(a => a !== other)); other.occlusionEpisodes = episodes[i + 1]; });
                 active.push(record);
                 lastLaunch = now;
-                launches.push({ id: payload.id, at: now, onScreen: (record.x + record.width) / record.velocity * 1000, lane: proof.lane, ahead, colorAhead });
+                launches.push({ id: payload.id, at: now, onScreen: (record.x + record.width) / record.velocity * 1000, lane: proof.lane, ahead, colorAhead, oldestAsked });
                 return true;
             },
             config: { maxPendingAge: live ? core.DANMAKU_LIVE_MAX_WAIT_MS : core.DANMAKU_TARGET_DURATION_MS, retainSaturated: live,
@@ -167,7 +170,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
         if (now % 100 === 0) { if (runtime.queue.snapshot().some(item => (item.releaseAt ?? 0) <= now)) longestStop = Math.max(longestStop, now - lastLaunch); else lastLaunch = now; }
         if (now % 200 === 0) runtime.observeSourceActivity({ eventBinding: binding, mediaTimeMs: now, windowStartMs: Math.max(0, now - 10000), windowEndMs: now, facts: facts.splice(0) });
         if (timer && timer.due <= now) {
-            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; othersSeen = 0; ahead = false; colorAhead = false;
+            const { callback } = timer, before = launches.length; timer = null; evaluations = 0; othersSeen = 0; ahead = false; colorAhead = false; oldestAsked = false; asked.clear();
             callback();
             settle();
             most = Math.max(most, evaluations);
@@ -191,7 +194,7 @@ function run(comments, { sources = path.join(__dirname, '../../src'), mode = 'li
         ['other', summary(comments.filter(c => c.special && (c.sticker || c.color === null)))]]);
     // `lost` has a reason for each comment without a launch, `completed` those whose end has left the picture.
     return { deepest, longestStop, lost, completed, due, left, launches, colorAhead: launches.filter(l => l.colorAhead).length, drops, groups, colors, densities, choices, refused, waiting: left.size, mostEvaluations: most,
-        ahead: launches.filter(l => l.ahead).length, order: launches.map(l => ({ ...byId.get(l.id), launchedAt: l.at, ahead: l.ahead, colorAhead: l.colorAhead })),
+        ahead: launches.filter(l => l.ahead).length, order: launches.map(l => ({ ...byId.get(l.id), launchedAt: l.at, ahead: l.ahead, colorAhead: l.colorAhead, oldestAsked: l.oldestAsked })),
         unaccounted: comments.length - launches.length - left.size - Object.values(drops).reduce((a, b) => a + b, 0) };
 }
 const DROPS = { STALE_PRUNED: 'expired', CAPACITY_DROPPED: 'saturation', EMERGENCY_PENDING_DROPPED: 'overflow', STRUCTURAL_DROPPED: 'structural' };

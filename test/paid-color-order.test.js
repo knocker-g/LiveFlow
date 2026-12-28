@@ -21,6 +21,7 @@ function queueOf(...items) {
     for (const one of items) assert.equal(queue.enqueue(one), true);
     return queue;
 }
+const pendingOf = queueOf;
 const choose = (queue, isSafe = () => true, more = {}) => queue.evaluate({ ...OPTIONS, policy: pending.createSpecialPreferencePolicy(), isSafe, ...more });
 function launch(queue, ...rest) {
     const chosen = choose(queue, ...rest);
@@ -58,16 +59,17 @@ test('unknown, missing, odd and mixed colors keep the usual order, in both place
     assert.equal(choose(queueOf(pending.createPendingItem({ id: 'bare', enqueuedAt: 100, rendererType: PAID, footprint: {} }), paid('red', RED))).item.id, 'bare');
 });
 
-test('a Super Sticker is never compared, and nobody looks past it', () => {
+test('a Super Sticker is never compared and never passed, but it does not hide who comes after it', () => {
     const sticker = paid('sticker', RED, { type: STICKER });
     assert.equal(choose(queueOf(paid('blue', BLUE), sticker)).item.id, 'blue');
     assert.equal(choose(queueOf(paid('sticker', BLUE, { type: STICKER }), paid('red', RED))).item.id, 'sticker');
-    assert.equal(choose(queueOf(paid('blue', BLUE), paid('sticker', BLUE, { type: STICKER }), paid('red', RED))).item.id, 'blue', 'not the third one');
+    assert.equal(choose(queueOf(paid('blue', BLUE), paid('sticker', BLUE, { type: STICKER }), paid('red', RED))).item.id, 'red', 'the oldest one is blue');
 });
 
-test('only the first two safe paid ones of the usual scan are compared', () => {
-    assert.equal(choose(queueOf(paid('blue', BLUE), paid('blue-2', BLUE), paid('red', RED))).item.id, 'blue');
-    assert.equal(choose(queueOf(paid('blue', BLUE), paid('yellow', YELLOW), paid('red', RED))).item.id, 'yellow', 'the second, not the highest');
+test('of all that wait, the oldest paid one gives way to the first color', () => {
+    assert.equal(choose(queueOf(paid('blue', BLUE), paid('blue-2', BLUE), paid('red', RED))).item.id, 'red');
+    assert.equal(choose(queueOf(paid('blue', BLUE), paid('yellow', YELLOW), paid('red', RED), paid('red-2', RED))).item.id, 'red', 'the highest, and the older one of two');
+    assert.equal(choose(queueOf(paid('blue', BLUE), paid('yellow', YELLOW), paid('red', RED)), one => one.id !== 'red').item.id, 'blue', 'the oldest one is asked next');
     const queue = () => queueOf(paid('blocked', BLUE), paid('yellow', YELLOW), paid('red', RED));
     assert.equal(choose(queue(), one => one.id !== 'blocked').item.id, 'red');
     assert.equal(choose(queue(), one => one.id !== 'yellow').item.id, 'red', 'the unsafe one between them does not count');
@@ -76,22 +78,29 @@ test('only the first two safe paid ones of the usual scan are compared', () => {
     assert.equal(choose(queueOf(paid('blue', BLUE), text('owner', 'owner'), paid('red', RED))).item.id, 'owner', 'the stream side goes before both');
 });
 
-test('the scan, its calls and what stays waiting are the same with and without colors', () => {
+test('with and without colors no more than ten are asked, none twice, and a paid one goes in the same cases', () => {
     for (let count = 1; count <= 31; count++) for (const every of [1, 2, 6]) for (const blocked of [0, 3]) {
         const seen = colored => {
             const calls = [], queue = queueOf(...Array.from({ length: count }, (_, i) => i % every ? text(i) : item(i, colored ? colorsOf(6 - i % 7) : {})));
             const chosen = choose(queue, one => { calls.push(one.id); return !blocked || one.id % blocked !== 0; });
-            return { calls, inspected: chosen?.inspectedCount, kind: chosen?.item.semanticClass, left: queue.snapshot().map(one => one.id) };
+            assert.ok(calls.length <= 10); assert.equal(new Set(calls).size, calls.length); assert.equal(chosen?.inspectedCount ?? calls.length, calls.length);
+            return { kind: chosen?.item.semanticClass, left: queue.snapshot().map(one => one.id) };
         };
-        assert.deepEqual(seen(true), seen(false), `${count} waiting`);
-        assert.ok(seen(true).calls.length <= 10);
+        // With three of them blocked, another one of many may go around at this moment.
+        if (!blocked) assert.deepEqual(seen(true), seen(false), `${count} waiting`); else assert.deepEqual(seen(true).left, seen(false).left);
     }
 });
 
-test('the period of 800 ms and of five comments stays the limit', () => {
-    assert.equal(choose(queueOf(paid('blue', BLUE), paid('red', RED, { at: 900 }))).item.id, 'red');
-    assert.equal(choose(queueOf(paid('blue', BLUE), paid('red', RED, { at: 901 }))).item.id, 'blue');
-    // Six waiting comments are scanned as 0, 5, 4, 3, 2.
+test('the period of 800 ms and of five comments limits the usual scan alone', () => {
+    const queueOf = (...items) => {
+        const queue = pending.createPendingQueue();
+        for (const id of ['x', 'y', 'z']) { queue.enqueue(item(id, {}, { at: 0 })); assert.equal(launch(queue), id); }
+        for (const one of items) queue.enqueue(one);
+        return queue;
+    };
+    assert.equal(choose(queueOf(text('a'), paid('blue', BLUE), paid('red', RED, { at: 900 }))).item.id, 'red');
+    assert.equal(choose(queueOf(text('a'), paid('blue', BLUE), paid('red', RED, { at: 901 }))).item.id, 'blue');
+    // Six waiting comments are scanned as 3, 2, 1, 0, 5.
     const six = place => queueOf(...Array.from({ length: 6 }, (_, i) => i === 0 ? paid(0, BLUE) : i === place ? paid(i, RED) : text(i)));
     assert.equal(choose(six(5)).item.id, 0, 'the sixth is outside the period although it is seen second');
     assert.equal(choose(six(4)).item.id, 4);
@@ -100,38 +109,35 @@ test('the period of 800 ms and of five comments stays the limit', () => {
     // Beyond the scan, the first safe paid one that is added ends the look. There is nothing to compare it with.
     const many = queueOf(...Array.from({ length: 31 }, (_, i) => i === 1 ? paid(i, BLUE) : i === 2 ? paid(i, RED) : text(i)));
     assert.equal(choose(many).item.id, 1);
+    assert.equal(choose(pendingOf(paid('blue', BLUE), text('a'), paid('red', RED, { at: 9000 }))).item.id, 'red', 'the places before it have no period');
 });
 
 test('after one went ahead, the next paid launch takes the usual order, whatever ordinary ones do between', () => {
     const queue = queueOf(paid('blue', BLUE), paid('red', RED));
     assert.equal(launch(queue), 'red');
     const onlyText = one => one.semanticClass === 'NORMAL';
-    queue.enqueue(text('a')); queue.enqueue(text('b')); queue.enqueue(paid('pink', PINK));
+    queue.enqueue(text('a')); queue.enqueue(text('b')); queue.enqueue(paid('pink', PINK)); queue.enqueue(paid('pink-2', PINK)); queue.enqueue(paid('blue-2', BLUE));
     assert.match(launch(queue, onlyText), /^[ab]$/); assert.match(launch(queue, onlyText), /^[ab]$/);
-    const turns = [], policy = pending.createSpecialPreferencePolicy();
-    const look = () => queue.evaluate({ ...OPTIONS, isSafe: () => true, policy: { select(list, role, color) { turns.push(color); return policy.select(list, role, color); } } });
-    const usual = look();
-    assert.deepEqual(turns, [false]);
-    assert.equal(queue.confirmSuccessfulLaunch(usual.token), true);
-    queue.enqueue(paid('late', RED)); look();
-    assert.deepEqual(turns, [false, true], 'one paid launch in the usual order gives the turn back');
+    assert.equal(launch(queue), 'blue', 'the oldest one, although pink waits');
+    queue.enqueue(paid('late', RED));
+    assert.equal(launch(queue), 'late', 'one paid launch in the usual order gives the turn back');
+    assert.equal(launch(queue), 'pink');
 });
 
 test('a launch of the stream side does not touch the turn of the colors', () => {
     const turnsAfter = steps => {
         const queue = pending.createPendingQueue();
         for (const [items, expected] of steps) { items.forEach(one => queue.enqueue(one)); assert.equal(launch(queue), expected); }
-        let turns;
-        queue.enqueue(text('last'));
-        queue.evaluate({ ...OPTIONS, isSafe: () => true, policy: { select(list, role, color) { turns = [role, color]; return list[0]; } } });
-        return turns;
+        // Whose turn it is, that of the first color or of the oldest one, shows with two more.
+        queue.enqueue(paid('older', BLUE)); queue.enqueue(paid('probe', RED));
+        return choose(queue).item.id === 'probe';
     };
     const authors = [[text('a'), text('owner', 'owner')], 'owner'], colors = [[paid('blue', BLUE), paid('red', RED)], 'red'];
-    assert.deepEqual(turnsAfter([]), [false, true]);
-    assert.deepEqual(turnsAfter([authors]), [false, true]);
-    assert.deepEqual(turnsAfter([colors]), [false, false]);
-    assert.deepEqual(turnsAfter([authors, colors]), [false, false]);
-    assert.deepEqual(turnsAfter([colors, [[text('owner-2', 'owner')], 'owner-2']]), [false, false]);
+    assert.equal(turnsAfter([]), true);
+    assert.equal(turnsAfter([authors]), true);
+    assert.equal(turnsAfter([colors]), false);
+    assert.equal(turnsAfter([authors, colors]), false);
+    assert.equal(turnsAfter([colors, [[text('owner-2', 'owner')], 'owner-2']]), false);
     assert.equal(choose(queueOf(paid('blue', BLUE, { role: 'guest' }), paid('blue-member', BLUE, { role: 'member' }))).item.id, 'blue', 'a member does not go ahead with a paid comment');
     assert.equal(choose(queueOf(text('a'), item('b', colorsOf(RED), { type: TEXT }))).item.id, 'a', 'colors of an ordinary comment do not count');
 });
@@ -146,12 +152,10 @@ test('a launch that did not happen and an old token change nothing', () => {
     assert.equal(latest.item.id, 'red');
     assert.equal(queue.confirmSuccessfulLaunch(latest.token), true);
     assert.equal(queue.confirmSuccessfulLaunch(latest.token), false);
-    const turns = [], note = { select(list, role, color) { turns.push(color); return list[0]; } };
-    const look = () => queue.evaluate({ ...OPTIONS, isSafe: () => true, policy: note });
-    look(); const refused = look();
-    assert.deepEqual(turns, [false, false], 'a paid launch that did not happen does not give the turn back');
-    queue.confirmSuccessfulLaunch(refused.token); look();
-    assert.equal(turns[2], true);
+    queue.enqueue(paid('red-2', RED)); choose(queue); const refused = choose(queue);
+    assert.equal(refused.item.id, 'blue', 'a paid launch that did not happen does not give the turn back');
+    assert.equal(queue.confirmSuccessfulLaunch(refused.token), true);
+    assert.equal(choose(queue).item.id, 'red-2');
 });
 
 test('the paid comments of a page that is left take their choice with them, and each queue has its own turn', () => {
@@ -212,10 +216,15 @@ function checkCounts(result, comments) {
     const dropped = Object.values(result.groups).reduce((sum, group) => sum + group.dropped, 0);
     assert.equal(dropped, Object.values(result.drops).reduce((a, b) => a + b, 0));
     assert.equal(result.launches.length + dropped, comments.length);
-    let turn = true;
-    for (const one of result.order.filter(entry => entry.special)) {
-        if (one.colorAhead) assert.ok(turn && !one.sticker && one.color !== null, 'never two in a row, and only a known color');
-        turn = !one.colorAhead;
+    // Seen from outside. While the places for paid ones count, a color goes ahead only every other time, unless the oldest one was asked and
+    // could not start. After three in a row the usual scan alone decides.
+    let turn = true, inARow = 0;
+    for (const one of result.order) {
+        // A paid one of the stream side goes by the places of that side, and gives the turn back as any paid one does.
+        if (/owner|moderator/.test(one.role)) { if (one.special) turn = true; continue; }
+        if (!one.special) { inARow = 0; continue; }
+        if (one.colorAhead) assert.ok(!one.sticker && one.color !== null && (inARow >= 3 || turn || one.oldestAsked), 'a known color, and never two in a row');
+        turn = !one.colorAhead || one.oldestAsked || inARow >= 3; inARow++;
     }
 }
 for (const [mode, options] of [['live', { rate: 8 }], ['replay', { rate: 6, every: 1000 }]]) test(`${mode} with many paid comments: higher colors wait less, nobody loses a comment`, () => {

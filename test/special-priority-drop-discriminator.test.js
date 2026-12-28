@@ -13,7 +13,7 @@ test('same temporal cohort SPECIAL completes omitted rotating scan with31 pendin
  const inspected=[],events=[];const h=harness({observe:e=>events.push(e),candidateProof:item=>{inspected.push(item.id);return proof();}});
  for(let i=0;i<31;i++)h.enqueue(i===1?'special':'normal-'+i,i===1?'liveChatPaidMessageRenderer':'liveChatTextMessageRenderer');
  assert.deepEqual(Array.from(foundations.rotatingModularStride(31,5,0)),[0,5,10,15,20]);
- h.fire();assert.deepEqual(Array.from(h.launched),['special']);assert.equal(inspected.includes('special'),true);assert.equal(inspected.length,6);assert.equal(new Set(inspected).size,inspected.length);assert.equal(h.runtime.status().pendingCount,30);assert.equal(events.some(e=>/DROPPED|PRUNED/.test(e.type)),false);
+ h.fire();assert.deepEqual(Array.from(h.launched),['special']);assert.equal(inspected.includes('special'),true);assert.equal(inspected.length,1);assert.equal(new Set(inspected).size,inspected.length);assert.equal(h.runtime.status().pendingCount,30);assert.equal(events.some(e=>/DROPPED|PRUNED/.test(e.type)),false);
  // Independent identical geometry/clock control: the same SPECIAL is placeable.
  const control=harness();control.enqueue('special','liveChatPaidMessageRenderer');control.fire();assert.deepEqual(Array.from(control.launched),['special']);
  const cohort=foundations.temporalCohort(Array.from({length:31},()=>({enqueuedAt:100})),{maximumItems:5,maximumSpan:800});assert.ok(cohort.some(c=>c.index===1));
