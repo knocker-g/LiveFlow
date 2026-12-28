@@ -632,6 +632,19 @@
             try { return dependencies.images?.plan(message, normalized, settings, measuring) ?? null; } catch { return null; }
         }
 
+        // The place of a stamp: 1.2 letters wide and as high as the row. As a picture, its square of 1.1 letters is in the middle.
+        function letterPlace(document, tag, lineHeight) {
+            const place = document.createElement(tag);
+            if (tag === 'img') {
+                place.decoding = 'sync';
+                place.style.cssText = 'box-sizing:border-box;width:1.2em;height:' + lineHeight + 'px;padding:calc((' + lineHeight + 'px - 1.1em) / 2) .05em;object-fit:contain;vertical-align:top;pointer-events:none;';
+            } else {
+                place.style.cssText = 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;';
+                place.setAttribute?.('role', 'img');
+            }
+            return place;
+        }
+
         function createDanmakuNode(normalized, settingsSnapshot = state.runtimeSettings, imageSlots = null, imagePlan = null) {
             const special = normalized.messageType === 'superChat' || normalized.messageType === 'superSticker';
             const card = special && settingsSnapshot.specialPresentationMode !== 'NORMAL_APPEARANCE';
@@ -684,6 +697,7 @@
 
             const content = document.createElement('span');
             content.className = 'liveflow-danmaku-message';
+            const letterPlaces = {};
             let hasBody = normalized.messageType === 'superSticker';
             if (hasBody) {
                 const label = normalized.sticker?.alt?.trim() || 'Super Sticker';
@@ -692,18 +706,26 @@
             for (const run of overlayCore.getRenderableMessageRuns(normalized, settingsSnapshot)) {
                 const displayText = run.type === 'text' ? run.text : run.alt;
                 if (typeof displayText === 'string' && displayText) {
-                    const text = document.createTextNode(displayText);
                     if (run.type === 'image' && imagePlan?.framed(run)) {
-                        const box = document.createElement('span'), hold = document.createElement('span'), compact = imagePlan.compact(run);
                         // An image that is ready, on its way or may be asked for has the size of a letter. Otherwise the place keeps the width of its text.
-                        box.style.cssText = compact ? 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;' : 'position:relative;';
-                        if (compact) { hold.style.visibility = 'hidden'; box.setAttribute?.('role', 'img'); box.setAttribute?.('aria-label', displayText); }
-                        hold.appendChild(text);
-                        box.appendChild(hold);
+                        const compact = imagePlan.compact(run);
+                        if (compact && imageSlots && imagePlan.ready?.(run)) {
+                            // The picture is here: one element for the place and the picture. Its address comes with the confirmed launch.
+                            const make = tag => (letterPlaces[tag] ??= letterPlace(document, tag, lineHeight)).cloneNode(false);
+                            const picture = make('img');
+                            content.appendChild(picture);
+                            imageSlots.push({ run, box: picture, hold: null, compact, whole: () => { const box = make('span'); box.setAttribute('aria-label', displayText); return box; } });
+                            hasBody = true;
+                            continue;
+                        }
+                        // A name that is never drawn is not built either.
+                        const box = compact ? letterPlace(document, 'span', lineHeight) : document.createElement('span'), hold = compact ? null : document.createElement('span');
+                        if (compact) box.setAttribute?.('aria-label', displayText); else box.style.cssText = 'position:relative;';
+                        if (hold) { hold.appendChild(document.createTextNode(displayText)); box.appendChild(hold); }
                         content.appendChild(box);
                         imageSlots?.push({ run, box, hold, compact });
                     } else {
-                        content.appendChild(text);
+                        content.appendChild(document.createTextNode(displayText));
                         if (run.type === 'image') imageSlots?.push({ run });
                     }
                     if (displayText.trim()) hasBody = true;
