@@ -23,6 +23,8 @@ function cardPage({ width = 1280, height = 720, scale = 1, scaleY = scale, mode 
                 remove: name => { this.className = this.className.split(' ').filter(one => one !== name).join(' '); } }; }
         get childNodes() { return this.children; }
         get isConnected() { return this === player || Boolean(this.parentElement?.isConnected); }
+        cloneNode() { return Object.assign(new Node(this.tag), { style: { ...this.style } }); }
+        setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
         appendChild(node) { node.parentElement = this; this.children.push(node); return node; }
         remove() { const all = this.parentElement?.children; if (all) all.splice(all.indexOf(this), 1); this.parentElement = null; }
         querySelector(name) { if (name.startsWith('.ytp-')) return captions.on ? this : null;

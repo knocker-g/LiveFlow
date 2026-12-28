@@ -321,7 +321,8 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     const quietReasons = new Set(['LOST', 'NOT_CURRENT', 'ENDED']);
     let quiet = 0;
     function mark(slot, reason = 'OTHER') {
-        if (slot.kind !== EMOJI || slot.marked || slot.comment?.ended && state !== 'CLOSED') return;
+        plain(slot);
+        if (slot.kind !== EMOJI || slot.marked || leaving(slot)) return;
         if (!slot.places && (quiet || quietReasons.has(reason))) return;
         // A place of text width shows its text.
         if (!slot.compact || !slot.box) return;
@@ -330,7 +331,17 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             slot.box.appendChild(createMissingSign(document));
         } catch { /* The place stays empty. */ }
     }
-    function markPlaces(slots) { for (const slot of slots) if (slot.places) mark({ ...slot, kind: EMOJI }); }
+    // A comment that has ended is taken away in the same step: nothing is built for it any more.
+    const leaving = slot => slot.comment?.ended === true && state !== 'CLOSED';
+    // A place that was built as a picture and does not get it, or loses it, becomes a usual place of the same size.
+    function plain(slot) {
+        if (!slot.whole) return;
+        const box = slot.whole();
+        slot.box.replaceWith(box);
+        slot.box = box;
+        slot.whole = null;
+    }
+    function markPlaces(slots) { for (const slot of slots) plain(slot); for (const slot of slots) if (slot.places) mark({ ...slot, kind: EMOJI }); }
     // Emoji first, as before: those on screen, oldest first, then candidates. Icons: the next comments to start, so that they start with
     // their picture, then comments on screen, the last one to start first, then the other candidates, nearest the head of Pending first.
     // Last come the emoji that only comments with places wait for: one such comment may want 100 of them. An emoji that any other comment
@@ -475,7 +486,18 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
 
     // ---- Comments. An emoji is drawn over its own text, an avatar in its box. Nothing moves.
     function build(slot, image, launching) {
-        const { kind } = slot, element = document.createElement('img');
+        const { kind } = slot;
+        if (slot.whole) {
+            const picture = slot.box;
+            picture.src = image.src;
+            // After the address: a picture without one would show its name as a text.
+            picture.alt = slot.source.alt;
+            slot.element = picture;
+            slot.restore = () => { slot.restore = null; if (leaving(slot)) picture.remove(); else mark(slot); };
+            confirmPicture(slot, image, picture);
+            return;
+        }
+        const element = document.createElement('img');
         // Drawn together with its place, not one frame later.
         element.decoding = 'sync';
         element.src = image.src;
@@ -502,7 +524,10 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         slot.element = element;
         // A picture that comes after its comment began fades in.
         if (!launching) try { element.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: bounds.fade }); } catch { /* It is simply there. */ }
-        // The first place of an object URL decodes it again and checks its size. A failure there returns the text.
+        confirmPicture(slot, image, element);
+    }
+    // The first place of an object URL decodes it again and checks its size. A failure there returns the text.
+    function confirmPicture(slot, image, element) {
         if (image.checked === image.src) return;
         const src = image.src;
         Promise.resolve().then(() => element.decode()).then(() => element.naturalWidth === image.width && element.naturalHeight === image.height, () => false)
@@ -571,26 +596,27 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         items.forEach((item, rank) => { if (item) prefetch(item, rank); });
         pump();
     }
-    const noPlan = Object.freeze({ avatar: false, reason: 'NOT_CURRENT', compact: () => false, framed: () => false });
+    const noPlan = Object.freeze({ ready: () => false, avatar: false, reason: 'NOT_CURRENT', compact: () => false, framed: () => false });
     function choose(message, normalized, settings) {
         let chosen = noPlan;
         if (hasEmoji(normalized) && live() && document.hidden !== true) {
             // Images of the video before are of no use here, but a place still gets its final structure.
             const here = place === null || target() === place;
-            const fit = new Set(), framed = new Set();
+            const fit = new Set(), framed = new Set(), ready = new Set();
             for (const run of allowed(EMOJI, settings) ? normalized.messageRuns ?? [] : []) {
                 const url = run?.isCustomEmoji === true ? getImageCandidate(run, EMOJI) : null;
                 if (url === null || !qualified(EMOJI, url)) continue;
                 framed.add(url);
                 if (!here) continue;
                 // Ready, on its way, or one that may be asked for now. An image that can not come keeps the width of its text.
-                const known = store.get(keyOf(EMOJI, url))?.state;
+                const one = store.get(keyOf(EMOJI, url)), known = one?.state;
+                if (known === 'READY' && one.width === one.height) ready.add(url);
                 if (known === 'READY' || known === 'QUEUED' || known === 'LOADING' || !known && refusal(EMOJI, keyOf(EMOJI, url), normalized.emojiPlaces === true) === '') fit.add(url);
             }
             let reason = here ? 'DENIED' : 'NOT_CURRENT';
             const photo = here && hasIcon(normalized) && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
             if (photo !== null && qualified(AVATAR, photo)) reason = store.has(keyOf(AVATAR, photo)) ? '' : refusal(AVATAR, keyOf(AVATAR, photo));
-            chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, compact: run => run.isCustomEmoji === true && fit.has(run.url),
+            chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, ready: run => run.isCustomEmoji === true && ready.has(run.url), compact: run => run.isCustomEmoji === true && fit.has(run.url),
                 framed: run => run.isCustomEmoji === true && framed.has(run.url) });
         }
         plans.set(message, chosen);
@@ -600,9 +626,9 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         const { message, slots, plan } = offer;
         if (!hasEmoji(message)) return;
         const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, read: offer.read ?? null, launchedAt: now() };
-        for (const { run, box, hold, compact, places, avatar } of slots) {
+        for (const { run, box, hold, compact, places, avatar, whole } of slots) {
             if (avatar) comment.avatar = { kind: AVATAR, comment, source: message, box: avatar };
-            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact, places });
+            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact, places, whole: whole ?? null });
         }
         const list = [...comment.slots];
         if (hasIcon(message) && message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
@@ -635,6 +661,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         }
         // What is ready goes first, so that making room can not take it away.
         attach(pairs, true);
+        for (const slot of comment.slots) if (!slot.element) plain(slot);
         pump();
         // A comment that is already gone will not report its end.
         if (facts().active !== true) end(comment);

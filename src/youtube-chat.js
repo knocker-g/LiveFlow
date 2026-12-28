@@ -659,6 +659,19 @@
             return plan?.framed(run) ? plan.compact(run) ? 'LETTER' : 'NAME' : '';
         }
 
+        // The place of a stamp: 1.2 letters wide and as high as the row. As a picture, its square of 1.1 letters is in the middle.
+        function letterPlace(document, tag, lineHeight) {
+            const place = document.createElement(tag);
+            if (tag === 'img') {
+                place.decoding = 'sync';
+                place.style.cssText = 'box-sizing:border-box;width:1.2em;height:' + lineHeight + 'px;padding:calc((' + lineHeight + 'px - 1.1em) / 2) .05em;object-fit:contain;vertical-align:top;pointer-events:none;';
+            } else {
+                place.style.cssText = 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;';
+                place.setAttribute?.('role', 'img');
+            }
+            return place;
+        }
+
         function createDanmakuNode(normalized, settingsSnapshot = state.runtimeSettings, imageSlots = null, imagePlan = null) {
             const special = normalized.messageType === 'superChat' || normalized.messageType === 'superSticker';
             const card = special && settingsSnapshot.specialPresentationMode !== 'NORMAL_APPEARANCE';
@@ -712,6 +725,7 @@
 
             const content = document.createElement('span');
             content.className = 'liveflow-danmaku-message';
+            const letterPlaces = {};
             let hasBody = normalized.messageType === 'superSticker';
             if (hasBody) {
                 const label = normalized.sticker?.alt?.trim() || 'Super Sticker';
@@ -722,11 +736,19 @@
                 if (typeof displayText === 'string' && displayText) {
                     const place = placeOf(run, normalized, imagePlan);
                     if (place) {
-                        // A name that is never drawn is not built either: a comment may have 100 such places.
                         const places = normalized.emojiPlaces === true, compact = place === 'LETTER';
-                        const box = document.createElement('span'), hold = places ? null : document.createElement('span');
-                        box.style.cssText = compact ? 'position:relative;display:inline-block;width:1.2em;height:' + lineHeight + 'px;vertical-align:top;overflow:hidden;' : 'position:relative;';
-                        if (compact) { if (hold) hold.style.visibility = 'hidden'; box.setAttribute?.('role', 'img'); box.setAttribute?.('aria-label', displayText); }
+                        if (compact && imageSlots && imagePlan?.ready?.(run)) {
+                            // The picture is here: one element for the place and the picture. Its address comes with the confirmed launch.
+                            const make = tag => (letterPlaces[tag] ??= letterPlace(document, tag, lineHeight)).cloneNode(false);
+                            const picture = make('img');
+                            content.appendChild(picture);
+                            imageSlots.push({ run, box: picture, hold: null, compact, places, whole: () => { const box = make('span'); box.setAttribute('aria-label', displayText); return box; } });
+                            hasBody = true;
+                            continue;
+                        }
+                        // A name that is never drawn is not built either: a comment may have 100 such places.
+                        const box = compact ? letterPlace(document, 'span', lineHeight) : document.createElement('span'), hold = compact ? null : document.createElement('span');
+                        if (compact) box.setAttribute?.('aria-label', displayText); else box.style.cssText = 'position:relative;';
                         if (hold) { hold.appendChild(document.createTextNode(displayText)); box.appendChild(hold); }
                         content.appendChild(box);
                         if (imagePlan?.framed(run)) imageSlots?.push({ run, box, hold, compact, places });

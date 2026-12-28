@@ -17,7 +17,7 @@ function extension({clock,later,cancel,skew=()=>0}){
   x.connect=p=>{x.ports.add(p);x.connects++;on(p)};return x};
  x.worker();
  return x}
-const overlay=require('../../src/overlay-core.js'),core=require('../../src/chat-read-core.js'),{getImageCandidate}=require('../../src/image-candidate.js'),{createImagePipeline}=require('../../src/image-pipeline.js');
+const tuning=require('../../src/phase5-tuning.js'),overlay=require('../../src/overlay-core.js'),core=require('../../src/chat-read-core.js'),{getImageCandidate}=require('../../src/image-candidate.js'),{createImagePipeline}=require('../../src/image-pipeline.js');
 const E='CUSTOM_EMOJI',A='AVATAR',em=n=>`https://yt3.ggpht.com/SYNTHETIC_${n}=w24-h24-c-k-nd`,av=(n,ytc=true)=>`https://yt4.ggpht.com/${ytc?'ytc/':''}SYNTHETIC_${n}=s32-c-k-c0x00ffffff-no-rj`;
 const tick=()=>new Promise(setImmediate),settle=async(n=8)=>{for(let i=0;i<n;i++)await tick()};
 const emojiFile=png(24,24),color=jpeg;
@@ -36,6 +36,10 @@ function page(o={}){
   setAttribute(k,v){this.attrs[k]=String(v)}getAttribute(k){return this.attrs[k]??null}
   get isConnected(){return this===doc.root||!!this.parentNode?.isConnected}contains(x){return x===this||this.childNodes.some(c=>c.contains(x))}
   insertBefore(x,b){x.remove();this.childNodes.splice(b?this.childNodes.indexOf(b):this.childNodes.length,0,x);x.parentNode=this}appendChild(x){this.insertBefore(x,null)}
+  // For the nodes of the real renderer (`built`).
+  get classList(){const n=this;return {add(...c){n.className=[...new Set([...(n.className??'').split(' ').filter(Boolean),...c])].join(' ')},contains:c=>(n.className??'').split(' ').includes(c)}}get dataset(){return this.data_??={}}
+  cloneNode(deep){a.equal(deep,false);const c=new Node(this.tag);c.style={...this.style};c.attrs={...this.attrs};if(this.decoding)c.decoding=this.decoding;w.cloned=(w.cloned??0)+1;return c}
+  replaceWith(x){const p=this.parentNode;p.insertBefore(x,this);this.remove()}
   remove(){const p=this.parentNode;if(p){p.childNodes.splice(p.childNodes.indexOf(this),1);this.parentNode=null}}
   getBoundingClientRect(){if(this===doc.root)return rect(0,0,1280,720);
    if(this.tag==='img'){let d=this;while(d&&d.born===undefined)d=d.parentNode;return rect(1300-(now-(d?.born??now))*w.speed,4,w.shown??28,w.shown??28)}
@@ -43,7 +47,7 @@ function page(o={}){
    return rect(0,0,(100+(this.all('img').length?w.grow:0))*(w.scale??1),32*(w.scale??1))}
   all(t){return this.childNodes.flatMap(c=>[...(c.tag===t?[c]:[]),...c.all(t)])}
   get text(){return this.tag==='#text'?this.data:this.childNodes.map(c=>c.text).join('')}}
- const doc={hidden:false,createElement:t=>new Node(t),addEventListener:(k,f)=>{w.on[k]=f},removeEventListener:k=>{delete w.on[k]}};doc.root=new Node('root');
+ const doc={hidden:false,createElement:t=>new Node(t),createTextNode:s=>Object.assign(new Node('#text'),{data:String(s)}),addEventListener:(k,f)=>{w.on[k]=f},removeEventListener:k=>{delete w.on[k]}};doc.root=new Node('root');
  const ext=w.ext??=extension({clock:()=>now,later:(f,ms)=>realm.setTimeout(f,ms),cancel:i=>realm.clearTimeout(i),skew:w.skew}),changes=new Set();w.claimPorts=0;
  const portPair=()=>{const A={on:[],off:[]},B={on:[],off:[]};const end=(me,other)=>{if(me.closed)return;me.closed=other.closed=true;Promise.resolve().then(()=>other.off.forEach(f=>f()))};
   const port=(me,other)=>({name:PORT,sender:{id:'x',frameId:0,url:w.senderUrl??'https://www.youtube.com/watch',tab:{id:w.tab??1}},onMessage:{addListener:f=>me.on.push(f)},onDisconnect:{addListener:f=>me.off.push(f)},
@@ -61,6 +65,8 @@ function page(o={}){
   fetch(url,init){w.requests.push({url,init,at:now});const file=w.file(url),r={url,type:'cors',status:200,ok:true,redirected:false,headers:{get:()=>w.mime(file)},body:new ReadableStream({start(c){c.enqueue(new Uint8Array(file));c.close()}}),...w.response};
    return w.latency?new Promise((ok,no)=>{const id=realm.setTimeout(()=>ok(r),w.latency);init.signal.addEventListener('abort',()=>{realm.clearTimeout(id);no(Error('private'))})}):w.hold?w.hold.then(()=>r):w.fail?Promise.reject(Error('private')):Promise.resolve(r)}};
  const images=createImagePipeline({realm,document:doc,api,status:code=>w.status.push(code),target:()=>w.target});
+ // The real renderer, for the structure of a comment. It draws on nothing here.
+ let made=null;const renderer=()=>made??=require('../../src/youtube-chat.js').createRenderer({state:{overlayRoot:null,overlaySurface:null,laneStates:[],activeDanmaku:new Map(),rendererGeneration:0,runtimeSettings:w.settings,currentChatMode:w.mode??'live'},document:doc,window:{LiveFlowPhase5Tuning:tuning},performance:realm.performance,overlayCore:overlay,schedulerFoundations:{},geometryCore:{},phase5Tuning:tuning.CURRENT,PHASE3_UNTUNED_RUNTIME:{},images});
  Object.assign(w,{doc,realm,images,now:()=>now,urls:()=>w.requests.map(r=>r.url),shown:()=>doc.root.all('img').length,
   send:m=>{let out;for(const f of w.listeners)f(m,{id:'x',url:'chrome-extension://x/popup/popup.html'},v=>{out=v});return out},
   move(ms){const end=now+ms;for(;;){const next=[...w.timers].filter(([,t])=>t.at<=end).sort((x,y)=>x[1].at-y[1].at||x[0]-y[0])[0];if(!next)break;w.timers.delete(next[0]);now=Math.max(now,next[1].at);next[1].f()}now=end},
@@ -69,11 +75,12 @@ function page(o={}){
   // The head of Pending, as the renderer hands it over: read only when the check runs.
   ahead(list,settings=w.settings){w.aheadReads=(w.aheadReads??0);images.ahead(()=>{w.aheadReads++;return list.map(m=>({message:m,normalized:overlay.normalizeDanmakuMessage(m),settings}))},()=>w.playing!==false)},
   // The same steps as the renderer: measure, draw with the same plan, offer, confirm.
-  launch(message,{confirm=true,current=true,measured=true,size=true}={}){
+  launch(message,{confirm=true,current=true,measured=true,size=true,built=false}={}){
    const normalized=overlay.normalizeDanmakuMessage(message),first=measured?images.plan(message,normalized,w.settings,true):null,again=overlay.normalizeDanmakuMessage(message),plan=images.plan(message,again,w.settings,false);if(first)a.equal(plan,first);
-   const node=new Node('div'),span=new Node('span'),slots=[];node.born=now;if(plan.avatar){const avatar=new Node('span');node.appendChild(avatar);slots.push({avatar})}node.appendChild(span);doc.root.appendChild(node);let compact=0;
+   let node,compact=0;const slots=[];if(built){node=renderer().createDanmakuNode(again,w.settings,slots,plan);node.born=now;doc.root.appendChild(node)}else{
+   node=new Node('div');const span=new Node('span');node.born=now;if(plan.avatar){const avatar=new Node('span');node.appendChild(avatar);slots.push({avatar})}node.appendChild(span);doc.root.appendChild(node);
    for(const run of overlay.getRenderableMessageRuns(again,w.settings)){const t=new Node('#text');t.data=run.type==='text'?run.text:run.alt;
-    if(run.type==='image'&&plan.framed(run)){const places=again.emojiPlaces===true,box=new Node('span'),hold=places?null:new Node('span'),small=places||plan.compact(run);if(small){if(hold)hold.style.visibility='hidden';box.setAttribute('role','img');box.setAttribute('aria-label',t.data)}if(hold){hold.appendChild(t);box.appendChild(hold)}span.appendChild(box);slots.push({run,box,hold,compact:small,places});if(small)compact++}else{span.appendChild(t);if(run.type==='image')slots.push({run})}}
+    if(run.type==='image'&&plan.framed(run)){const places=again.emojiPlaces===true,box=new Node('span'),hold=places?null:new Node('span'),small=places||plan.compact(run);if(small){if(hold)hold.style.visibility='hidden';box.setAttribute('role','img');box.setAttribute('aria-label',t.data)}if(hold){hold.appendChild(t);box.appendChild(hold)}span.appendChild(box);slots.push({run,box,hold,compact:small,places});if(small)compact++}else{span.appendChild(t);if(run.type==='image')slots.push({run})}}}
    const x={node,compact,avatar:plan.avatar,text:node.text,scope:w.scope,record:{},association:{pendingOwner:{}},image:null,live:current};
    images.offer(node,again,slots,plan);
    // As the renderer reads a comment: in the lengths of the player, whatever it is scaled to at that moment.
