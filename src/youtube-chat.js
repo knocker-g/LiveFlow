@@ -460,8 +460,7 @@
             state.overlayRoot.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:20;overflow:hidden;contain:layout paint;';
             state.overlaySurface = document.createElement('div');
             state.overlaySurface.id = 'liveflow-danmaku-surface';
-            // A browser that darkens pages by itself turns dark outlines white. The comments keep the colours given here.
-            state.overlaySurface.style.cssText = 'position:absolute;pointer-events:none;overflow:hidden;contain:layout paint;color-scheme:only light;';
+            state.overlaySurface.style.cssText = 'position:absolute;pointer-events:none;overflow:hidden;contain:layout paint;';
             state.overlaySurface.style.opacity = String((state.runtimeSettings.opacityPercent ?? 80) / 100);
             const ruler = document.createElement('div');
             ruler.style.cssText = `position:absolute;left:0;top:0;width:${rulerLength}px;height:${rulerLength}px;visibility:hidden;pointer-events:none;`;

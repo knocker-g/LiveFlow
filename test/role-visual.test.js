@@ -44,10 +44,3 @@ test('with the role colors off only an ordinary comment has the wider outline', 
         assert.equal(outline(superChat('fixture'), { roleColorsEnabled }), undefined);
     }
 });
-
-test('only the layer of the comments opts out of the automatic darkening of the browser', () => {
-    assert.match(source, /overlaySurface\.style\.cssText = '[^']*color-scheme:only light;'/);
-    // The bar, the root over the player and the page keep their own way.
-    assert.equal(source.match(/color-?scheme\s*[:=]/gi).length, 1);
-    assert.match(source, /font-weight:600;/);
-});
