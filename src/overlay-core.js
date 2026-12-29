@@ -197,6 +197,13 @@
         return normalized;
     }
 
+    // The outline of a comment: its own letters in the dark colour, moved to eight sides. A browser that darkens a page by itself makes a dark
+    // stroke white; it leaves a shadow as it is.
+    const OUTLINE_SIDES = Object.freeze([[1, 0], [-1, 0], [0, 1], [0, -1], [.71, .71], [-.71, .71], [.71, -.71], [-.71, -.71]]);
+    function createOutlineShadow(width, color) {
+        return OUTLINE_SIDES.map(([x, y]) => `${(x * width / 2).toFixed(2)}px ${(y * width / 2).toFixed(2)}px 0 ${color}`).join(',');
+    }
+
     function withCssColorAlpha(value, alpha = 0.8) {
         if (typeof value !== 'string' || !Number.isFinite(alpha) || alpha < 0 || alpha > 1) return '';
         const match = value.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i);
@@ -748,6 +755,7 @@
         getRenderableMessageRuns,
         normalizeYouTubeColor,
         normalizeMessageColors,
+        createOutlineShadow,
         withCssColorAlpha,
         calculateLaneCount,
         selectAvailableLane,
