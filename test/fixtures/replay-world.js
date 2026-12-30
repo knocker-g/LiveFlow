@@ -34,10 +34,15 @@ async function replay({ position, reply, w = world(), tab = 1 }) {
             const said = await reply(read);
             return said instanceof Response ? said : new Response(JSON.stringify(said));
         } }) });
+    // Where each accepted comment went: DUE is handed to the display, the others are the reasons why not.
+    const went = new Map(), note = event => { for (const change of event.changes) { const past = went.get(change.occurrence) ?? []; if (past.at(-1) !== change.to) went.set(change.occurrence, [...past, change.to]); } };
     let port, waiting = 0;
     const config = { sourceObservation: () => A.observation(candidate, channel), document: page.document, route: channel.route, readFacts: () => A.ownerFacts(candidate, () => waiting), readPendingCount: () => waiting,
         clock: page.realm.performance, timers: page.realm, entropy: bytes => crypto.getRandomValues(bytes), AbortController, transport, core, control,
-        provenance: { connect(p) { port = p; }, onParserAudit() {}, onTemporalTransition(_e, t) { s.transitions.push(t); }, onDisposition(_e, t) { s.dispositions.push(t); } }, onPins: told => pins.push(told),
+        provenance: { connect(p) { port = p; }, onParserAudit() {}, onTemporalTransition: note, onDisposition() {} },
+        // The display side: each scope lasts until its waiting comments are taken back.
+        pendingScopePort: { connect: () => { const leases = new WeakMap(); return { status: () => ({}), open: () => { const scope = {}; s.scopes.push('OPEN'); return scope; }, terminal: () => { s.scopes.push('END'); },
+            lease: scope => { const lease = {}; leases.set(lease, Object.freeze({ document: page.document, scope, pendingOwner: {} })); return lease; }, resolveLease: lease => leases.get(lease) }; } }, onPins: told => pins.push(told),
         onBatch: messages => { batches.push(messages.length); for (const m of messages) shown.push([m.message, m.replayOffsetMsec / 1000, Math.round(film.position * 1000) / 1000]); } };
     const owner = createSuccessorOwner(config, A.mint(candidate));
     assert.ok(owner, 'an owner is made');
@@ -47,7 +52,7 @@ async function replay({ position, reply, w = world(), tab = 1 }) {
     assert.equal(await A.prepareTransport(channel, candidate, port, () => true), true);
     assert.equal(start.receive(A.envelope(candidate, start.operationId)), true);
     assert.equal(A.confirmAdmission(channel, candidate, port), true);
-    const s = { w, v, film, owner, reads, shown, pins, batches, transitions: [], dispositions: [], status: () => owner.status(), hold: n => { waiting = n; }, ids: () => shown.map(x => x[0]),
+    const s = { w, v, film, owner, reads, shown, pins, batches, scopes: [], went, page, status: () => owner.status(), hold: n => { waiting = n; }, ids: () => shown.map(x => x[0]),
         // Lets the video run and tells the owner about it four times a second, as the page does.
         async play(sec) {
             for (let i = 0; i < Math.round(sec * 20); i++) {
@@ -70,7 +75,7 @@ function service(rows, { stretch = 40, wait = 20000, first = 0, more = () => [] 
     return read => {
         const from = read.asked !== null ? read.asked / 1000 : end ?? first;
         end = from + stretch;
-        return answer([...more(read), ...rows.filter(([at]) => at >= from && at < end).map(([at, id]) => row(at * 1000, comment(id)))], wait);
+        return answer([...more(read), ...rows.filter(([at]) => at >= from && at < end).map(([at, id]) => row(Math.round(at * 1000), comment(id)))], wait);
     };
 }
 module.exports = { replay, service, answer, row, comment };

@@ -1228,6 +1228,9 @@ function reloadReason(body, consumed) {
         let suspensionCandidate = null, adSeekPending = false, adSeekSince = null, pausedRecovery = null, awaiting = null, replacedOps = 0;
         let heldEnd = null, heldFrom = null, behind = false, behindCount = 0;
         let coverEnd = null, spentWindow = null;
+        // ahead: the comments that were read ahead of a seek, kept only while it lasts. bridging: they are used again until the answer for the new position.
+        // shownTo: the last offset that was handed on meanwhile. coverFrom: where a first answer begins that did not reach the start. gaps: the last offsets before comments that were dropped for the limit.
+        let ahead = null, bridging = false, shownTo = null, coverFrom = null, gaps = [];
         // main: the last known position of the content. move: a change of it that no recovery has answered yet.
         // playMs counts the time outside ads. adSince: an ad was seen since the last recovery.
         let main = null, other = null, move = null, adSince = false, playMs = 0, trackedAt = null, trackedAd = false, wasSeeking = false;
@@ -1530,14 +1533,41 @@ function reloadReason(body, consumed) {
                 ['READING', 'BUFFER_PAUSED'].includes(state.phase) && kind === 'SEQUENTIAL' && (!flight || flight.kind === 'SEQUENTIAL') &&
                 pending.length > 0 && Number.isFinite(coverEnd));
         }
-        function clearPending(keep = false) {
+        // What was read ahead, taken out at the start of a seek. Only from an ordinary stretch that is known, or from one that is already used again.
+        function setAhead() {
+            if (!privateReplay || !origins || !main || other || Number.isFinite(heldEnd) || !Array.isArray(pending) || !pending.length ||
+                !Array.isArray(pendingOrigins) || pendingOrigins.length !== pending.length || !Number.isFinite(coverEnd) ||
+                !(bridging || kind === 'SEQUENTIAL' && ['READING', 'BUFFER_PAUSED'].includes(state.phase))) return;
+            const from = main.at * 1000;
+            ahead = { pending, origins: pendingOrigins, from: Math.max(from, coverFrom ?? 0), end: Math.min(coverEnd, ...gaps.filter(at => at >= from)), gaps, coverFrom };
+            pending = []; pendingOrigins = [];
+        }
+        function dropAhead(old, reason = 'TEMPORAL_REPLACED') {
+            if (!old) return;
+            replaced += old.pending.length;
+            origins.discard(old.origins, reason);
+        }
+        // Forward into what was already read without a gap: these comments are shown at their times until the answer for the new position.
+        // Only the display goes on. The read for the new position is the same, at the same time.
+        function useAhead(old, f) {
+            const at = f.currentTime * 1000;
+            if (!old || pending.length || recovery?.reason !== 'SEEK' || awaiting !== null || !Number.isFinite(at) || at < old.from || at >= old.end) { dropAhead(old); return; }
+            const past = old.pending.map(message => !(message.replayOffsetMsec >= at));
+            dropAhead({ pending: old.pending.filter((_, i) => past[i]), origins: old.origins.filter((_, i) => past[i]) });
+            pending = old.pending.filter((_, i) => !past[i]); pendingOrigins = old.origins.filter((_, i) => !past[i]);
+            ({ gaps, coverFrom } = old); bridging = true;
+        }
+        // seeking: what was read ahead stays set aside. joining: what was already handed on for the new position stays with the display.
+        function clearPending(keep = false, { seeking = false, joining = false } = {}) {
             recoveredRunway=null;
-            retirePresentation();
+            if (!joining) retirePresentation();
+            if (!seeking) { const old = ahead; ahead = null; dropAhead(old); }
+            bridging = false; shownTo = null;
             paused = false; deferred = false; behind = false;
             if (keep) { heldFrom = main?.at ?? null; if (heldEnd === null) { heldEnd = coverEnd; } }
             else {
             const removedOrigins = pendingOrigins;
-            pendingOrigins = []; heldEnd = null; heldFrom = null;
+            pendingOrigins = []; heldEnd = null; heldFrom = null; gaps = []; coverFrom = null;
             replaced += pending.length; pending = [];
             if (origins && removedOrigins?.length) origins.discard(removedOrigins, 'TEMPORAL_REPLACED');
             }
@@ -1749,7 +1779,7 @@ function reloadReason(body, consumed) {
                 if (!seekObserved) {
                     seekObserved = true; seekEpoch++;
                     if (foregroundActive && !unsentForeground()) { if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; } }
-                    abortActive('SEEK_STARTED'); clearPending(); recovery = null; kind = 'SEQUENTIAL';
+                    setAhead(); abortActive('SEEK_STARTED'); clearPending(false, { seeking: true }); recovery = null; kind = 'SEQUENTIAL';
                     if (foregroundActive) { foregroundActive = false; foregroundResult = 'SEEK_ABORTED'; }
                     pausedRecovery = null;
                     if (!event('SEEK_STARTED', { retainsUnusedReanchor: !flight && retained(), awaitingRecovery: awaiting !== null })) return false;
@@ -1805,7 +1835,9 @@ function reloadReason(body, consumed) {
             }
             if (seekObserved) {
                 seekObserved = false;
-                if (!event('SEEK_COMPLETED', { retainsUnusedReanchor: !flight && retained() }) || !recoverOrAwait('SEEK', f)) return false;
+                const old = ahead; ahead = null;
+                if (!event('SEEK_COMPLETED', { retainsUnusedReanchor: !flight && retained() }) || !recoverOrAwait('SEEK', f)) { dropAhead(old); return false; }
+                useAhead(old, f);
             }
             // Known unready media waits without treating a historical readiness
             // sample as permanent authorization. Revalidated again at dispatch.
@@ -1828,6 +1860,8 @@ function reloadReason(body, consumed) {
             pendingOrigins = slots?.pending || null;
             if (!selection) { terminal('REPLAY_TEMPORAL_INVALID'); return null; }
             pending = selection.pending; dropped += selection.capacityDropped;
+            gaps = gaps.filter(at => at >= f.currentTime * 1000); if (selection.capacityDropped) gaps.push(lastOffset(pending) ?? 0);
+            if (bridging && selection.due.length) shownTo = Math.max(shownTo ?? 0, lastOffset(selection.due));
             const schedulerKnown = Number.isInteger(f.schedulerPendingCount) && f.schedulerPendingCount >= 0;
             runway = selection.due.length > 0 || (schedulerKnown && f.schedulerPendingCount > 0)
                 ? core.transitionReplayRunwayDepletionEpisode(runway, 'RUNWAY_POSITIVE')
@@ -1869,7 +1903,7 @@ function reloadReason(body, consumed) {
                         sequenceCurrent: true, generationCurrent: true, revisionCurrent: true, lifecycleCurrent: true,
                         targetCurrent: true, modeReplay: binding.mode === 'replay', visible: current.visible,
                         navigationPending: false, adActive: current.adActive, seekActive: current.seeking,
-                        reanchorActive: kind === 'REANCHOR' && !Number.isFinite(recovery?.after), singleFlightLock: false,
+                        reanchorActive: kind === 'REANCHOR' && !Number.isFinite(recovery?.after) && !bridging, singleFlightLock: false,
                         controlSuspended: state.phase === 'SUSPENDED', videoCurrent: current.video === binding.video,
                         mediaPaused: current.paused, mediaEnded: current.ended, mediaSeeking: current.seeking,
                         playerTimingValid: core.validatePlayerSeekOffset(current.currentTime, current.duration) !== null,
@@ -2199,7 +2233,11 @@ function reloadReason(body, consumed) {
                 const fresh = wait ? null : make('SEQUENTIAL', next);
                 if (!fresh && !wait || !currentFlight(ticket)) { terminal('REPLAY_NO_FRESH_CHAIN'); return; }
                 if (type === 'REANCHOR') {
-                    if (recoveryReason !== 'COVERAGE_HOLE') { clearPending(); start = offset / 1000; }
+                    if (recoveryReason !== 'COVERAGE_HOLE') {
+                        // What was handed on since the seek is not taken from this answer again.
+                        const to = bridging ? shownTo : null;
+                        clearPending(false, { joining: bridging }); start = Math.max(offset, to === null ? 0 : to + 250.5) / 1000;
+                    }
                     if (!currentFlight(ticket)) return;
                     grant = wait ? null : authorize(fresh, 'SEQUENTIAL', facts(), opening);
                     if (!grant && !wait) { rejectAudit(ticket, messages, 'REPLAY_NO_FRESH_CHAIN'); terminal('REPLAY_NO_FRESH_CHAIN'); return; }
@@ -2214,6 +2252,7 @@ function reloadReason(body, consumed) {
                 recovery = null;
                 if (recoveryReason === 'FOREGROUND') { foregroundActive = false; foregroundResult = 'SUCCESS'; }
                 accepted++; ticket.accepted = true;
+                if (type === 'BOOTSTRAP') coverFrom = messages.length ? Math.min(...messages.map(message => message.replayOffsetMsec)) : null;
                 publishPins(ticket, messages, type !== 'SEQUENTIAL', type === 'BOOTSTRAP' ? initialTarget : offset);
                 if (origins) {
                     const occurrences = captureOrigin(ticket, b, messages);
@@ -2282,7 +2321,7 @@ function reloadReason(body, consumed) {
             stop() { control.invalidateOwnerPolicyContext(policyContext);
                 cancelWake(); invalidate(authority); invalidate(seekAuthority); authority = null; seekAuthority = null;
                 dropSpares(); slot = null; grant = null; registry = null; seekAuthorityToken = null;
-                const removedOrigins = pendingOrigins;
+                const removedOrigins = pendingOrigins, old = ahead; ahead = null; bridging = false; dropAhead(old, 'OWNER_TERMINAL');
                 pendingOrigins = []; pending = []; recovery = null; suspensionCandidate = null; foregroundActive = false;
                 adSeekPending = false; adSeekSince = null; pausedRecovery = null; awaiting = null; spentWindow = null;
                 if (origins && removedOrigins?.length) origins.discard(removedOrigins, 'OWNER_TERMINAL');
