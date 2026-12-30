@@ -680,6 +680,14 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         offer(node, message, slots, plan) {
             if (state === 'ARMED' && node) offers.set(node, { message, slots, plan }); else markPlaces(slots);
         },
+        // A picture that is here already, for the pinned message. It is never asked for: no request, no grant and no place in the store.
+        // The address belongs to the one who takes it. It points to the same checked bytes and is given back with `release`.
+        borrow(run) {
+            const url = live() && run?.isCustomEmoji === true ? getImageCandidate(run, EMOJI) : null, image = url && store.get(keyOf(EMOJI, url));
+            if (!image || image.state !== 'READY' || !image.data || image.width !== image.height) return null;
+            const src = makeUrl(image);
+            return { src, release() { realm.URL.revokeObjectURL(src); } };
+        },
         // The size the renderer read for this node before its launch, and how it reads it. Only a size of the node offered here is kept.
         measured(node, rect, read) {
             const offer = state === 'ARMED' && node ? offers.get(node) : null;

@@ -643,6 +643,15 @@
             });
         }
 
+        // The lines of the captions as they are on the screen, for what is laid over the picture beside the comments.
+        function readCaptionBoxes() {
+            const player = getCurrentMainMedia()?.player;
+            return player ? Array.from(player.querySelectorAll('.ytp-caption-segment, .ytp-caption-window-container .captions-text')).filter(element => {
+                const style = window.getComputedStyle(element);
+                return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+            }).map(element => element.getBoundingClientRect()) : [];
+        }
+
         function isCaptionTrackEnabled(player) {
             return player?.querySelector?.('.ytp-subtitles-button[aria-pressed="true"]') !== null;
         }
@@ -1378,7 +1387,7 @@
                 return marked;
             },
             noteSurface, surfaceFrame, forgetSizes,
-            snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, isCaptionTrackEnabled,
+            snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, readCaptionBoxes, isCaptionTrackEnabled,
             createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
             prepareDanmaku,
             recognizeProof(proof) { const receipt = lifecycleProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
@@ -2366,9 +2375,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function soon(fn){window.queueMicrotask(guarded(fn));}
     function guardedObserver(Ctor){if(!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(guarded(fn));observers.push(x);return x;}};}
     const MutationObserver=guardedObserver(window.MutationObserver),ResizeObserver=guardedObserver(window.ResizeObserver);
-    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
+    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();pinned?.dispose();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
 
-    let avoidArea = null;
+    let avoidArea = null, pinned = null;
     const privateBridge = session.createBridge();
     const PHASE3_UNTUNED_RUNTIME = Object.freeze({
         geometryEpsilon: 1,
@@ -2499,6 +2508,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         }
         sharedBar?.setEnabled(userEnabled);
         avoidArea?.refresh();
+        pinned?.refresh();
         if (action?.type !== "set-user-enabled") privateBridge.synchronize();
         return transition;
     }
@@ -2700,6 +2710,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         });
         if (overlaySurface) overlaySurface.style.opacity = String(snapshot.opacityPercent / 100);
         if (fontMetricsChanged) phase3Runtime?.markGeometryDirty(geometryCore.DIRTY_SIGNALS.FONT_METRICS);
+        pinned?.restyle();
     }
 
     function refreshManagementBarPlacement() {
@@ -2768,7 +2779,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             if (adActive === playbackContextWasAd) return;
             playbackContextWasAd = adActive;
             privateBridge.synchronize(); cleanupOverlay();
-            avoidArea?.refresh();
+            avoidArea?.refresh(); pinned?.refresh();
         });
         playbackContextObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
     }
@@ -2860,7 +2871,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function handleNavigationStart() {
         avoidArea?.interrupt();
-        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); }
+        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); pinned?.clear(); }
     }
 
     function handlePageHide(event) {
@@ -2875,6 +2886,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function handleVisibilityChange() {
         privateBridge.synchronize();
+        pinned?.refresh();
         if (document.hidden) { avoidArea?.interrupt(); setReadIndicatorState('idle'); cleanupOverlay(); }
     }
 
@@ -2937,7 +2949,13 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     avoidArea = createAvoidArea({ document, window, overlayCore, MutationObserver, ResizeObserver,
         media: getCurrentMainMedia, frame: renderer.surfaceFrame, displayActive: isEffectiveDisplayActive,
         current: () => live && session.managementCurrent(), key: () => videoKey(window.location.href),
-        label: () => managementUI.message('areaFrame'), changed: () => managementUI.schedule() });
+        label: () => managementUI.message('areaFrame'), changed: () => { managementUI.schedule(); pinned?.schedule(); } });
+    const { createPinnedDisplay } = require('./pinned-display.js'), { pinMemoryOf } = require('./pinned-message.js');
+    pinned = createPinnedDisplay({ document, window, MutationObserver, ResizeObserver, memory: pinMemoryOf(document), later, cancel: cancelLater,
+        media: getCurrentMainMedia, key: () => videoKey(window.location.href), active: isEffectiveDisplayActive, settings: () => runtimeSettings,
+        avoid: () => avoidArea.shown(), captions: () => renderer.readCaptionBoxes(),
+        borrow: run => { try { return session.images?.borrow?.(run) ?? null; } catch { return null; } },
+        label: () => managementUI.message('pinnedLabel') });
 
     const contentHandoff = createContentHandoff({
         state: {
@@ -2969,7 +2987,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         onBatch(messages, scope, handle, pendingOwner, productLease) {
             if (handle && contentHandoff.registerBatch(handle)) contentHandoff.processRegisteredBatch(handle, productLease);
             else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);
-        }, setReadIndicatorState });
+        }, onPins: told => pinned.told(told), setReadIndicatorState });
 
     listen(window,'yt-navigate-start', handleNavigationStart);
     listen(window,'yt-navigate-finish', detectPage);
@@ -2980,19 +2998,20 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     listen(window,'orientationchange', handleGeometryChange);
     listen(window,'pause', handleReplayMediaContextChange, true);
     listen(window,'seeking', handleReplayMediaContextChange, true);
+    listen(window,'seeking', () => pinned.refresh(), true);
     listen(window,'ratechange', handleReplayMediaContextChange, true);
     for (const signal of ['play','playing','seeked','loadedmetadata','loadeddata','canplay','timeupdate','load']) {
         // Notifications only: actual native facts, never event payloads, authorize work.
-        listen(window,signal, () => privateBridge.synchronize(), true);
+        listen(window,signal, () => { privateBridge.synchronize(); if (signal !== 'load') pinned.refresh(); }, true);
     }
     listen(document,'fullscreenchange', handleGeometryChange);
     listen(window.visualViewport,'resize', handleGeometryChange);
     listen(window.visualViewport,'scroll', handleGeometryChange);
     // The area has its own look at sizes, because the geometry above answers only for a page that can be read now.
-    for (const signal of ['resize', 'orientationchange']) listen(window, signal, avoidArea.schedule);
+    for (const signal of ['resize', 'orientationchange']) listen(window, signal, () => { avoidArea.schedule(); pinned.schedule(); });
     for (const signal of ['resize', 'loadedmetadata']) listen(document, signal, avoidArea.schedule, true);
     listen(document.fonts, 'loadingdone', () => renderer.forgetSizes());
-    listen(document, 'fullscreenchange', () => { avoidArea.interrupt(); avoidArea.schedule(); });
+    listen(document, 'fullscreenchange', () => { avoidArea.interrupt(); avoidArea.schedule(); pinned.schedule(); });
     listen(window, 'blur', avoidArea.interrupt);
 
     function bindManagement(restorePresentation = false) {

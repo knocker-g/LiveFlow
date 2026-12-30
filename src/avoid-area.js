@@ -428,13 +428,19 @@ function createAvoidArea({ document, window, overlayCore, media, frame, current,
     function state() {
         return { area: !!area, paused: !!area && paused, editing: !!edit, judge: edit?.judge ?? null, mode: edit?.mode ?? null, modes: !!edit?.modes };
     }
+    // Where the area is on the screen now, for something else that is laid over the picture. Null when no comment is kept out.
+    function shown() {
+        if (disposed || !area || paused) return null;
+        const view = look();
+        return view && toScreen(area, view.picture);
+    }
     function dispose() {
         if (disposed) return;
         finish(); area = null; unmask(); watch(null);
         if (reserved !== null) window.cancelAnimationFrame(reserved);
         reserved = null; disposed = true;
     }
-    return Object.freeze({ state, begin, confirm, cancel: end, clear, mode, interrupt: end, schedule, refresh, launching, dispose });
+    return Object.freeze({ state, begin, confirm, cancel: end, clear, mode, interrupt: end, schedule, refresh, launching, shown, dispose });
 }
 
 module.exports = Object.freeze({ LIMITS, videoKey, pictureOf, visiblePart, largeEnough, judge, moved, stretched, handlesOf, fadeOf, maskImage, createAvoidArea });

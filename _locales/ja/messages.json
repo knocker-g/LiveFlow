@@ -280,5 +280,14 @@
   },
   "imageAgoSoon": {
     "message": "（1分以内）"
+  },
+  "showPinnedComments": {
+    "message": "固定コメントを表示"
+  },
+  "showPinnedDescription": {
+    "message": "配信者がチャットに固定したコメントを、映像の上部に表示します。"
+  },
+  "pinnedLabel": {
+    "message": "固定コメント"
   }
 }

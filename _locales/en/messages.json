@@ -280,5 +280,14 @@
   },
   "imageAgoSoon": {
     "message": " (within the last minute)"
+  },
+  "showPinnedComments": {
+    "message": "Show pinned messages"
+  },
+  "showPinnedDescription": {
+    "message": "Shows the message that the streamer has pinned, at the top of the video."
+  },
+  "pinnedLabel": {
+    "message": "Pinned message"
   }
 }

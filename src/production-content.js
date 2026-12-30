@@ -208,6 +208,7 @@ function createProductionBridge({ realm, successor, session }) {
                 } },
                 provenance: { connect: connectOwner, onParserAudit: (_event,value) => proof('audit',value),
                     onTemporalTransition: (_event,value) => proof('transition',value), onDisposition: (_event,value) => proof('temporal',value) },
+                onPins(told) { if (!retired) hooks.onPins?.(told); },
                 onBatch(messages, scope, handle, lease) {
                     productLease = lease;
                     retirementCoordinator?.bindLease(lease);

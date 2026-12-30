@@ -9,6 +9,7 @@
         ['comments-controls', 'showUsernames', 'showUsernames', 'checkbox'],
         ['comments-controls', 'roleColorsEnabled', 'roleColorsEnabled', 'checkbox', null, 'roleColorsDescription'],
         ['comments-controls', 'specialPresentationMode', 'specialPresentationMode', 'checkbox', null, 'specialCardsDescription'],
+        ['comments-controls', 'showPinnedComments', 'showPinnedComments', 'checkbox', null, 'showPinnedDescription'],
         ['other-controls', 'autoEnableLiveFlowWhenNativeChatClosed', 'chatClosedEnablesLiveFlow', 'checkbox'],
         ['other-controls', 'autoOpenNativeChatWhenLiveFlowDisabled', 'liveFlowOffOpensChat', 'checkbox']
     ];

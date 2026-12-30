@@ -15,7 +15,7 @@ function createSuccessorOwner(config, ticket) {
         ...(privateReplay?{readFacts:privateReplay.readFacts}:{})});
 }
 function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, transport,
-    core, control, entropy, AbortController: Controller, onBatch, pendingScopePort, provenance, terminalNotice = null,
+    core, control, entropy, AbortController: Controller, onBatch, onPins = null, pendingScopePort, provenance, terminalNotice = null,
     sourceObservation, privateReplay = null, privateLive = null }) {
     let initial, operationId;
     try {
@@ -462,24 +462,37 @@ function reloadReason(body, consumed) {
         return signal;
     }
     function parseResponse(ticket, payload, mode, countOmittedLiveActions = false) {
+        const pins = typeof onPins === 'function' && typeof core.collectPins === 'function' ? core.collectPins(ticket.pins = []) : null;
         const ordinary = mode === 'live' ? core.extractChatMessagesFromResponse : core.extractReplayChatMessagesFromResponse;
         const audit = parserAudits.get(ticket);
-        if (!audit) return ordinary.call(core, payload);
+        if (!audit) return ordinary.call(core, payload, pins);
         const create = mode === 'live' ? core.createLiveParserTrace : core.createReplayParserTrace;
         const parse = mode === 'live' ? core.extractLiveChatMessagesWithTrace : core.extractReplayChatMessagesWithTrace;
         try {
             if (typeof create === 'function' && typeof parse === 'function') audit.trace = create.call(core, { slots: true, countOmittedLiveActions });
         } catch (_) { origins.fault('PARSER_AUDIT_INCOMPLETE'); }
-        if (!audit.trace) { origins.fault('PARSER_AUDIT_INCOMPLETE'); return ordinary.call(core, payload); }
+        if (!audit.trace) { origins.fault('PARSER_AUDIT_INCOMPLETE'); return ordinary.call(core, payload, pins); }
         audit.observed = true;
         // The actual parser is executed once. Its original exception escapes to
         // the unchanged Owner failure handler, never to a fallback parser.
-        try { return parse.call(core, payload, audit.trace); }
+        try { return parse.call(core, payload, audit.trace, pins); }
         finally {
             try { audit.parser = audit.trace.snapshot(); }
             catch (_) { origins.fault('PARSER_AUDIT_INCOMPLETE'); }
         }
     }
+    // What an accepted answer told about the pinned message. It passes beside the comments: no occurrence, no disposition, no result.
+    // Whoever takes it can change nothing here, also not by failing.
+    function publishPins(ticket, messages, first, target = null, due = null) {
+        if (!ticket.pins || revoked || phase === 'TERMINAL') return;
+        const offsets = messages.map(message => message.replayOffsetMsec).filter(Number.isFinite), least = Math.min(target ?? Infinity, ...offsets);
+        try {
+            onPins({ source: originOwner, target: binding.targetId, mode: binding.mode, first, late: ticket.late === true, due, events: ticket.pins, latest: Math.max(0, ...messages.map(message => Number(message.timestampUsec) || 0)),
+                from: Number.isFinite(least) ? least : null, to: offsets.length ? Math.max(...offsets) : null });
+        } catch { /* It is only shown. */ }
+        ticket.pins = null;
+    }
+    function endPins() { try { if (typeof onPins === 'function') onPins({ source: originOwner, ended: true }); } catch { /* It is only shown. */ } }
     function finishParserAudit(ticket) {
         const audit = parserAudits.get(ticket);
         if (!audit) return;
@@ -661,6 +674,7 @@ function reloadReason(body, consumed) {
         context = null; spent.clear();
         notifyRevocation();
         clearTimer('deadline'); clearTimer('read');
+        endPins();
         if (replay) replay.stop();
         retirePresentation();
         if (flight) {
@@ -930,6 +944,8 @@ function reloadReason(body, consumed) {
             if (!currentFlight(ticket)) return;
             if(!await waitReady(ticket))return;
             if (privateLive) ticket.request = 'OPEN';
+            // Asked for clearly after its time: hidden, an advertisement, a long pause. Only the pinned message looks at this.
+            try { ticket.late = !(clock.now() - current.notBefore <= 3000); } catch { ticket.late = true; }
             const response = await transport('/youtubei/v1/live_chat/get_live_chat?prettyPrint=false', request);
             if (response.failure) ticket.request = 'ENDED';
             if(!await waitReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();ticket.request='ENDED';}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
@@ -965,6 +981,7 @@ function reloadReason(body, consumed) {
             accepted++;
             if(privateLive&&ticket.gaps!==undefined)drainedGaps=ticket.gaps;
             const occurrences = captureOrigin(ticket, binding, messages);
+            publishPins(ticket, messages, accepted === 1, null, validation.effectiveDelayMs);
             if(privateLive&&facts()?.visible===false){
                 if(!revoked&&phase!=='TERMINAL'){
                     origins?.discard(occurrences,'TEMPORAL_REPLACED');
@@ -2190,6 +2207,7 @@ function reloadReason(body, consumed) {
                 recovery = null;
                 if (recoveryReason === 'FOREGROUND') { foregroundActive = false; foregroundResult = 'SUCCESS'; }
                 accepted++; ticket.accepted = true;
+                publishPins(ticket, messages, type !== 'SEQUENTIAL', type === 'BOOTSTRAP' ? initialTarget : offset);
                 if (origins) {
                     const occurrences = captureOrigin(ticket, b, messages);
                     if (!currentFlight(ticket)) return;

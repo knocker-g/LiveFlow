@@ -64,7 +64,7 @@ test('every text comes from the two catalogs and every control has a name and a 
         for (const node of v.document.querySelectorAll('[data-i18n]')) assert.equal(node.textContent, v.text(node.dataset.i18n));
         const controls = [...v.document.querySelectorAll('input'), ...v.document.querySelectorAll('select')];
         assert.deepEqual(controls.map(node => node.dataset.setting).sort(), ['autoEnableLiveFlowWhenNativeChatClosed', 'autoOpenNativeChatWhenLiveFlowDisabled',
-            'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showUsernames', 'specialPresentationMode']);
+            'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showPinnedComments', 'showUsernames', 'specialPresentationMode']);
         for (const node of controls) {
             assert.ok(node.getAttribute('aria-label'));
             for (const id of (node.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)) assert.ok(v.get(id), id);
@@ -75,7 +75,7 @@ test('every text comes from the two catalogs and every control has a name and a 
         assert.equal(v.setting('showAvatars').checked, true);
         // Every choice of two is a switch, still a checkbox of the browser: Space, labels and screen readers work as usual.
         const switches = v.document.querySelectorAll('input').filter(node => node.type === 'checkbox');
-        assert.equal(switches.length, 6);
+        assert.equal(switches.length, 7);
         for (const node of switches) assert.deepEqual([node.getAttribute('role'), node.parentNode.tagName], ['switch', 'LABEL']);
         assert.equal(v.status(), '', 'nothing is told while images work');
     }

@@ -12,6 +12,7 @@
     const MAX_IMAGE_ALT_LENGTH = 160;
     const { classifyImageUrl } = require('./image-url-gate.js');
     const { markImageCandidate, markAuthorPhoto } = require('./image-candidate.js');
+    const { readPinAction } = require('./pinned-message.js');
 
     function normalizeDisplayText(value, maxLength) {
         return typeof value === 'string' ? value.slice(0, maxLength) : '';
@@ -173,7 +174,17 @@
         return [];
     }
 
-    function extractChatMessages(response, trace) {
+    // Takes what the same walk over the actions tells about a pinned message. It is no comment: no output, no count and no failure of the parser.
+    function collectPins(list) {
+        return (action, at) => {
+            try {
+                const event = readPinAction(action, renderer => ChatMessage.fromRenderer(renderer, 'text'));
+                if (event) list.push(at === undefined ? event : { ...event, at });
+            } catch { /* What is not understood is left out. */ }
+        };
+    }
+
+    function extractChatMessages(response, trace, pins = null, at) {
         const liveChat = response?.continuationContents?.liveChatContinuation;
         const source = liveChat?.actions;
         const actions = source || [];
@@ -196,6 +207,7 @@
             }
             const slot = trace?.slots ? beginParserSlot(trace, index) : null;
             const result = parseChatAction(action);
+            pins?.(action, at);
             if (trace) {
                 incrementTrace(trace, 'completedLeafActions');
                 if (result.length) incrementTrace(trace, 'normalizedOutputs', result.length);
@@ -212,8 +224,8 @@
         return messages;
     }
 
-    function extractChatMessagesFromResponse(response) {
-        return extractChatMessages(response, null);
+    function extractChatMessagesFromResponse(response, pins = null) {
+        return extractChatMessages(response, null, pins);
     }
 
     function extractContinuationFromResponse(response) {
@@ -796,7 +808,7 @@
         return Number.isSafeInteger(number) && number >= 0 ? number : null;
     }
 
-    function extractReplayMessages(response, trace) {
+    function extractReplayMessages(response, trace, pins = null) {
         const actions = response?.continuationContents?.liveChatContinuation?.actions;
         if (trace) {
             if (!Array.isArray(actions)) failTrace(trace, 'MISSING_ACTIONS');
@@ -813,11 +825,14 @@
             const offsetMsec = parseReplayOffsetMsec(replay?.videoOffsetTimeMsec);
             if (offsetMsec === null || !Array.isArray(replay.actions)) {
                 if (trace) incrementTrace(trace, 'rejectedEnvelopes');
+                // A comment of before the start is not shown. A message pinned before the start may still be pinned.
+                const early = Number(replay?.videoOffsetTimeMsec);
+                if (pins && early < 0 && Array.isArray(replay.actions)) for (const action of replay.actions) pins(action, early);
                 return [];
             }
             if (trace) incrementTrace(trace, 'expandedEnvelopes');
             const nested = { continuationContents: { liveChatContinuation: { actions: replay.actions } } };
-            return extractChatMessages(nested, trace).map((message) => ({ ...message, replayOffsetMsec: offsetMsec }));
+            return extractChatMessages(nested, trace, pins, offsetMsec).map((message) => ({ ...message, replayOffsetMsec: offsetMsec }));
         });
         if (trace && (trace.visitedOuterActions !== trace.outerActionCount || observeTraceLength(trace, messages) !== trace.normalizedOutputs)) {
             failTrace(trace, 'INCOMPLETE_TRAVERSAL');
@@ -825,8 +840,8 @@
         return messages;
     }
 
-    function extractReplayChatMessagesFromResponse(response) {
-        return extractReplayMessages(response, null);
+    function extractReplayChatMessagesFromResponse(response, pins = null) {
+        return extractReplayMessages(response, null, pins);
     }
 
     // CommonJS-only private observation. No raw data or trace setters are exported
@@ -876,7 +891,7 @@
         if (options.countOmittedLiveActions === true) trace.countOmittedLiveActions = true;
         return handle;
     }
-    function extractLiveChatMessagesWithTrace(response, handle) {
+    function extractLiveChatMessagesWithTrace(response, handle, pins = null) {
         const trace = replayParserTraces.get(handle);
         if (!trace || trace.mode !== 'live') throw new TypeError('INVALID_PARSER_TRACE');
         if (trace.state !== 'READY') {
@@ -885,7 +900,7 @@
         }
         trace.state = 'RUNNING';
         try {
-            const messages = extractChatMessages(response, trace);
+            const messages = extractChatMessages(response, trace, pins);
             if (trace.visitedLeafActions !== trace.completedLeafActions ||
                 trace.completedLeafActions !== trace.normalizedOutputs + trace.noMessageActions) failTrace(trace, 'INCOMPLETE_TRAVERSAL');
             trace.state = trace.reason ? 'UNKNOWN' : 'COMPLETE';
@@ -894,7 +909,7 @@
             failTrace(trace, 'PARSER_THROWN'); trace.state = 'UNKNOWN'; throw error;
         }
     }
-    function extractReplayChatMessagesWithTrace(response, handle) {
+    function extractReplayChatMessagesWithTrace(response, handle, pins = null) {
         const trace = replayParserTraces.get(handle);
         if (!trace) throw new TypeError('INVALID_PARSER_TRACE');
         if (trace.state !== 'READY') {
@@ -903,7 +918,7 @@
         }
         trace.state = 'RUNNING';
         try {
-            const messages = extractReplayMessages(response, trace);
+            const messages = extractReplayMessages(response, trace, pins);
             if (trace.visitedLeafActions !== trace.completedLeafActions ||
                 trace.completedLeafActions !== trace.normalizedOutputs + trace.noMessageActions ||
                 trace.visitedOuterActions !== trace.expandedEnvelopes + trace.rejectedEnvelopes) {
@@ -1946,7 +1961,7 @@
     };
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { ...api, createReplayParserTrace, extractReplayChatMessagesWithTrace, createLiveParserTrace, extractLiveChatMessagesWithTrace, createReplayTemporalTrace, selectReplayTemporalWithTrace };
+        module.exports = { ...api, collectPins, createReplayParserTrace, extractReplayChatMessagesWithTrace, createLiveParserTrace, extractLiveChatMessagesWithTrace, createReplayTemporalTrace, selectReplayTemporalWithTrace };
     }
     global.LiveFlowChatReadCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
