@@ -47,7 +47,7 @@ function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, 
             'evaluateReplayNormalResume', 'evaluateReplayBufferEarlyResume', 'classifyNearestReplayFuture',
             'transitionReplayEarlyResumeSuppression', 'evaluateReplayReadAheadCadence', 'classifyReplayReadAheadHorizon',
             'validateReplayChatReadResponse', 'extractReplayChatMessagesFromResponse', 'extractPlayerSeekContinuation',
-            'classifyReplayInitialStartupCoverage', 'summarizePlayerSeekResponse',
+            'classifyReplayInitialStartupCoverage', 'canUseFirstReplayAnswer', 'summarizePlayerSeekResponse',
             'classifySequentialContinuationProgress', 'getReplayCoverageAwareReadDelayMs',
             'hasReplayCurrentWindowCoverageHole', 'evaluateReplayCoverageHoleRepair', 'transitionReplayCoverageHoleEpisode',
             'classifyReplayCoverageHoleRepairResult',
@@ -1568,6 +1568,12 @@ function reloadReason(body, consumed) {
         function displaced(from, at, below, above, still = from.paused) {
             return at < from.at - below || at > from.at + (still ? 0 : (playMs - from.ms) / 1000 * Math.max(from.rate, lastRate ?? 1)) + above;
         }
+        // Whether the video did no more than play on since the first read was sent: a jump to the place of the last visit may come without a seek.
+        function playedOn(ticket) {
+            const f = facts(), now = time();
+            return !!f && now !== null && Number.isFinite(ticket.sentAt) && !f.seeking && !seekObserved && !move && f.currentTime >= start &&
+                f.currentTime <= start + (now - ticket.sentAt) / 1000 * Math.max(f.playbackRate, lastRate ?? 1) + 1;
+        }
         // Reads the state of the owned video only. It decides nothing here and sends nothing.
         function trackPosition(f) {
             if (!privateReplay) return;
@@ -2074,7 +2080,7 @@ function reloadReason(body, consumed) {
                 const current = facts();
                 if (!validMedia(current) || current.paused || phase === 'TERMINAL') { terminal('REPLAY_MEDIA_INVALID'); return; }
                 let offset = null;
-                if (type === 'BOOTSTRAP') { start = current.currentTime; initialTarget = core.validatePlayerSeekOffset(current.currentTime, current.duration); }
+                if (type === 'BOOTSTRAP') { start = current.currentTime; initialTarget = core.validatePlayerSeekOffset(current.currentTime, current.duration); ticket.sentAt = time(); }
                 if (type === 'REANCHOR') {
                     offset = core.validatePlayerSeekOffset(current.currentTime, current.duration);
                     ticket.moved = movedFor(recoveryReason, current.currentTime); ticket.movedEpoch = seekEpoch;
@@ -2154,7 +2160,8 @@ function reloadReason(body, consumed) {
                 if (type === 'BOOTSTRAP') {
                     retainReplaySeek(ticket,token,validation.continuationInfo.continuation,payload);
                     const alignment = control.evaluateInitialReplayAlignment({ targetOffsetMsec: initialTarget,
-                        coverage: core.classifyReplayInitialStartupCoverage(messages, initialTarget),
+                        coverage: core.canUseFirstReplayAnswer(payload, messages, initialTarget, validation.continuationInfo.timeoutMs) && playedOn(ticket)
+                            ? 'ALIGNED' : core.classifyReplayInitialStartupCoverage(messages, initialTarget),
                         reanchorEligible: available(seekAuthority, 'REANCHOR'), attempted: alignmentUsed });
                     if (alignment.action !== 'COMMIT_BOOTSTRAP') {
                         if (!currentFlight(ticket)) return;

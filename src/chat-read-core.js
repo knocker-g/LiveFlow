@@ -1174,6 +1174,34 @@
         return earliest <= targetOffsetMsec && targetOffsetMsec <= latest ? 'ALIGNED' : 'OUTSIDE';
     }
 
+    // Whether the first answer of a replay that begins in the first five seconds is used as it is, although no comment of it proves the position.
+    // Every time in the answer must be known. Then either something written by a viewer stands at or before the start, or the first comment
+    // comes no later than the wait that the server stated, before which no other answer could be asked for. In doubt the answer is no.
+    const FIRST_ANSWER_START_MSEC = 5000, FIRST_ANSWER_GAP_MSEC = 20000;
+    // What a viewer wrote, in the list and at its own time. Nothing pinned, no ticker, notice, poll, placeholder, deletion or replacement.
+    const WRITTEN_BY_VIEWERS = ['liveChatTextMessageRenderer', 'liveChatMembershipItemRenderer', 'liveChatPaidMessageRenderer', 'liveChatPaidStickerRenderer',
+        'liveChatSponsorshipsGiftPurchaseAnnouncementRenderer', 'liveChatSponsorshipsGiftRedemptionAnnouncementRenderer'];
+    function canUseFirstReplayAnswer(response, messages, startMsec, statedWaitMsec) {
+        const actions = response?.continuationContents?.liveChatContinuation?.actions;
+        if (!Number.isSafeInteger(startMsec) || startMsec < 0 || startMsec >= FIRST_ANSWER_START_MSEC || !Array.isArray(actions) ||
+            !Array.isArray(messages) || !messages.length || !messages.every(message => Number.isSafeInteger(message?.replayOffsetMsec) && message.replayOffsetMsec >= startMsec)) return false;
+        let written = false;
+        for (const entry of actions) {
+            const replay = entry?.replayChatItemAction;
+            if (!replay) { if (entry?.addChatItemAction) return false; continue; }
+            const at = parseReplayOffsetMsec(replay.videoOffsetTimeMsec);
+            // Before the start of the stream: known, but no evidence.
+            if (at === null && /^-[1-9]\d*$/.test(replay.videoOffsetTimeMsec)) continue;
+            if (at === null || !Array.isArray(replay.actions)) return false;
+            if (at <= startMsec) written ||= replay.actions.some(action => WRITTEN_BY_VIEWERS.some(kind => {
+                const stamp = action?.addChatItemAction?.item?.[kind]?.timestampUsec;
+                return typeof stamp === 'string' && /^[1-9]\d*$/.test(stamp);
+            }));
+        }
+        return written || Number.isFinite(statedWaitMsec) &&
+            Math.min(...messages.map(message => message.replayOffsetMsec)) - startMsec <= Math.min(statedWaitMsec, FIRST_ANSWER_GAP_MSEC);
+    }
+
     function countReplayTimestampedActions(response) {
         const actions = response?.continuationContents?.liveChatContinuation?.actions;
         if (!Array.isArray(actions)) return 0;
@@ -1890,6 +1918,7 @@
         summarizeReplayDisplayableTargetHole,
         summarizeReplayDisplayableAccounting,
         classifyReplayInitialStartupCoverage,
+        canUseFirstReplayAnswer,
         countReplayTimestampedActions,
         classifySequentialContinuationProgress,
         classifyReplayTemporalProgress,
