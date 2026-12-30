@@ -2,7 +2,7 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const core = require('../src/chat-read-core.js');
 const { readPinAction, createPinMemory, createPinnedMessage, MOST } = require('../src/pinned-message.js');
-const { placeOf, secondsOf } = require('../src/pinned-display.js');
+const { placeOf, secondsOf, createDue } = require('../src/pinned-display.js');
 
 const TYPE = 'LIVE_CHAT_BANNER_TYPE_PINNED_MESSAGE';
 const renderer = (id, text = 'text ' + id, more = {}) => ({ id, message: { runs: [{ text }] }, authorName: { simpleText: 'name' }, authorExternalChannelId: 'owner', timestampUsec: '100', ...more });
@@ -186,6 +186,16 @@ test('nothing grows without a bound', () => {
     v.read([...list, wrap(9e6, comment('x'))], 0);
     assert.equal(v.at(1000 * (3 * MOST.events - 1)), `PINNED:text i${3 * MOST.events - 1}`);
     assert.equal(v.at(5000), 'UNKNOWN', 'what was dropped is not known any more');
+});
+
+test('a missed time is told by the steady clock, and a sleep by the clock of the day', () => {
+    let steady = 1000, day = 5e12;
+    const due = createDue({ steady: () => steady, day: () => day });
+    assert.equal(due.over(), -Infinity); due.set(null); assert.equal(due.over(), -Infinity);
+    due.set(5000); assert.equal(due.over(), -5000);
+    steady += 9000; day += 9000; assert.equal(due.over(), 4000);
+    day -= 1e9; assert.equal(due.over(), 4000, 'a clock that is set back hides nothing');
+    due.set(5000); steady += 100; day += 3.6e6; assert.ok(due.over() > 3e6, 'the computer slept');
 });
 
 test('the box keeps away from every other one, and there may be no place', () => {

@@ -11,6 +11,15 @@ const FORMS = Object.freeze(['OPEN', REST, 'ICON']);
 // Seconds: how long it stays open; how late the next answer may be before what is shown (or is to be shown) is not sure any more.
 const LIMITS = Object.freeze({ first: 7, least: 5, most: 15, again: 15, text: 2000, gap: 8, low: 0.5, late: 15, soon: 3, asleep: 60 });
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
+// How long ago the next answer was due, in milliseconds. The steady clock counts. The one of the day is asked only because the steady one
+// may stand still while the computer sleeps: it can make a state doubtful, and never sure.
+function createDue({ steady, day }) {
+    let at = null;
+    return Object.freeze({
+        set(ms) { at = Number.isFinite(ms) ? { steady: steady() + ms, day: day() + ms } : null; },
+        over: () => at === null ? -Infinity : Math.max(steady() - at.steady, day() - at.day)
+    });
+}
 // The time the site itself names for its own box, within bounds.
 const secondsOf = pin => clamp(pin.collapse ?? LIMITS.first, LIMITS.least, LIMITS.most);
 const apart = (a, b) => a.left + a.width <= b.left || b.left + b.width <= a.left || a.top + a.height <= b.top || b.top + b.height <= a.top;
@@ -56,11 +65,12 @@ const LOOK = `
     @media (pointer: coarse) { .box:not([data-form="OPEN"])::after { content: ""; position: absolute; inset: -.5em -.4em; } }
 `;
 
-function createPinnedDisplay({ document, window, memory, media, key, active, settings, avoid, captions, borrow, label, later, cancel, MutationObserver, ResizeObserver, now: clock = Date.now }) {
+function createPinnedDisplay({ document, window, memory, media, key, active, settings, avoid, captions, borrow, label, later, cancel, MutationObserver, ResizeObserver }) {
     const message = createPinnedMessage(memory);
     const mutations = MutationObserver ? new MutationObserver(() => schedule()) : null, sizes = ResizeObserver ? new ResizeObserver(() => schedule()) : null;
     let shown = null, watched = null, timer = null, frame = null, disposed = false, held = false, viewed = null;
-    let source = null, due = Infinity, aging = null;
+    let source = null, aging = null;
+    const due = createDue({ steady: () => window.performance.now(), day: Date.now });
 
     function watch(next) {
         if (watched?.player === next?.player && watched?.video === next?.video) return;
@@ -90,11 +100,11 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
         memory.of(video);
         return video;
     }
-    function forget() { message.clear(); source = null; due = Infinity; if (aging !== null) cancel(aging); aging = null; }
+    function forget() { message.clear(); source = null; due.set(null); if (aging !== null) cancel(aging); aging = null; }
     // The answers of a live chat come at times that are known. After the time of the next one, something may have been missed:
     // hidden, an advertisement, a long pause, a reader that stopped. What is to be shown anew is judged more strictly.
     function age() {
-        if (message.live() && clock() > due + (shown ? LIMITS.late : LIMITS.soon) * 1000) message.doubt();
+        if (message.live() && due.over() > (shown ? LIMITS.late : LIMITS.soon) * 1000) message.doubt();
     }
     function refresh() {
         if (disposed) return;
@@ -224,14 +234,14 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
             if (answer.ended) { if (answer.source === source) { message.ended(); refresh(); } return; }
             if (!answer.target || settle() !== answer.target) return;
             // Another reader, or a computer that slept: what was known does not go on.
-            const late = answer.late || clock() > due + LIMITS.asleep * 1000, first = answer.first || answer.source !== source;
+            const late = answer.late || due.over() > LIMITS.asleep * 1000, first = answer.first || answer.source !== source;
             source = answer.source;
             message.answer({ ...answer, first, late, place: (media()?.video.currentTime ?? NaN) * 1000 });
             if (aging !== null) cancel(aging);
             aging = null;
-            due = Number.isFinite(answer.due) ? clock() + answer.due : Infinity;
+            due.set(answer.due);
             // A picture that stands still tells no time, so this has a clock of its own.
-            if (due < Infinity) aging = later(() => { aging = null; refresh(); }, answer.due + LIMITS.late * 1000 + 100);
+            if (Number.isFinite(answer.due)) aging = later(() => { aging = null; refresh(); }, answer.due + LIMITS.late * 1000 + 100);
             refresh();
         },
         refresh, schedule,
@@ -244,4 +254,4 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
     });
 }
 
-module.exports = Object.freeze({ REST, LIMITS, placeOf, secondsOf, createPinnedDisplay });
+module.exports = Object.freeze({ REST, LIMITS, createDue, placeOf, secondsOf, createPinnedDisplay });
