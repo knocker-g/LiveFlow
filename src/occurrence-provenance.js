@@ -165,7 +165,7 @@ function createOccurrenceProvenance({ owner, document, binding, observe, observe
         let busy = false, retiredOccurrences = 0, retiredOrigins = 0;
         const preBeginTickets=new WeakSet(),preBeginProofs=new WeakSet();
         const terminalContent = new Set(['EXACT_ID_DUPLICATE', 'DISPLAY_SUPPRESSED', 'MEDIA_SUPPRESSED',
-            'VISIBILITY_FILTERED', 'ADMISSION_REJECTED']);
+            'VISIBILITY_FILTERED', 'RETRACTED', 'ADMISSION_REJECTED']);
         function blocked() {
             if (busy || delivering || notifyingTemporal || notifyingTransition) { fault('RETIREMENT_REENTRANT'); return true; }
             try {
@@ -312,7 +312,7 @@ function createOccurrenceProvenance({ owner, document, binding, observe, observe
                         o.rejected = true;
                     } else if (e.type === 'ITEM_REMOVED') {
                         if (o.removed) return fail(r, 'RETIREMENT_DUPLICATE');
-                        if (!['PRUNE_STALE', 'HARD_COUNT', 'SATURATION', 'STRUCTURAL', 'PENDING_OWNER', 'CONFIRMED_LAUNCH'].includes(e.source)) return fail(r, 'RETIREMENT_ITEM_UNKNOWN');
+                        if (!['PRUNE_STALE', 'HARD_COUNT', 'SATURATION', 'STRUCTURAL', 'PENDING_OWNER', 'RETRACTED', 'CONFIRMED_LAUNCH'].includes(e.source)) return fail(r, 'RETIREMENT_ITEM_UNKNOWN');
                         if (e.source === 'CONFIRMED_LAUNCH' && o.attempt !== e.attempt) return fail(r, 'RETIREMENT_ATTEMPT_UNKNOWN');
                         o.removed = true;
                     } else if (e.type === 'LAUNCH_CONFIRMED') {

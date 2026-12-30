@@ -309,8 +309,24 @@
                 removed: Object.freeze(removed) });
         }
 
+        // Comments that the stream took back while they waited. The order of the others and the turns of the launches stay as they were.
+        function retract(test) {
+            if (itemObserver) itemObserver.assertMutable();
+            const removed = items.filter(item => test(item.payload?.message) === true);
+            if (removed.length) {
+                const gone = new Set(removed);
+                let kept = 0;
+                for (const item of items) if (!gone.has(item)) items[kept++] = item;
+                items.length = kept;
+                selectionNonce += 1;
+            }
+            if (itemObserver) for (const item of removed) itemObserver.deliverItem(item, 'ITEM_REMOVED', 'RETRACTED');
+            return Object.freeze(removed);
+        }
+
         return Object.freeze({
             enqueue,
+            retract,
             pruneStale,
             enforceHardCount,
             relieveSaturation,

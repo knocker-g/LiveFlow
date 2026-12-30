@@ -12,7 +12,7 @@
     const MAX_IMAGE_ALT_LENGTH = 160;
     const { classifyImageUrl } = require('./image-url-gate.js');
     const { markImageCandidate, markAuthorPhoto } = require('./image-candidate.js');
-    const { readPinAction } = require('./pinned-message.js');
+    const { readPinAction, versionOf } = require('./pinned-message.js');
 
     function normalizeDisplayText(value, maxLength) {
         return typeof value === 'string' ? value.slice(0, maxLength) : '';
@@ -175,11 +175,21 @@
     }
 
     // Takes what the same walk over the actions tells about a pinned message. It is no comment: no output, no count and no failure of the parser.
+    // The actions come in their order. So a deletion of all that an author wrote holds up to the newest comment before it, and when none
+    // came before, up to just before the next one: what the author writes later in the same answer is a new comment.
     function collectPins(list) {
+        let newest = 0, open = [];
         return (action, at) => {
             try {
-                const event = readPinAction(action, renderer => ChatMessage.fromRenderer(renderer, 'text'));
-                if (event) list.push(at === undefined ? event : { ...event, at });
+                const added = action?.addChatItemAction?.item, stamp = added ? Number(Object.values(added)[0]?.timestampUsec) || 0 : 0;
+                if (stamp > 0) { newest = Math.max(newest, stamp); for (const event of open) event.stamp = stamp - 1; open = []; return; }
+                const read = readPinAction(action, renderer => ChatMessage.fromRenderer(renderer, 'text'));
+                if (!read) return;
+                const event = at === undefined ? read : { ...read, at };
+                if (event.type === 'DELETE_AUTHOR') { if (newest) event.stamp = newest; else open.push(event); }
+                const other = action.replaceChatItemAction?.replacementItem;
+                if (other) { event.version = null; try { event.version = versionOf(parseChatAction({ addChatItemAction: { item: other } })[0]); } catch { /* None that is known. */ } }
+                list.push(event);
             } catch { /* What is not understood is left out. */ }
         };
     }

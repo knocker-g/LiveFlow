@@ -85,3 +85,11 @@ test('what is not known is never a full account', () => {
     assert.equal(second.status, 'INCOMPLETE');
     counts(first);
 });
+
+test('one that was taken back has its own reason and is never lost', () => {
+    const w = world();
+    w.answer([['DUE', null, 'RETRACTED'], ['DUE', null, 'ADMITTED', ['RETRACTED']], ['DUE', null, 'ADMITTED', ['launch', 'commit', 'end']]]);
+    const shot = w.evidence.snapshot(), { displayable, bridgeFiltered, enqueued, schedulerExplicitDrop, staleDropped, displayed } = shot.observedCounts;
+    assert.deepEqual([shot.status, shot.faults.length], ['CONSERVED', 0]);
+    assert.deepEqual([displayable, bridgeFiltered, enqueued, schedulerExplicitDrop, staleDropped, displayed], [3, 1, 2, 1, 0, 1]);
+});

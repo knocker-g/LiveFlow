@@ -33,17 +33,33 @@ function readPinAction(action, parse) {
     return null;
 }
 
+// What tells one version of a comment from another one with the same name. Null for one that is not there or can not be shown.
+const versionOf = message => message ? JSON.stringify([message.messageType, message.message, message.purchaseAmountText, message.sticker?.url ?? '']) : null;
+
 // What has to outlive the reader of a video: a deleted message never comes back, and one that was opened by itself once is not opened so again.
 // One for a document, for one video at a time.
 function createPinMemory() {
     let key = null;
-    const deleted = new Set(), authors = new Map(), opened = new Set();
+    // `versions`: comments that were replaced, each with the version that holds now. Over the limit the one told longest ago is forgotten.
+    const deleted = new Set(), authors = new Map(), versions = new Map(), opened = new Set();
     const bounded = set => { while (set.size > MOST.deleted) set.delete(set.keys().next().value); };
     return Object.freeze({
-        of(next) { if (next !== key) { key = next; deleted.clear(); authors.clear(); opened.clear(); } },
-        remove(item) { if (item) { deleted.add(item); bounded(deleted); } },
+        of(next) { if (next !== key) { key = next; deleted.clear(); authors.clear(); versions.clear(); opened.clear(); } },
+        remove(item) { if (item) { versions.delete(item); deleted.delete(item); deleted.add(item); bounded(deleted); } },
+        // As a comment only its old version goes; `undrawn`: as a pinned message it goes like a deleted one. One that was deleted stays so.
+        replace(item, version, undrawn) {
+            if (!item || deleted.has(item) && !versions.has(item)) return;
+            versions.delete(item); versions.set(item, version); bounded(versions);
+            if (undrawn) { deleted.delete(item); deleted.add(item); bounded(deleted); }
+        },
         // Every message of this author up to this moment. A later one is a new message.
-        removeAuthor(author, stamp) { if (author) { authors.set(author, Math.max(stamp, authors.get(author) ?? 0)); bounded(authors); } },
+        removeAuthor(author, stamp) { if (author) { const until = Math.max(stamp, authors.get(author) ?? 0); authors.delete(author); authors.set(author, until); bounded(authors); } },
+        // The same for a comment that runs over the picture: one that waits, or that comes with this answer or a later one.
+        took(message) {
+            const name = id(message?.id), author = id(message?.authorExternalChannelId);
+            return name !== null && (versions.has(name) ? versions.get(name) !== versionOf(message) : deleted.has(name)) ||
+                author !== null && authors.has(author) && (Number(message.timestampUsec) || 0) <= authors.get(author);
+        },
         gone: pin => pin.item !== null && deleted.has(pin.item) || authors.has(pin.author) && pin.stamp <= authors.get(pin.author),
         firstTime(pin) { const name = pin.item ?? pin.action; if (name === null || opened.has(name)) return false; opened.add(name); bounded(opened); return true; }
     });
@@ -60,10 +76,11 @@ function createPinnedMessage(memory) {
     let mode = null, live = UNKNOWN, held = null, events = [], ranges = [], open = null, order = 0, latest = 0;
     function clear() { mode = null; live = UNKNOWN; held = null; events = []; ranges = []; open = null; latest = 0; }
     const shownBy = pin => pin && !memory.gone(pin) ? pin : null;
-    function told(event) {
+    function told(event, before) {
         if (event.type === 'PIN') latest = Math.max(latest, event.stamp);
-        if (event.type === 'DELETE') memory.remove(event.item);
-        if (event.type === 'DELETE_AUTHOR') memory.removeAuthor(event.author, latest);
+        if (event.version !== undefined) memory.replace(event.item, event.version, event.type === 'DELETE');
+        else if (event.type === 'DELETE') memory.remove(event.item);
+        if (event.type === 'DELETE_AUTHOR') memory.removeAuthor(event.author, event.stamp === undefined ? latest : Math.max(before, event.stamp));
     }
     // One step of what is pinned. A removal that names another banner changes nothing. Without a name on the pinned one any removal ends it.
     function step(pin, event) {
@@ -83,9 +100,11 @@ function createPinnedMessage(memory) {
     // and what was told between is perhaps not in it.
     // `latest` is the time of the newest comment read so far: what an author wrote later than a deletion stays.
     function answer(given) {
-        latest = Math.max(latest, given.latest || 0);
+        // An archive that is read from another place on has the time of that place.
+        const before = given.mode === 'replay' && given.first ? 0 : latest;
+        latest = Math.max(before, given.latest || 0);
         if (given.mode !== mode) { const newest = latest; clear(); mode = given.mode; latest = newest; }
-        for (const event of given.events) told(event);
+        for (const event of given.events) told(event, before);
         if (mode === 'live') {
             let { state, pin } = given.first || given.late ? UNKNOWN : held ?? live;
             held = null;
@@ -141,4 +160,4 @@ function createPinnedMessage(memory) {
     return Object.freeze({ answer, current, clear, doubt, ended, live: () => mode === 'live' });
 }
 
-module.exports = Object.freeze({ MOST, readPinAction, createPinMemory, pinMemoryOf, createPinnedMessage });
+module.exports = Object.freeze({ MOST, readPinAction, versionOf, createPinMemory, pinMemoryOf, createPinnedMessage });

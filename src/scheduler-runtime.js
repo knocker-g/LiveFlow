@@ -354,8 +354,21 @@
             return Object.freeze({ status: result.status, count: result.removed.length });
         }
 
+        // Null while a choice is made: whoever asks then has to ask again after it.
+        function retract(test) {
+            if (scheduler.status().state === 'EVALUATING') return null;
+            const removed = itemObserver ? itemObserver.inContext('RUNTIME_RETRACTION', () => queue.retract(test)) : queue.retract(test);
+            for (const item of removed) { itemStates.delete(item); launchProofs.delete(item); }
+            if (removed.length) {
+                if (queue.snapshot().length === 0) scheduler.stop();
+                notify({ type: 'RETRACTED', count: removed.length, pendingCount: queue.snapshot().length });
+            }
+            return removed.length;
+        }
+
         const api = {
             enqueue,
+            retract,
             makeRoom,
             observeSourceActivity,
             clear,

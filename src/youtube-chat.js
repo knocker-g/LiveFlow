@@ -1157,6 +1157,8 @@
             settingsSnapshot = state.runtimeSettings, evidenceLease = null, productLease = null, productAttempt = null) {
             if (rendererCleanupDepth.get(document)) return { status: 'drop' };
             if (!isEffectiveDisplayActive()) return { status: 'drop' };
+            // Taken back since it was chosen. It does not start, and it leaves the queue with its own reason.
+            if (dependencies.wasTaken?.(message) === true) return { status: 'drop' };
             const media = getCurrentMainMedia();
             if (!media || !overlayCore?.isRendererTargetCurrent?.({
                 scheduledGeneration,
@@ -1644,13 +1646,14 @@
         if (productInvalidated(productLease)) return;
         const scheduledGeneration = state.rendererGeneration;
         const scheduledVideo = media.video;
-        const launchSettingsSnapshot = state.runtimeSettings;
+        const launchSettingsSnapshot = state.runtimeSettings, taken = dependencies.takenBack?.();
         const visibleMessages = Array.isArray(messages)
             ? messages.filter((message, index) => {
-                const visible = overlayCore.isMessageVisibleForSettings(message, launchSettingsSnapshot);
+                const gone = taken?.(message) === true;
+                const visible = !gone && overlayCore.isMessageVisibleForSettings(message, launchSettingsSnapshot);
                 if (active) {
                     const original = active.scheduled[index];
-                    if (visible) active.visible.push(original); else record(original, 'VISIBILITY_FILTERED');
+                    if (visible) active.visible.push(original); else record(original, gone ? 'RETRACTED' : 'VISIBILITY_FILTERED');
                 }
                 return visible;
             })
@@ -2917,6 +2920,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     const renderer = createRenderer({
         images: session.images,
+        wasTaken: message => takenBack.took(message),
         scheduleSurface: (callback, delay) => later(callback, delay),
         surfaceReady: (...seen) => avoidArea?.launching(...seen),
         afterStart() { sharedBar?.moving(); },
@@ -2951,6 +2955,17 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         current: () => live && session.managementCurrent(), key: () => videoKey(window.location.href),
         label: () => managementUI.message('areaFrame'), changed: () => { managementUI.schedule(); pinned?.schedule(); } });
     const { createPinnedDisplay } = require('./pinned-display.js'), { pinMemoryOf } = require('./pinned-message.js');
+    const takenBack = pinMemoryOf(document);
+    // Only of the video that is open now. The comments of the same answer come after this and are asked for one by one.
+    function clearTakenBack(told) {
+        if (!told.target || told.target !== videoKey(window.location.href)) return;
+        const events = told.events.filter(event => event.type === 'DELETE' || event.type === 'DELETE_AUTHOR' || event.version !== undefined);
+        if (!events.length || !phase3Runtime?.queue.snapshot().length) return;
+        // By name too: one answer may delete more than is kept.
+        const named = new Set(events.filter(event => event.type === 'DELETE' && event.version === undefined).map(event => event.item));
+        const go = () => phase3Runtime?.retract?.(message => named.has(message?.id) || takenBack.took(message));
+        if (go() === null) window.queueMicrotask(go);
+    }
     pinned = createPinnedDisplay({ document, window, MutationObserver, ResizeObserver, memory: pinMemoryOf(document), later, cancel: cancelLater,
         media: getCurrentMainMedia, key: () => videoKey(window.location.href), active: isEffectiveDisplayActive, settings: () => runtimeSettings,
         avoid: () => avoidArea.shown(), captions: () => renderer.readCaptionBoxes(),
@@ -2972,6 +2987,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         overlayCore, phase5Tuning, performance, PHASE3_UNTUNED_RUNTIME,
         isEffectiveDisplayActive, getCurrentMainMedia, cleanupOverlay, ensurePhase3Runtime,
         ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
+        // What the stream took back of this video, for one batch. It does not depend on whether the pinned message is shown.
+        takenBack() { takenBack.of(videoKey(window.location.href)); return takenBack.took; },
         admitted(message, settings) {
             try { session.images?.admitted(overlayCore.normalizeDanmakuMessage(message)); } catch { /* Images are optional. */ }
         },
@@ -2987,7 +3004,10 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         onBatch(messages, scope, handle, pendingOwner, productLease) {
             if (handle && contentHandoff.registerBatch(handle)) contentHandoff.processRegisteredBatch(handle, productLease);
             else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);
-        }, onPins: told => pinned.told(told), setReadIndicatorState });
+        }, onPins(told) {
+            // The box is only drawn. When that fails, what was taken back still goes.
+            try { pinned.told(told); } finally { clearTakenBack(told); }
+        }, setReadIndicatorState });
 
     listen(window,'yt-navigate-start', handleNavigationStart);
     listen(window,'yt-navigate-finish', detectPage);
