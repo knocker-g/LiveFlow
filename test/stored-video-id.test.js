@@ -74,23 +74,40 @@ async function handedOver(mode) {
 }
 const HANDED = ['D26_COVERAGE.cleanParent'];
 
-test('the video ID of a hand-over to a new connection stays whether the reads start or not, and goes with the records of the page', async () => {
-    for (const mode of ['replay', 'live']) for (const result of ['READY', 'DENIED', 'SOURCE_NOT_READY']) {
-        const { w, s, check } = await handedOver(mode), name = mode + ' ' + result;
+const KEY = 'A'.repeat(122) + '==';
+const enroll = (s, n, policy) => s.enrollTransport({ route, generation: op(n), policy, binding: 'c'.repeat(32), verifier: KEY, closureVerifier: KEY, handoffVerifier: policy === 'REPLAY_R6' ? KEY : null, current });
+
+test('the video ID of a hand-over goes with the last check that can compare it', async () => {
+    for (const mode of ['replay', 'live']) for (const [result, second, step] of [['READY'], ['DENIED'], ['SOURCE_DISCOVERY_ABSENCE'], ['PREDECESSOR_TARGET_LAG'], ['BROADCAST_WAITING'],
+        ['SOURCE_NOT_READY', 'DENIED'], ['SOURCE_NOT_READY', 'SOURCE_NOT_READY'], ['SOURCE_NOT_READY', 'READY', 'enroll'], ['SOURCE_NOT_READY', 'READY', 'revoke']]) {
+        const { w, s, check } = await handedOver(mode), name = [mode, result, second, step].join(' ');
         assert.deepEqual(places(w).sort(), [...HANDED, ...DATA], name);
         assert.equal(await end(w, s, 2, result), 'COMMITTED', name);
-        if (result === 'SOURCE_NOT_READY') {
-            assert.deepEqual(places(w).sort(), [...HANDED, ...DATA], name);
-            w.now += 1000;
-            assert.equal(await check(3), 'COMMITTED', name);
-            assert.equal(await end(w, s, 3, 'DENIED'), 'COMMITTED', name);
+        // What may be followed keeps the ID in the record of the check, as without a hand-over.
+        if (result !== 'SOURCE_NOT_READY') { assert.deepEqual(places(w), Object.hasOwn(FOLLOWED, result) ? DATA : [], name); continue; }
+        assert.deepEqual(places(w).sort(), [...HANDED, ...DATA], name);
+        w.now += 1000;
+        assert.equal(await check(3), 'COMMITTED', name);
+        assert.equal(await s.cleanChildCurrent({ route, sourceId: op(2), targetId: ID, operationId: op(3), cleanFrom: op(1), state: 'RESERVED', current }), 'COMMITTED', name);
+        assert.equal(await end(w, s, 3, second), 'COMMITTED', name);
+        if (second === 'READY') {
+            assert.deepEqual(places(w), HANDED, name);
+            assert.equal(await s.cleanChildCurrent({ route, sourceId: op(2), targetId: ID, operationId: op(3), cleanFrom: op(1), state: 'READY', current }), 'COMMITTED', name);
+            assert.equal(await (step === 'enroll' ? enroll(s, 3, mode === 'live' ? 'LIVE_READ' : 'REPLAY_R6') : s.revokeTransport({ route, generation: op(3), current })), 'COMMITTED', name);
         }
-        assert.deepEqual(places(w), HANDED, name);
-        assert.equal(await nextStart(w, false), null);
-        assert.deepEqual(places(w), HANDED, name + ': the page is still there');
-        assert.equal(await nextStart(w, true), 1);
         assert.deepEqual(places(w), [], name);
+        w.now += 5000;
+        assert.notEqual(await check(4), 'COMMITTED', name + ': there is no third check');
     }
+});
+
+test('an open hand-over that nothing follows goes with the records of the page, also one of the version before', async () => {
+    const { w, s } = await handedOver('replay');
+    await end(w, s, 2, 'SOURCE_NOT_READY');
+    assert.equal(await nextStart(w, false), null);
+    assert.deepEqual(places(w).sort(), [...HANDED, ...DATA]);
+    assert.equal(await nextStart(w, true), 1);
+    assert.deepEqual(places(w), []);
 });
 
 test('the video ID of a hand-over whose check was cut off stays, also after the page is gone', async () => {
@@ -109,8 +126,8 @@ test('the mark of the browser session holds no video ID', async () => {
 
 test('both privacy texts name every case in which a video ID stays, and when it goes', () => {
     const said = {
-        ja: ['### 動画IDが残る場合', 'チャットの準備ができていなかった', 'まだ始まっていなかった', '切り替わりの途中だった', '情報が見つからなかった', '新しい接続へ引き継いだ', '最後まで見たあとに同じページで再生し直したとき', '自動でつなぎ直したとき | 引き継いだあと、読取りが始まっても、始まらなくても残る', '止まった | 自動では消えず'],
-        en: ['### When a video ID stays', 'The chat was not ready', 'had not started', 'still changing over from the video before', 'No chat information was found', 'handed over to a new connection', 'watch one to the end and play it again in the same page', 'made again by itself | It stays after the hand-over, whether the reads start or not', 'closed | Not by itself']
+        ja: ['### 動画IDが残る場合', 'チャットの準備ができていなかった', 'まだ始まっていなかった', '切り替わりの途中だった', '情報が見つからなかった', '新しい接続へ引き継いだとき、チャットの準備ができていなかった | 同じ動画を次に確かめ終わったとき', '止まった | 自動では消えず'],
+        en: ['### When a video ID stays', 'The chat was not ready', 'had not started', 'still changing over from the video before', 'No chat information was found', 'handed over to a new connection inside the extension, and the chat was not ready | When the next check of the same video ends', 'closed | Not by itself']
     };
     for (const [language, words] of Object.entries(said)) {
         const text = fs.readFileSync(path.join(__dirname, '../docs/release/PRIVACY.' + language + '.md'), 'utf8');

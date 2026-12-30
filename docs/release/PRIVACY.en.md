@@ -33,7 +33,7 @@ When the reads of a video start, LiveFlow writes down the video ID to check whic
 | When it stays | When it goes |
 |---|---|
 | The chat was not ready. The stream or premiere had not started. The page was still changing over from the video before. No chat information was found | At the next check of the same video. Without a next one, together with the "Records of the reads of the chat" above |
-| The reads of a video that stayed open in the same page were handed over to a new connection inside the extension. This happens mainly with past streams, for example when you watch one to the end and play it again in the same page, or when a broken connection is made again by itself | It stays after the hand-over, whether the reads start or not. It goes together with the "Records of the reads of the chat" |
+| The reads of a video that stayed open in the same page were handed over to a new connection inside the extension, and the chat was not ready | When the next check of the same video ends. Without a next one, together with the "Records of the reads of the chat" |
 | The check was cut off, for example because the browser or the tab closed | Not by itself, and the records of that page stay as well. Removing the extension deletes them |
 
 When more than one case applies, the video ID stays until the last of them is gone. On a page with a read whose result could not be confirmed, a video ID that is still there stays together with the records of that page.

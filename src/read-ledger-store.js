@@ -109,6 +109,17 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        });
     });
  }
+ // The video ID that a hand-over was checked with goes with the last step that can compare it. The rest of the record stays:
+ // it still refuses a check that does not name the hand-over.
+ function withoutTarget(coverage){
+    if(!coverage?.cleanParent||!Object.hasOwn(coverage.cleanParent,'target'))return null;
+    const {target,...cleanParent}=coverage.cleanParent;
+    return {...coverage,cleanParent};
+ }
+ function dropHandedTarget({route,generation,sourceId,put,get}){
+    if(!opOK(sourceId)||sourceId===generation)return;
+    get(coverageKey(route,sourceId),row=>{const next=withoutTarget(row);if(next)put(coverageKey(route,sourceId),next);});
+ }
  const pointerKey=r=>JSON.stringify(['@r8-current',r.tabId,r.frameId,r.documentId]);
  const pointerIs=(row,route,generation)=>row?.version===1&&row.kind==='R8_CURRENT'&&
     Reflect.ownKeys(row).length===4&&same(row.route,route)&&opOK(row.generation)&&
@@ -146,7 +157,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
     const proofKey=transportKey(route,generation), dataKey=key(route,generation,'DATA');
     const pointer=pointerKey(route);
     const cover=coverageKey(route,generation);
-    return transact([proofKey,dataKey,GLOBAL,pointer,cover],(rows,put)=>{
+    return transact([proofKey,dataKey,GLOBAL,pointer,cover],(rows,put,get)=>{
         const row=rows.get(proofKey);
         const global=rows.get(GLOBAL), incumbent=rows.get(pointer);
         if(clock(global)===null)return reject('ENROLL_CLOCK');
@@ -167,13 +178,14 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         const {pointerSnapshot,...companion}=row;
         put(proofKey,{...companion,state:'ACTIVE',policy,binding,verifier,epoch:1,incarnation,lastOperation:null});
         put(pointer,{version:1,kind:'R8_CURRENT',route:{...route},generation});
+        dropHandedTarget({route,generation,sourceId:rows.get(cover)?.sourceId,put,get});
         return 'COMMITTED';
     });
  }
  function revokeTransport({route,generation,binding,pendingBinding,current}){
     if(!routeOK(route)||!opOK(generation)||typeof current!=='function')return 'UNKNOWN_DENY';
     const proofKey=transportKey(route,generation);
-    return transact([proofKey],(rows,put)=>{
+    return transact([proofKey],(rows,put,get)=>{
         const row=rows.get(proofKey);
         if(current()!==true||!metaOK(row,route,generation))return 'UNKNOWN_DENY';
         const pending=row.state==='PENDING'&&Reflect.ownKeys(row).length===7&&binding===undefined;
@@ -182,6 +194,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
            row.incarnation===incarnation&&Reflect.ownKeys(row).length===12);
         if(!pending&&!active)return 'UNKNOWN_DENY';
         put(proofKey,{...row,state:'REVOKED'});
+        if(pending)get(coverageKey(route,generation),own=>dropHandedTarget({route,generation,sourceId:own?.sourceId,put,get}));
         return 'COMMITTED';
     });
  }
@@ -442,7 +455,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
         const op = id(route, operationId);
         const coverKey=coverageKey(route,operationId);
         const transport=transportKey(route,operationId);
-        return transact([global, slot, op,coverKey,transport], (rows, put) => {
+        return transact([global, slot, op,coverKey,transport], (rows, put, get) => {
             const now = clock(rows.get(global)), budget = budgetOf(rows), row = rows.get(op);
             if (now === null || completedAt > now || budget?.active?.key !== op ||
                 budget.active.incarnation !== incarnation || !record(row, route, operationId) ||
@@ -452,8 +465,10 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
             if(!metaOK(binding,route,operationId))return 'UNKNOWN_DENY';
             if(binding.continuityVersion===TRACKED){
                 if(!coverageOK(coverage,route,operationId)||coverage.sourceId!==row.sourceId||coverage.sealed||coverage.dataClosed||coverage.open!==null||coverage.writes!==0)return 'UNKNOWN_DENY';
-                put(coverKey,{...coverage,dataClosed:true});
+                // Only a chat that was not ready is asked for once more under this hand-over.
+                put(coverKey,{...(result==='SOURCE_NOT_READY'?coverage:withoutTarget(coverage)??coverage),dataClosed:true});
             }
+            if(result!=='READY')dropHandedTarget({route,generation:operationId,sourceId:row.sourceId,put,get});
             const {targetId, waits = 0, ...spent} = row;
             const eligible = ['SOURCE_NOT_READY', 'PREDECESSOR_TARGET_LAG', 'SOURCE_DISCOVERY_ABSENCE'].includes(result) && row.sourceId === operationId;
             put(op, eligible ? {...spent, targetId, result} : result === 'BROADCAST_WAITING' ? {...spent, targetId, waits, result} :
