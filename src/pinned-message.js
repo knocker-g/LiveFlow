@@ -4,7 +4,7 @@
 //
 // Three answers and not two: PINNED, NONE (an answer told that it was taken off or deleted) and UNKNOWN (nothing tells). Only PINNED is drawn.
 // Silence is never NONE. After a time in which an answer may have been missed the state is UNKNOWN until an answer settles it.
-const MOST = Object.freeze({ deleted: 4000, events: 400, ranges: 50, quiet: 120000, near: 3000 });
+const MOST = Object.freeze({ deleted: 4000, events: 400, ranges: 50, quiet: 120000, near: 3000, kept: 600, told: 200, after: 15 });
 const id = value => typeof value === 'string' && value.length > 0 && value.length <= 512 ? value : null;
 const names = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
 
@@ -83,7 +83,10 @@ function pinMemoryOf(document) {
 function createPinnedMessage(memory) {
     const UNKNOWN = Object.freeze({ state: 'UNKNOWN', pin: null });
     let mode = null, live = UNKNOWN, held = null, events = [], ranges = [], open = null, order = 0, latest = 0;
-    function clear() { mode = null; live = UNKNOWN; held = null; events = []; ranges = []; open = null; latest = 0; }
+    // A live chat: what was pinned in the last ten minutes, each from the moment on at which an answer told it (seconds). For a picture behind the head.
+    let line = [], toldAt = null;
+    function clear() { mode = null; live = UNKNOWN; held = null; events = []; ranges = []; open = null; latest = 0; forgetLine(); }
+    function forgetLine() { line = []; toldAt = null; }
     const shownBy = pin => pin && !memory.gone(pin) ? pin : null;
     function told(event, before) {
         if (event.type === 'PIN') latest = Math.max(latest, event.stamp);
@@ -120,6 +123,7 @@ function createPinnedMessage(memory) {
             held = null;
             for (const event of given.events) { const before = pin; pin = step(pin, event); state = pin ? 'PINNED' : before ? 'NONE' : state; }
             live = { state, pin };
+            keepLine(given);
             return;
         }
         // An archive: what is pinned belongs to a time of the video. A chain covers it from its first answer on.
@@ -142,6 +146,24 @@ function createPinnedMessage(memory) {
         events.sort((a, b) => a.at - b.at || a.order - b.order);
         while (events.length > MOST.events) { const old = events.shift(); for (const one of [...ranges, open]) one.from = Math.max(one.from, old.at + 1); }
     }
+    // A state is never carried back before the word for it, and a gap ends all that was known before it.
+    function keepLine(given) {
+        if (given.first || given.late || !Number.isFinite(given.wall)) forgetLine();
+        if (!Number.isFinite(given.wall)) return;
+        for (const event of given.events) if (event.type === 'REPLACE') line = line.map(one => one.pin?.item === event.item ? { ...one, pin: { ...one.pin, message: event.message } } : one);
+        // Not only hidden: a word for a deletion may be forgotten before the ten minutes are over.
+        line = line.map(one => one.pin && memory.gone(one.pin) ? { at: one.at, state: 'NONE', pin: null } : one);
+        const last = line.at(-1), pin = shownBy(live.pin), state = live.pin && !pin ? 'NONE' : live.state;
+        if (!last || last.state !== state || last.pin !== pin) line.push({ at: given.wall, state, pin });
+        toldAt = given.wall;
+        while (line.length > 1 && line[1].at <= given.wall - MOST.kept || line.length > MOST.told) line.shift();
+    }
+    // What was pinned when the head of the live was at this place.
+    function timed(time) {
+        if (!line.length || !(time >= line[0].at) || time > toldAt + MOST.after || time < toldAt - MOST.kept) return UNKNOWN;
+        const { state, pin } = line.findLast(one => one.at <= time);
+        return pin ? { state: 'PINNED', pin } : state === 'UNKNOWN' ? UNKNOWN : { state: 'NONE', pin: null };
+    }
     // What was read without a gap around this place of the video. The chain that goes on now is trusted a little beyond its last answer.
     function coverage(at, beyond) {
         const all = [...ranges, { from: open.from, to: open.seen + beyond }].filter(one => one.to >= one.from).sort((a, b) => a.from - b.from);
@@ -153,7 +175,9 @@ function createPinnedMessage(memory) {
         return found && at >= found.from && at <= found.to ? found : null;
     }
     // At a place of the video in milliseconds. In a live chat the place does not count. `steady`: it is shown already and the video only goes on.
-    function current(at, steady = false) {
+    // `behind`: a live picture behind its head, { state, at } of the live view. Then never what is pinned now.
+    function current(at, steady = false, behind = null) {
+        if (mode === 'live' && behind) return behind.state === 'SYNC' ? timed(behind.at) : UNKNOWN;
         if (mode === 'live') { const pin = shownBy(live.pin); return pin ? { state: 'PINNED', pin } : { state: live.state === 'UNKNOWN' ? 'UNKNOWN' : 'NONE', pin: null }; }
         const range = mode === 'replay' && open && Number.isFinite(at) ? coverage(at, steady ? MOST.quiet : MOST.near) : null;
         if (!range) return UNKNOWN;
@@ -167,7 +191,7 @@ function createPinnedMessage(memory) {
         if (pin) return { state: 'PINNED', pin };
         return any ? { state: 'NONE', pin: null } : UNKNOWN;
     }
-    return Object.freeze({ answer, current, clear, doubt, ended, live: () => mode === 'live' });
+    return Object.freeze({ answer, current, clear, doubt, ended, forgetLine, live: () => mode === 'live' });
 }
 
 module.exports = Object.freeze({ MOST, readPinAction, versionOf, createPinMemory, pinMemoryOf, createPinnedMessage });

@@ -84,4 +84,114 @@ function createKept(limits = LIMITS) {
     });
 }
 
-module.exports = Object.freeze({ LIMITS, weigh, createWall, createKept });
+// Seconds. behind, near: from more than ten the picture is behind the head, until less than four. step: what may lie between two measures of the
+// same place. leap: more between two looks is a jump. sure: so long the picture has to go on by itself before its place tells anything new.
+const PLACE = Object.freeze({ behind: 10, near: 4, step: 3, leap: 1.5, sure: 2 });
+
+// Where the picture is, as the time at which the head of the live was there. It is learned while the viewer is at the head: the numbers of the
+// video run on with the clock. What the player has loaded, how far it can seek and how long the video is tell nothing here: on a device the
+// seek range ended an hour after the head. When the numbers are lost, the present place is taken as the head, but never for a viewer who was behind.
+function createPlace(limits = PLACE) {
+    let head = null, behind = false, lost = false, shown = null, last = null, cut = null, steady = 0;
+    const lagOf = (wall, place) => wall + head - place;
+    function anchor(wall, place) { head = place - wall; behind = false; lost = false; shown = null; }
+    const isBehind = () => head !== null && (lost || behind);
+    return Object.freeze({
+        // The picture plays here now. `from`: since when the comments are kept without a gap. `atHead`: the player shows its sign for the head.
+        // Gives the stretch of time [a, b) that went by on the picture since the last look, when it is behind the head.
+        look(wall, place, from = null, atHead = false) {
+            const step = last === null ? -1 : place - last;
+            steady = step >= 0 && step <= limits.leap ? steady + step : 0;
+            const sure = steady >= limits.sure;
+            last = place;
+            if (head === null) { if (sure) anchor(wall, place); return null; }
+            if (cut !== null) {
+                const known = Math.abs(lagOf(wall, place)) <= limits.step || cut.place !== null && Math.abs(place - cut.place) <= limits.step;
+                const before = cut;
+                cut = null; shown = null;
+                if (!known) { steady = 0; if (before.behind) lost = true; else { head = null; behind = false; } return null; }
+            }
+            if (lost) { if (sure && (atHead || Math.abs(lagOf(wall, place)) <= limits.step)) anchor(wall, place); return null; }
+            // Far ahead of the head: for a moment only, as at the end of the seek range. It has to go on by itself first.
+            if (lagOf(wall, place) < -limits.step && !sure) { shown = null; return null; }
+            if (lagOf(wall, place) < 0) head = place - wall;
+            // Nothing is kept here although the player says that this is the head: what was learned is wrong.
+            if (atHead && sure && behind && !(from !== null && place - head >= from)) { anchor(wall, place); return null; }
+            const lag = lagOf(wall, place), was = behind, before = shown;
+            behind = was ? lag >= limits.near : lag > limits.behind;
+            shown = place;
+            if (!behind && !was) return null;
+            const goesOn = before !== null && place >= before && place - before <= limits.leap;
+            // Caught up by playing faster: what is left up to the head comes now.
+            if (!behind) { shown = null; return goesOn ? [before - head, Infinity] : null; }
+            return goesOn ? [before - head, place - head] : null;
+        },
+        // A jump of the viewer. Nothing between the two places is caught up with.
+        jump() { shown = null; steady = 0; },
+        // An advertisement or another source: the numbers may begin anew after it.
+        cut() { if (head !== null) cut ??= { place: last, behind: isBehind() }; },
+        end() { head = null; behind = false; lost = false; shown = null; last = null; cut = null; steady = 0; },
+        isBehind,
+        time: () => head === null || lost || last === null ? null : last - head
+    });
+}
+
+// Both together, for one page. HEAD: what comes is shown as it always was. SYNC: behind the head, and the comments of this place are kept.
+// HOLD: behind, and they are not kept: nothing is shown. Why the picture is behind makes no difference.
+function createLiveView({ wall, picture, active, withdraw = () => {}, changed = () => {}, later, cancel }) {
+    const kept = createKept(), place = createPlace();
+    let live = false, said = 'HEAD', due = null, timer = null;
+    function state() {
+        if (!live || !place.isBehind()) return 'HEAD';
+        const from = kept.from(wall()), time = place.time();
+        return from !== null && time !== null && time >= from ? 'SYNC' : 'HOLD';
+    }
+    function tell() {
+        const next = state();
+        if (next === said) return;
+        const before = said;
+        said = next;
+        // What still waits belongs to the head.
+        if (before === 'HEAD') withdraw();
+        changed(next);
+    }
+    function look() {
+        if (!live) return;
+        const seen = picture();
+        if (seen === 'AD') place.cut();
+        else if (seen) { const now = wall(); place.look(now, seen.place, kept.from(now), seen.atHead); }
+        tell();
+    }
+    function forget() { if (said !== 'HEAD') withdraw(); kept.clear(); }
+    function end() { forget(); place.end(); live = false; due = null; if (timer !== null) cancel(timer); timer = null; tell(); }
+    // Also when no answer comes any more, nothing stays longer than it may.
+    function age(seconds) { if (timer !== null) cancel(timer); timer = later(() => { timer = null; kept.trim(wall()); if (kept.state().count) age(10); tell(); }, seconds * 1000); }
+    return Object.freeze({
+        // One answer of the reader. `gone`: a test for what it takes back, or null. `refused`: the same for what comes now.
+        came(told, messages, gone, refused) {
+            if (told.mode !== 'live') return end();
+            const now = wall();
+            live = true;
+            // Something may be missing between the answer before and this one: nothing of before is complete any more.
+            if (told.first || told.late || due !== null && now > due + 60) forget();
+            due = Number.isFinite(told.due) ? now + told.due / 1000 : null;
+            if (gone) kept.drop(gone);
+            if (active()) { kept.came(now, messages.filter(message => !refused(message))); age(LIMITS.keep + 1); } else forget();
+            look();
+        },
+        // The reader is over.
+        stopped() { forget(); due = null; tell(); },
+        look, end,
+        jump() { place.jump(); },
+        // This comment waits for its start or has started.
+        drawn() {},
+        cut() { place.cut(); },
+        // The display is off, or the chat of the site itself is seen: nothing is kept. The place is still known afterwards.
+        refresh() { if (!active()) { forget(); tell(); } },
+        state,
+        now: () => Object.freeze({ state: state(), at: place.time(), wall: wall() }),
+        kept: () => kept.state()
+    });
+}
+
+module.exports = Object.freeze({ LIMITS, PLACE, weigh, createWall, createKept, createPlace, createLiveView });

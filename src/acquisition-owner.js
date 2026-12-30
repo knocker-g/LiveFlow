@@ -487,7 +487,7 @@ function reloadReason(body, consumed) {
         if (!ticket.pins || revoked || phase === 'TERMINAL') return;
         const offsets = messages.map(message => message.replayOffsetMsec).filter(Number.isFinite), least = Math.min(target ?? Infinity, ...offsets);
         try {
-            onPins({ source: originOwner, target: binding.targetId, mode: binding.mode, first, late: ticket.late === true, due, events: ticket.pins, latest: Math.max(0, ...messages.map(message => Number(message.timestampUsec) || 0)),
+            onPins({ source: originOwner, target: binding.targetId, mode: binding.mode, first, late: ticket.late === true, due, events: ticket.pins, messages: binding.mode === 'live' ? messages : null, latest: Math.max(0, ...messages.map(message => Number(message.timestampUsec) || 0)),
                 from: Number.isFinite(least) ? least : null, to: offsets.length ? Math.max(...offsets) : null });
         } catch { /* It is only shown. */ }
         ticket.pins = null;

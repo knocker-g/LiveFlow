@@ -65,7 +65,7 @@ const LOOK = `
     @media (pointer: coarse) { .box:not([data-form="OPEN"])::after { content: ""; position: absolute; inset: -.5em -.4em; } }
 `;
 
-function createPinnedDisplay({ document, window, memory, media, key, active, settings, avoid, captions, borrow, label, later, cancel, MutationObserver, ResizeObserver }) {
+function createPinnedDisplay({ document, window, memory, media, key, active, settings, avoid, captions, borrow, label, later, cancel, line = () => null, MutationObserver, ResizeObserver }) {
     const message = createPinnedMessage(memory);
     const mutations = MutationObserver ? new MutationObserver(() => schedule()) : null, sizes = ResizeObserver ? new ResizeObserver(() => schedule()) : null;
     let shown = null, watched = null, timer = null, frame = null, disposed = false, held = false, viewed = null;
@@ -111,8 +111,9 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
         const video = settle();
         const now = media();
         age();
+        if (!active()) message.forgetLine();
         if (!video || !now || !active() || settings().showPinnedComments !== true || document.hidden || inAd(now.player)) return hide();
-        const { state, pin } = message.current(now.video.currentTime * 1000, shown !== null && !now.video.seeking);
+        const { state, pin } = message.current(now.video.currentTime * 1000, shown !== null && !now.video.seeking, behind());
         if (state !== 'PINNED' || !pin.message) return hide();
         if (shown?.pin.action === pin.action && shown.pin.item === pin.item && shown.pin.message === pin.message && shown.host.parentElement === now.player) return;
         // The same message in other words: the box stays as it is, open or not.
@@ -121,6 +122,8 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
         if (now.video.paused || now.video.seeking) { if (shown) hide(); return; }
         remove(); watch(now); draw(now, pin);
     }
+    // Null at the head, where the last word counts.
+    function behind() { const now = line(); return now && now.state !== 'HEAD' ? now : null; }
     function draw(now, pin) {
         const make = (tag, name) => { const node = document.createElement(tag); if (name) node.className = name; return node; };
         const host = make('div'), root = host.attachShadow({ mode: 'closed' }), sheet = make('style'), box = make('div', 'box'), words = make('div', 'words');
@@ -236,7 +239,7 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
             // Another reader, or a computer that slept: what was known does not go on.
             const late = answer.late || due.over() > LIMITS.asleep * 1000, first = answer.first || answer.source !== source;
             source = answer.source;
-            message.answer({ ...answer, first, late, place: (media()?.video.currentTime ?? NaN) * 1000 });
+            message.answer({ ...answer, first, late, wall: active() ? line()?.wall : undefined, place: (media()?.video.currentTime ?? NaN) * 1000 });
             if (aging !== null) cancel(aging);
             aging = null;
             due.set(answer.due);
@@ -249,7 +252,7 @@ function createPinnedDisplay({ document, window, memory, media, key, active, set
         restyle() { if (shown && settings().showPinnedComments === true) { write(shown.form); place(); } refresh(); },
         // Another video, or none that is known. Nothing of the message before may be seen there.
         clear() { forget(); hide(); },
-        state: () => message.current((media()?.video.currentTime ?? NaN) * 1000).state,
+        state: () => message.current((media()?.video.currentTime ?? NaN) * 1000, false, behind()).state,
         dispose() { if (disposed) return; hide(); disposed = true; forget(); if (frame !== null) window.cancelAnimationFrame(frame); frame = null; }
     });
 }

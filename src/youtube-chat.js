@@ -1631,6 +1631,11 @@
             state.phase3Runtime?.clear();
             return;
         }
+        // The picture is behind the head of the live: what comes now is not of its time. What waits for the picture stays.
+        if (state.currentChatMode === 'live' && dependencies.behind?.() === true) {
+            if (active) markScheduled('MEDIA_SUPPRESSED');
+            return;
+        }
         if (productInvalidated(productLease)) return;
         if (state.phase3Runtime && state.phase3RuntimeVideo !== media.video) cleanupOverlay();
         if (productInvalidated(productLease)) return;
@@ -2378,9 +2383,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function soon(fn){window.queueMicrotask(guarded(fn));}
     function guardedObserver(Ctor){if(!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(guarded(fn));observers.push(x);return x;}};}
     const MutationObserver=guardedObserver(window.MutationObserver),ResizeObserver=guardedObserver(window.ResizeObserver);
-    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();pinned?.dispose();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
+    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();pinned?.dispose();liveView?.end();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
 
-    let avoidArea = null, pinned = null;
+    let avoidArea = null, pinned = null, liveView = null;
     const privateBridge = session.createBridge();
     const PHASE3_UNTUNED_RUNTIME = Object.freeze({
         geometryEpsilon: 1,
@@ -2511,6 +2516,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         }
         sharedBar?.setEnabled(userEnabled);
         avoidArea?.refresh();
+        liveView?.refresh();
         pinned?.refresh();
         if (action?.type !== "set-user-enabled") privateBridge.synchronize();
         return transition;
@@ -2782,7 +2788,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             if (adActive === playbackContextWasAd) return;
             playbackContextWasAd = adActive;
             privateBridge.synchronize(); cleanupOverlay();
-            avoidArea?.refresh(); pinned?.refresh();
+            liveView?.look(); avoidArea?.refresh(); pinned?.refresh();
         });
         playbackContextObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
     }
@@ -2874,14 +2880,15 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function handleNavigationStart() {
         avoidArea?.interrupt();
-        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); pinned?.clear(); }
+        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); pinned?.clear(); liveView?.end(); }
     }
 
     function handlePageHide(event) {
         avoidArea?.interrupt();
         // The browser may keep the page and bring it back: then only what is on the screen goes.
-        if (event?.persisted === true) { setReadIndicatorState('idle'); cleanupOverlay(); return; }
+        if (event?.persisted === true) { liveView?.stopped(); setReadIndicatorState('idle'); cleanupOverlay(); return; }
         privateBridge.retire();
+        liveView?.end();
         clearNativeChatOpenAttempt();
         disconnectNativeChatObserver();
         cleanupOverlay();
@@ -2956,6 +2963,26 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         label: () => managementUI.message('areaFrame'), changed: () => { managementUI.schedule(); pinned?.schedule(); } });
     const { createPinnedDisplay } = require('./pinned-display.js'), { pinMemoryOf } = require('./pinned-message.js');
     const takenBack = pinMemoryOf(document);
+    const { createWall, createLiveView } = require('./live-sync.js');
+    liveView = createLiveView({ wall: createWall({ steady: () => performance.now(), day: () => Date.now() }), active: isEffectiveDisplayActive, later, cancel: cancelLater,
+        picture() {
+            const media = getCurrentMainMedia();
+            if (media && isAdPlaybackActive(media.player)) return 'AD';
+            if (!media || media.video.seeking || !overlayCore.isMainContentPlaybackEligible(media.player, media.video)) return null;
+            const badge = media.player.querySelector('.ytp-live-badge');
+            return { place: media.video.currentTime, atHead: !!badge && (badge.classList.contains('ytp-live-badge-is-livehead') || badge.disabled === true) };
+        },
+        withdraw() { retract(() => true); } });
+    function retract(test) { const go = () => phase3Runtime?.retract?.(test); if (go() === null) window.queueMicrotask(go); }
+    // Every answer passes here before its comments are given to the display, also one that is not displayed.
+    function noteLive(told) {
+        if (told.ended) { liveView.stopped(); return; }
+        if (!told.target || told.target !== videoKey(window.location.href)) return;
+        const named = new Set(told.events.filter(event => event.type === 'DELETE' && event.version === undefined).map(event => event.item));
+        const gone = told.events.some(event => event.type === 'DELETE' || event.type === 'DELETE_AUTHOR' || event.version !== undefined)
+            ? message => named.has(message.id) || takenBack.took(message) : null;
+        liveView.came(told, told.messages ?? [], gone, takenBack.refused);
+    }
     // Only of the video that is open now. The comments of the same answer come after this and are asked for one by one.
     function clearTakenBack(told) {
         if (!told.target || told.target !== videoKey(window.location.href)) return;
@@ -2963,11 +2990,10 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if (!events.length || !phase3Runtime?.queue.snapshot().length) return;
         // By name too: one answer may delete more than is kept.
         const named = new Set(events.filter(event => event.type === 'DELETE' && event.version === undefined).map(event => event.item));
-        const go = () => phase3Runtime?.retract?.(message => named.has(message?.id) || takenBack.took(message));
-        if (go() === null) window.queueMicrotask(go);
+        retract(message => named.has(message?.id) || takenBack.took(message));
     }
     pinned = createPinnedDisplay({ document, window, MutationObserver, ResizeObserver, memory: pinMemoryOf(document), later, cancel: cancelLater,
-        media: getCurrentMainMedia, key: () => videoKey(window.location.href), active: isEffectiveDisplayActive, settings: () => runtimeSettings,
+        media: getCurrentMainMedia, key: () => videoKey(window.location.href), active: isEffectiveDisplayActive, settings: () => runtimeSettings, line: () => liveView.now(),
         avoid: () => avoidArea.shown(), captions: () => renderer.readCaptionBoxes(),
         borrow: run => { try { return session.images?.borrow?.(run) ?? null; } catch { return null; } },
         label: () => managementUI.message('pinnedLabel') });
@@ -2988,6 +3014,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         isEffectiveDisplayActive, getCurrentMainMedia, cleanupOverlay, ensurePhase3Runtime,
         ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
         // What the stream took back of this video, for one batch. It does not depend on whether the pinned message is shown.
+        behind() { liveView.look(); return liveView.state() !== 'HEAD'; },
         takenBack() { takenBack.of(videoKey(window.location.href)); return takenBack.refused; },
         admitted(message, settings) {
             try { session.images?.admitted(overlayCore.normalizeDanmakuMessage(message)); } catch { /* Images are optional. */ }
@@ -3006,7 +3033,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);
         }, onPins(told) {
             // The box is only drawn. When that fails, what was taken back still goes.
-            try { pinned.told(told); } finally { clearTakenBack(told); }
+            try { liveView.look(); pinned.told(told); } finally { try { clearTakenBack(told); } finally { noteLive(told); } }
         }, setReadIndicatorState });
 
     listen(window,'yt-navigate-start', handleNavigationStart);
@@ -3018,11 +3045,13 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     listen(window,'orientationchange', handleGeometryChange);
     listen(window,'pause', handleReplayMediaContextChange, true);
     listen(window,'seeking', handleReplayMediaContextChange, true);
-    listen(window,'seeking', () => pinned.refresh(), true);
+    const ofMain = event => event.target === getCurrentMainMedia()?.video;
+    listen(window,'seeking', event => { if (ofMain(event)) liveView.jump(); pinned.refresh(); }, true);
+    listen(window,'emptied', event => { if (ofMain(event)) liveView.cut(); }, true);
     listen(window,'ratechange', handleReplayMediaContextChange, true);
     for (const signal of ['play','playing','seeked','loadedmetadata','loadeddata','canplay','timeupdate','load']) {
         // Notifications only: actual native facts, never event payloads, authorize work.
-        listen(window,signal, () => { privateBridge.synchronize(); if (signal !== 'load') pinned.refresh(); }, true);
+        listen(window,signal, () => { privateBridge.synchronize(); if (signal !== 'load') { liveView.look(); pinned.refresh(); } }, true);
     }
     listen(document,'fullscreenchange', handleGeometryChange);
     listen(window.visualViewport,'resize', handleGeometryChange);
