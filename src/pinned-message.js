@@ -41,25 +41,34 @@ const versionOf = message => message ? JSON.stringify([message.messageType, mess
 function createPinMemory() {
     let key = null;
     // `versions`: comments that were replaced, each with the version that holds now. Over the limit the one told longest ago is forgotten.
-    const deleted = new Set(), authors = new Map(), versions = new Map(), opened = new Set();
-    const bounded = set => { while (set.size > MOST.deleted) set.delete(set.keys().next().value); };
+    const deleted = new Map(), authors = new Map(), versions = new Map(), opened = new Set();
+    // The list is limited, and a post must not come back when it is forgotten. In a live chat every answer brings what is new: so what comes
+    // later and was sent before the last word that was forgotten is refused, whoever sent it. `fresh`: the names that this answer itself forgot.
+    let floor = 0, next = 0, stamp = 0, fresh = new Set();
+    const bounded = (set, timeOf) => { while (set.size > MOST.deleted) { const [name, value] = set.entries().next().value; set.delete(name); if (timeOf) { fresh.add(name); next = Math.max(next, timeOf(value) || 0); } } };
+    const forget = () => { floor = next = stamp = 0; fresh = new Set(); };
+    const took = message => {
+        const name = id(message?.id), author = id(message?.authorExternalChannelId);
+        return name !== null && (versions.has(name) ? versions.get(name).version !== versionOf(message) : deleted.has(name)) ||
+            author !== null && authors.has(author) && (Number(message.timestampUsec) || 0) <= authors.get(author);
+    };
     return Object.freeze({
-        of(next) { if (next !== key) { key = next; deleted.clear(); authors.clear(); versions.clear(); opened.clear(); } },
-        remove(item) { if (item) { versions.delete(item); deleted.delete(item); deleted.add(item); bounded(deleted); } },
+        of(next) { if (next !== key) { key = next; deleted.clear(); authors.clear(); versions.clear(); opened.clear(); forget(); } },
+        // An answer begins. `newest`: the time of the newest comment read so far, in a live chat; null in an archive, which is read again from any place.
+        turn(newest) { if (newest === null) { forget(); return; } floor = Math.max(floor, next); stamp = Math.max(stamp, newest); fresh = new Set(); },
+        remove(item) { if (item) { versions.delete(item); deleted.delete(item); deleted.set(item, stamp); bounded(deleted, at => at); } },
         // As a comment only its old version goes; `undrawn`: as a pinned message it goes like a deleted one. One that was deleted stays so.
         replace(item, version, undrawn) {
             if (!item || deleted.has(item) && !versions.has(item)) return;
-            versions.delete(item); versions.set(item, version); bounded(versions);
-            if (undrawn) { deleted.delete(item); deleted.add(item); bounded(deleted); }
+            versions.delete(item); versions.set(item, { version, stamp }); bounded(versions, one => one.stamp);
+            if (undrawn) { deleted.delete(item); deleted.set(item, stamp); bounded(deleted, at => at); }
         },
         // Every message of this author up to this moment. A later one is a new message.
-        removeAuthor(author, stamp) { if (author) { const until = Math.max(stamp, authors.get(author) ?? 0); authors.delete(author); authors.set(author, until); bounded(authors); } },
+        removeAuthor(author, stamp) { if (author) { const until = Math.max(stamp, authors.get(author) ?? 0); authors.delete(author); authors.set(author, until); bounded(authors, at => at); } },
         // The same for a comment that runs over the picture: one that waits, or that comes with this answer or a later one.
-        took(message) {
-            const name = id(message?.id), author = id(message?.authorExternalChannelId);
-            return name !== null && (versions.has(name) ? versions.get(name) !== versionOf(message) : deleted.has(name)) ||
-                author !== null && authors.has(author) && (Number(message.timestampUsec) || 0) <= authors.get(author);
-        },
+        took,
+        // For one that comes now: also refused when the word for it may be forgotten already.
+        refused: message => took(message) || fresh.size > 0 && (fresh.has(id(message?.id)) || fresh.has(id(message?.authorExternalChannelId))) || floor > 0 && (Number(message?.timestampUsec) || 0) <= floor,
         gone: pin => pin.item !== null && deleted.has(pin.item) || authors.has(pin.author) && pin.stamp <= authors.get(pin.author),
         firstTime(pin) { const name = pin.item ?? pin.action; if (name === null || opened.has(name)) return false; opened.add(name); bounded(opened); return true; }
     });
@@ -104,6 +113,7 @@ function createPinnedMessage(memory) {
         const before = given.mode === 'replay' && given.first ? 0 : latest;
         latest = Math.max(before, given.latest || 0);
         if (given.mode !== mode) { const newest = latest; clear(); mode = given.mode; latest = newest; }
+        memory.turn(mode === 'live' ? latest : null);
         for (const event of given.events) told(event, before);
         if (mode === 'live') {
             let { state, pin } = given.first || given.late ? UNKNOWN : held ?? live;

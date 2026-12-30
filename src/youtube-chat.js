@@ -2988,7 +2988,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         isEffectiveDisplayActive, getCurrentMainMedia, cleanupOverlay, ensurePhase3Runtime,
         ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
         // What the stream took back of this video, for one batch. It does not depend on whether the pinned message is shown.
-        takenBack() { takenBack.of(videoKey(window.location.href)); return takenBack.took; },
+        takenBack() { takenBack.of(videoKey(window.location.href)); return takenBack.refused; },
         admitted(message, settings) {
             try { session.images?.admitted(overlayCore.normalizeDanmakuMessage(message)); } catch { /* Images are optional. */ }
         },
