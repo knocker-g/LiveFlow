@@ -167,3 +167,16 @@ test('no range of the player and no length is read for the place', () => {
     const code = fs.readFileSync(path.join(__dirname, '../src/live-sync.js'), 'utf8').replace(/\/\/.*$/gm, '');
     assert.doesNotMatch(code, /seekable|buffered|duration/);
 });
+
+test('on the page: the bar follows the place by itself', async () => {
+    const w = await page(); await w.play(60); const state = () => w.bar.dataset.state, head = w.film.currentTime, usual = state();
+    w.jump(head - 30); await w.play(1); assert.equal(state(), 'past');
+    w.jump(head - 200); await w.play(1); assert.equal(state(), 'behind');
+    w.jump(head + 3); await w.play(12); assert.equal(state(), usual);
+});
+
+test('both privacy texts tell what is kept for a rewind, how long, and when it goes', () => {
+    const read = name => fs.readFileSync(path.join(__dirname, `../docs/release/PRIVACY.${name}.md`), 'utf8');
+    for (const word of ['巻き戻した', '最大10分', '20,000件', '約8MB', '端末には保存せず、どこにも送りません', 'OFF', '削除の知らせ']) assert.ok(read('ja').includes(word), word);
+    for (const word of ['rewind', 'ten minutes', '20,000', '8 MB', 'not stored on the device and not sent', 'off', 'deletion']) assert.ok(read('en').includes(word), word);
+});

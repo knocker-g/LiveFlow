@@ -1776,11 +1776,13 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         off:['',''],flow:['›››››','','movingFlow'],wait:['⋯','shortWait','movingWait'],
         prepare:['⋯','shortPrepare','movingPrepare'],pause:['Ⅱ','','movingPause'],
         ad:['AD','','movingAd'],reset:['⋯','shortPrepare','movingReset'],auto:['⋯','shortAuto','movingAuto'],
-        unknown:['―','','movingUnknown'],none:['―','movingNone','movingNone'],stop:['⚠','shortStop','movingStop']
+        unknown:['―','','movingUnknown'],none:['―','movingNone','movingNone'],stop:['⚠','shortStop','movingStop'],
+        // The picture of a live is behind its head: with the comments of that place, or without any.
+        past:['‹‹','shortPast','movingPast'],behind:['―','shortBehind','movingBehind']
     });
     // What is read out, and what has words to open. A restart is over at once, so there is nothing to open.
-    const NOTIFY=new Set(['ad','reset','auto','unknown','none','stop']);
-    const OPENS=new Set(['ad','auto','unknown','none','stop']);
+    const NOTIFY=new Set(['ad','reset','auto','unknown','none','stop','past','behind']);
+    const OPENS=new Set(['ad','auto','unknown','none','stop','past','behind']);
     function displayState(){
         if(busy&&!flowing)return 'reset';
         if(message==='movingStop')return 'stop';
@@ -1792,6 +1794,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(media==='ended')return 'wait';
         if(media==='pause')return 'pause';
         if(!owner||owner.admitted?.()!==true)return 'prepare';
+        const place=owner.place?.();
+        if(place==='SYNC')return 'past';
+        if(place==='HOLD')return 'behind';
         return flowing?'flow':'wait';
     }
     // Both are the end for this page. A new page is a new start, and only the viewer can ask for it.
@@ -1904,6 +1909,10 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         shortWait:"Waiting",
         shortAuto:"Resuming",
         shortStop:"Reload",
+        shortPast:"Earlier scene",
+        shortBehind:"No comments",
+        movingPast:"The video is behind the live. Comments of this scene are shown.",
+        movingBehind:"The video is behind the live, and the comments of this scene are not available. Press LIVE in the player to go back to the newest ones.",
         reloadPage:"Reload page",
         cancel:"Cancel",
         avoidArea:"Avoid area",
@@ -2994,6 +3003,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             const go = () => contentHandoff.showKept(list, pendingOwner, productLease);
             if (lastOwner && go() === null) soon(go);
         },
+        changed: () => managementUI.schedule(),
         withdraw(note) { retract(message => { note?.(message); return true; }); } });
     function retract(test) { const go = () => phase3Runtime?.retract?.(test); if (go() === null) window.queueMicrotask(go); }
     // The owner of the last batch: under it, and under no other, comments from the memory may wait.
@@ -3096,6 +3106,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const candidate = {
             current: () => live && sharedBarCandidate === candidate && session.managementCurrent(),
             admitted: () => admitted,
+            place: () => currentChatMode === 'live' ? liveView.state() : 'HEAD',
             area: avoidArea,
             restart() {
                 if(!candidate.current()||!userEnabled||!session.resetDisplay())return false;

@@ -143,6 +143,18 @@
   "shortStop": {
     "message": "Reload"
   },
+  "shortPast": {
+    "message": "Earlier scene"
+  },
+  "shortBehind": {
+    "message": "No comments"
+  },
+  "movingPast": {
+    "message": "The video is behind the live. Comments of this scene are shown."
+  },
+  "movingBehind": {
+    "message": "The video is behind the live, and the comments of this scene are not available. Press LIVE in the player to go back to the newest ones."
+  },
   "reloadPage": {
     "message": "Reload page"
   },

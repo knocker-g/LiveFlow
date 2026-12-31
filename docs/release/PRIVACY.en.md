@@ -40,6 +40,10 @@ When more than one case applies, the video ID stays until the last of them is go
 
 ## What is not kept
 
-No text of comments, names of authors, pictures or login data. Pictures stay in the memory of the browser, up to a fixed number and size, so that the same picture is not requested again. They are gone when you go to another video or close the page.
+No text of comments, names of authors, pictures or login data.
+
+While you watch a live, the comments that were received (text, name of the author, addresses of icons and stamps and so on) and the changes of the pinned message stay in the memory of the open page for up to ten minutes, so that they can be shown when you rewind. At most 20,000 comments or about 8 MB are kept, without the pictures themselves. They are not stored on the device and not sent anywhere. They are gone when you go to another video, close the page, turn LiveFlow off or open the chat of YouTube, and when the reading of the stream ends. A comment is removed at the moment its deletion is received.
+
+Pictures stay in the memory of the browser, up to a fixed number and size, so that the same picture is not requested again. They are gone when you go to another video or close the page.
 
 "Image status" in the settings shows the picture numbers of the table above and counts that are in the memory of the open page, only while you have it open. The counts of the page are neither stored nor sent, and are gone when the page closes. Only when you press "Copy status" are those numbers and fixed words put on the clipboard. They contain no video ID, address, comment or author.

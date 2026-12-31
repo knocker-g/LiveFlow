@@ -204,3 +204,20 @@ test('a wait for the start says so in both languages, offers a reload and ends w
         assert.doesNotMatch(v.state.getAttribute('aria-label'), words);
     }
 });
+
+test('a live picture behind its head: the bar tells whether comments are shown, why not, and the way back', async () => {
+    for (const language of ['ja', 'en']) {
+        const v = await open(language); let place = 'HEAD';
+        v.ui.bind({ current: () => true, admitted: () => true, place: () => place, onSettings() {}, onDisplay() {}, restart() {} }).moving(); await v.settle();
+        assert.equal(v.bar.dataset.state, 'flow');
+        for (const [next, state, short, words] of [['SYNC', 'past', '‹‹ ' + v.text('shortPast'), 'movingPast'], ['HOLD', 'behind', '― ' + v.text('shortBehind'), 'movingBehind']]) {
+            place = next; v.ui.schedule(); await v.settle();
+            assert.deepEqual([v.bar.dataset.state, v.state.textContent, v.state.disabled], [state, short, false]);
+            assert.equal(v.state.getAttribute('aria-label'), v.text(words));
+            v.state.fire('click'); assert.equal(v.bar.dataset.detail, 'true'); assert.equal(v.bar.dataset.reload, 'false', 'no reload is needed');
+        }
+        assert.match(v.text('movingBehind'), language === 'ja' ? /「ライブ」/ : /LIVE/);
+        v.ui.notice(v.page.target, 'pause'); await v.settle(); assert.equal(v.bar.dataset.state, 'pause');
+        v.ui.notice(v.page.target, 'media'); place = 'HEAD'; v.ui.schedule(); await v.settle(); assert.equal(v.bar.dataset.state, 'wait'); assert.equal(v.bar.dataset.detail, 'false');
+    }
+});

@@ -143,6 +143,18 @@
   "shortStop": {
     "message": "再読込み"
   },
+  "shortPast": {
+    "message": "過去の場面"
+  },
+  "shortBehind": {
+    "message": "コメントなし"
+  },
+  "movingPast": {
+    "message": "映像が最新より遅れています。この場面のコメントを表示しています"
+  },
+  "movingBehind": {
+    "message": "映像が最新より遅れていて、この場面のコメントは残っていません。プレーヤーの「ライブ」を押すと、最新のコメントに戻ります"
+  },
   "reloadPage": {
     "message": "再読み込みする"
   },
