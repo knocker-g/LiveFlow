@@ -59,12 +59,12 @@ async function replay({ position, reply, w = world(), tab = 1 }) {
                 if (!film.paused && !film.seeking && !film.hidden && !film.ad) film.position = Math.round((film.position + 0.05 * film.rate) * 1000) / 1000;
                 await w.go(50);
                 for (let k = 0; k < 6; k++) await turn();
-                if (i % 5 === 4) owner.synchronize();
+                if (i % 5 === 4) { owner.synchronize(); void accounting.wake(); }
             }
         },
         // The start of a seek, the position under the pointer and its end.
-        lift(to) { film.seeking = true; if (to !== undefined) film.position = to; owner.synchronize(); },
-        land(to) { if (to !== undefined) film.position = to; film.seeking = false; owner.synchronize(); },
+        lift(to) { film.seeking = true; if (to !== undefined) film.position = to; owner.synchronize(); void accounting.wake(); },
+        land(to) { if (to !== undefined) film.position = to; film.seeking = false; owner.synchronize(); void accounting.wake(); },
         async seek(to, ms = 300) { s.lift(to); await w.go(ms); await turn(); s.land(); },
         async settle() { await until(() => !owner.status().inFlight, 'the end of the read'); } };
     return s;

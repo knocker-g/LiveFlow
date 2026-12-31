@@ -150,3 +150,18 @@ test('a gap is remembered over a seek, also when comments behind it were read si
     s.film.rate = 0.5; await s.play(37); assert.equal(s.reads.length, 2); assert.ok(s.film.position < 20); const n = s.shown.length;
     await s.seek(19.5); await s.play(0.4); const m = s.shown.length; assert.ok(m > n, 'before the gap'); await s.seek(62); await s.play(1); assert.equal(s.shown.length, m, 'behind it'); assert.equal(s.status().pending, 0); right(s, n);
 });
+
+test('a read that still waits for its turn when the seek begins gives way, and the new place is read and shown', async () => {
+    // Ten comments a second: the read ahead is asked for early and has to wait for the shared limit.
+    const rows = Array.from({ length: 900 }, (_, i) => [i / 10, 'c' + i]), s = await replay({ position: 0, reply: service(rows, { stretch: 20 }) });
+    for (let sec = 0; sec < 60 && !(s.status().inFlight && s.reads.at(-1).when < s.w.now - 1000); sec++) await s.play(1);
+    const waited = s.reads.length, at = s.film.position;
+    assert.ok(s.status().inFlight && s.reads.at(-1).when < s.w.now - 1000, 'a read is prepared and not sent');
+    await s.seek(Math.max(0, at - 9));
+    const shown = s.shown.length, to = s.film.position;
+    await s.play(25);
+    assert.ok(s.reads.length > waited, 'the new place is asked for');
+    const list = s.shown.slice(shown);
+    assert.ok(list.length > 0 && list.every(([, sec, now]) => sec >= to - 0.2501 && sec <= now + 0.2501));
+    assert.equal(s.status().reason, 'NONE');
+});
