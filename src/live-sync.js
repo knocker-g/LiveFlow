@@ -138,9 +138,9 @@ function createPlace(limits = PLACE) {
 
 // Both together, for one page. HEAD: what comes is shown as it always was. SYNC: behind the head, and the comments of this place are kept.
 // HOLD: behind, and they are not kept: nothing is shown. Why the picture is behind makes no difference.
-function createLiveView({ wall, picture, active, withdraw = () => {}, changed = () => {}, later, cancel }) {
+function createLiveView({ wall, picture, active, show = () => {}, withdraw = () => {}, changed = () => {}, later, cancel }) {
     const kept = createKept(), place = createPlace();
-    let live = false, said = 'HEAD', due = null, timer = null;
+    let live = false, said = 'HEAD', due = null, timer = null, drawn = new WeakSet();
     function state() {
         if (!live || !place.isBehind()) return 'HEAD';
         const from = kept.from(wall()), time = place.time();
@@ -152,18 +152,22 @@ function createLiveView({ wall, picture, active, withdraw = () => {}, changed = 
         const before = said;
         said = next;
         // What still waits belongs to the head.
-        if (before === 'HEAD') withdraw();
+        if (before === 'HEAD') withdraw(message => { drawn.delete(message); });
         changed(next);
     }
     function look() {
         if (!live) return;
         const seen = picture();
+        let went = null;
         if (seen === 'AD') place.cut();
-        else if (seen) { const now = wall(); place.look(now, seen.place, kept.from(now), seen.atHead); }
+        else if (seen) { const now = wall(), from = kept.from(now); went = place.look(now, seen.place, from, seen.atHead); if (went && from === null) went = null; }
         tell();
+        // What started at the head shortly before does not start again when the picture falls behind by itself.
+        const list = went && active() ? kept.between(went[0], went[1]).filter(message => !drawn.has(message)) : [];
+        if (list.length) show(list);
     }
     function forget() { if (said !== 'HEAD') withdraw(); kept.clear(); }
-    function end() { forget(); place.end(); live = false; due = null; if (timer !== null) cancel(timer); timer = null; tell(); }
+    function end() { forget(); drawn = new WeakSet(); place.end(); live = false; due = null; if (timer !== null) cancel(timer); timer = null; tell(); }
     // Also when no answer comes any more, nothing stays longer than it may.
     function age(seconds) { if (timer !== null) cancel(timer); timer = later(() => { timer = null; kept.trim(wall()); if (kept.state().count) age(10); tell(); }, seconds * 1000); }
     return Object.freeze({
@@ -182,9 +186,9 @@ function createLiveView({ wall, picture, active, withdraw = () => {}, changed = 
         // The reader is over.
         stopped() { forget(); due = null; tell(); },
         look, end,
-        jump() { place.jump(); },
+        jump() { place.jump(); drawn = new WeakSet(); },
         // This comment waits for its start or has started.
-        drawn() {},
+        drawn(message) { drawn.add(message); },
         cut() { place.cut(); },
         // The display is off, or the chat of the site itself is seen: nothing is kept. The place is still known afterwards.
         refresh() { if (!active()) { forget(); tell(); } },

@@ -5,7 +5,9 @@ const pending = require('./pending-selection.js');
 const MAX_RETAINED_RUNTIME_SOURCES_PER_OWNER = 64;
 
 // Extension-private ownership of presentation evidence. No Product work is authorized here.
-function createRuntimeSourceRegistry({ owner, onProof }) {
+// `kept`: whether a payload is a comment that is shown a second time, from the memory of the page. It came with no answer of the reader, so there is
+// nothing to prove: it is counted apart and never reaches the collector. Every other item is followed as ever.
+function createRuntimeSourceRegistry({ owner, onProof, kept = () => false }) {
     if (!owner || typeof owner !== 'object' || typeof onProof !== 'function') return null;
     const retained = new Map(), runtimes = new WeakMap(), routes = new WeakMap();
     const seen = new WeakSet(), queued = new WeakSet(), items = new WeakMap(), attempts = new WeakMap();
@@ -55,13 +57,13 @@ function createRuntimeSourceRegistry({ owner, onProof }) {
             return runtime ? Object.freeze({ runtime, tracked: false }) : null;
         }
         const source = scheduler.createPrivateSchedulerRuntime(options,
-            (_item, _outcome, proof) => enqueue('evaluation', proof, record),
-            (_event, proof) => enqueue('item', proof, record));
+            (item, _outcome, proof) => { if (kept(item.payload)) record.apart.evaluation++; else enqueue('evaluation', proof, record); },
+            (event, proof) => { if (kept(event.item.payload)) record.apart.item++; else enqueue('item', proof, record); });
         if (!source) return null;
         const identity = scheduler.recognizePrivateRuntimeSource(source);
         if (!identity) { fault('SOURCE_IDENTITY'); return null; }
         record = { source, identity, owner, phase: 'ACTIVE', items: new Map(), scopes: new Set(),
-            observed: { item: 0, evaluation: 0 }, detached: null, seal: null };
+            observed: { item: 0, evaluation: 0 }, apart: { item: 0, evaluation: 0 }, detached: null, seal: null };
         source.watchSealedFault(() => fault('SOURCE_AFTER_SEAL'));
         retained.set(identity, record); runtimes.set(source.runtime, record);
         current = source.runtime;
@@ -77,7 +79,7 @@ function createRuntimeSourceRegistry({ owner, onProof }) {
         for (const r of retained.values()) {
             const s = r.source.observationStatus();
             if (s.state !== 'OBSERVING') fault('SOURCE_FAULT');
-            count += kind === 'item' ? s.itemAttempts : s.attempts;
+            count += (kind === 'item' ? s.itemAttempts : s.attempts) - r.apart[kind];
         }
         if (!Number.isSafeInteger(count)) fault('COUNTER_OVERFLOW');
         return Object.freeze({ state: faults.size ? 'UNKNOWN' : 'OBSERVING',
@@ -201,7 +203,7 @@ function createRuntimeSourceRegistry({ owner, onProof }) {
                 const s = r.source.observationStatus();
                 if (s.state !== 'OBSERVING') fault('SOURCE_FAULT');
                 if (r.phase === 'RETIRING' && !faults.size && r.source.recognizeSealProof(r.seal) &&
-                    r.observed.item === s.itemAttempts && r.observed.evaluation === s.attempts &&
+                    r.observed.item === s.itemAttempts - r.apart.item && r.observed.evaluation === s.attempts - r.apart.evaluation &&
                     [...r.items.values()].every(terminal)) r.phase = 'FINALIZED';
             }
             return !faults.size;
@@ -215,7 +217,7 @@ function createRuntimeSourceRegistry({ owner, onProof }) {
         dependencies.collector.retireComplete();
         if ([...r.items.keys()].some(item => dependencies.collector.retainsItem(item))) return false;
         const s = r.source.observationStatus();
-        totals.item += s.itemAttempts; totals.evaluation += s.attempts;
+        totals.item += s.itemAttempts - r.apart.item; totals.evaluation += s.attempts - r.apart.evaluation;
         if (![totals.item, totals.evaluation, released + 1].every(Number.isSafeInteger)) { fault('COUNTER_OVERFLOW'); return false; }
         for (const o of r.items.values()) { items.delete(o.item); if (o.attempt) attempts.delete(o.attempt); }
         if(current===r.source.runtime)current=null;

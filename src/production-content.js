@@ -70,7 +70,7 @@ function createProductionBridge({ realm, successor, session }) {
             ownerPort.localReadActivities.completeCallback(record.token);
         }
     }
-    const originalItems = new WeakMap(), attemptBindings = new WeakMap();
+    const originalItems = new WeakMap(), attemptBindings = new WeakMap(), keptPayloads = new WeakSet();
     const noQueue = Object.freeze([]);
     const fault = () => { evidenceActive = false; registry?.disable(); };
     function requestDrain() {
@@ -105,6 +105,8 @@ function createProductionBridge({ realm, successor, session }) {
                 owner?.isProductPresentationCurrent(lease) === true &&
                 view.resolveProductLease(lease) === association && view.presentationWorkAllowed(lease));
         },
+        // A comment from the memory of the page. It has no origin in an answer that is read now, and never gets one.
+        markKept(payload) { keptPayloads.add(payload); },
         withProductReceiver: (lease, operation) => view?.withProductReceiver(lease, operation),
         withPresentationCleanup: (lease, operation) => view?.withPresentationCleanup(lease, operation) ||
             Object.freeze({ status: 'NOT_APPLIED_UNKNOWN' }),
@@ -137,7 +139,7 @@ function createProductionBridge({ realm, successor, session }) {
     }
     function connectOwner(portValue) {
         ownerPort = portValue;
-        registry = createRuntimeSourceRegistry({ owner: portValue.readLifetime().owner,
+        registry = createRuntimeSourceRegistry({ owner: portValue.readLifetime().owner, kept: payload => keptPayloads.has(payload),
             onProof(kind, value) {
                 if (kind === 'item') {
                     const event = registry.itemSource.recognize(value)?.event;
@@ -338,6 +340,8 @@ function createProductionBridge({ realm, successor, session }) {
     }
     function prepareLaunch(entry, geometry) {
         if (!privateEntry.isProductCurrent(entry.productLease)) return null;
+        if (keptPayloads.has(entry)) return hooks.renderer.prepareDanmaku(entry.message, entry.generation, entry.video, geometry,
+            entry.settingsSnapshot, hooks.renderer.keptLease, entry.productLease);
         const event = request, original = event && attemptBindings.get(event.attempt);
         let evidenceLease = null;
         try {

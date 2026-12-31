@@ -66,6 +66,7 @@
         const faults = new Set();
         const nativeThen = Promise.prototype.then;
         let currentAttempt = null;
+        const keptLease = Object.freeze({});
         const lifecycleProofs = observed ? new WeakMap() : null;
         const resultProofs = observed ? new WeakMap() : null;
         let proofDelivering = false;
@@ -311,6 +312,11 @@
             if (proofDelivering) latchFault('PROOF_REENTRANT');
             const previous = currentAttempt;
             const lease = args[5];
+            // Shown from the memory of the page: no evidence is owed. The product attempt around it still follows its node and its Animation to the end.
+            if (lease === keptLease) {
+                currentAttempt = null;
+                try { return renderDanmakuImpl(...args); } finally { currentAttempt = previous; }
+            }
             const registered = lease && leases.get(lease);
             let binding = null;
             if (!registered || registered.used) fault(null, 'IDENTITY_INVALID');
@@ -1390,7 +1396,7 @@
             },
             noteSurface, surfaceFrame, forgetSizes,
             snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, readCaptionBoxes, isCaptionTrackEnabled,
-            createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
+            createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt, keptLease,
             prepareDanmaku,
             recognizeProof(proof) { const receipt = lifecycleProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
             recognizeRuntimeProof(proof) { const receipt = runtimeProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
@@ -1413,7 +1419,7 @@
         const faults = privateEntry ? new Set() : null;
         const dispositionProofs = privateEntry ? new WeakMap() : null;
         let dispositionProofCount = 0;
-        let active = null, delivering = false, processing = false;
+        let active = null, delivering = false, processing = false, keptCount = 0;
         const pacer = overlayCore?.createArrivalPacer?.() ?? null;
         const isSpecial = message => message.messageType === 'superChat' || message.messageType === 'superSticker';
         // One release time for each comment, in their order. A paid comment and one of the streamer or a moderator is not held.
@@ -1617,7 +1623,8 @@
             windowStartMs, windowEndMs, facts }) || null;
     }
 
-    function scheduleDanmakuBatch(messages, pendingOwner = null, productLease) {
+    // `kept`: comments of an older place, from the memory of the page, for a live picture behind its head. They are no batch of an answer.
+    function scheduleDanmakuBatch(messages, pendingOwner = null, productLease, kept = false) {
         if (productInvalidated(productLease)) return;
         if (!isEffectiveDisplayActive()) {
             if (active) markScheduled('DISPLAY_SUPPRESSED');
@@ -1632,7 +1639,7 @@
             return;
         }
         // The picture is behind the head of the live: what comes now is not of its time. What waits for the picture stays.
-        if (state.currentChatMode === 'live' && dependencies.behind?.() === true) {
+        if (!kept && state.currentChatMode === 'live' && dependencies.behind?.() === true) {
             if (active) markScheduled('MEDIA_SUPPRESSED');
             return;
         }
@@ -1651,7 +1658,7 @@
         if (productInvalidated(productLease)) return;
         const scheduledGeneration = state.rendererGeneration;
         const scheduledVideo = media.video;
-        const launchSettingsSnapshot = state.runtimeSettings, taken = dependencies.takenBack?.();
+        const launchSettingsSnapshot = state.runtimeSettings, taken = dependencies.takenBack?.(kept);
         const visibleMessages = Array.isArray(messages)
             ? messages.filter((message, index) => {
                 const gone = taken?.(message) === true;
@@ -1666,10 +1673,10 @@
         if (productInvalidated(productLease)) return;
         observeCurrentWindowSourceActivity(runtime, visibleMessages, media, productLease);
         if (productInvalidated(productLease)) return;
-        const releases = planReleases(runtime, visibleMessages);
+        const releases = kept ? null : planReleases(runtime, visibleMessages);
         visibleMessages.forEach((message, index) => {
             if (productInvalidated(productLease)) return;
-            if (enqueue(runtime, {
+            const payload = {
             message,
             ...(typeof privateEntry?.isProductCurrent === 'function' ? { productLease } : {}),
             pendingOwner,
@@ -1677,8 +1684,10 @@
             pageLifecycleGeneration: state.currentPageLifecycleGeneration,
             video: scheduledVideo,
             settingsSnapshot: launchSettingsSnapshot
-        }, {
-            id: message.id || `${scheduledGeneration}:${performance.now()}:${index}`,
+            };
+            if (kept) privateEntry?.markKept?.(payload);
+            if (enqueue(runtime, payload, {
+            id: (kept ? `kept:${++keptCount}:` : '') + (message.id || `${scheduledGeneration}:${performance.now()}:${index}`),
             enqueuedAt: performance.now(),
             ...(releases?.[index] === undefined ? {} : { releaseAt: releases[index] }),
             rendererType: message.messageType === 'superChat'
@@ -1688,7 +1697,7 @@
                 ? { width: 520, height: 68, kind: 'SPECIAL' }
                 : { width: 720, height: phase5Tuning.lineHeight, kind: 'NORMAL' }
             }, index, productLease)) {
-                dependencies.admitted?.(message, launchSettingsSnapshot);
+                dependencies.admitted?.(message, launchSettingsSnapshot, kept);
             }
         });
         if (productInvalidated(productLease)) return;
@@ -1705,6 +1714,13 @@
             isProofDelivering: () => delivering || processing,
             proofCoverage: () => dispositionProofCount,
             scheduleDanmakuBatch(messages, owner, productLease) { guard(); return scheduleDanmakuBatch(messages, owner, productLease); },
+            // Null while an answer is on its way through: whoever asks then has to ask again after it.
+            showKept(messages, owner, productLease) {
+                if (processing || delivering) return null;
+                const run = () => scheduleDanmakuBatch(messages, (getPending ? getPending() : pending).clonePendingOwner(owner), productLease, true);
+                if (typeof privateEntry?.withProductReceiver === 'function') privateEntry.withProductReceiver(productLease, run); else run();
+                return true;
+            },
             currentSourceActivityBinding, registerBatch, processRegisteredBatch,
             observationStatus: () => Object.freeze({ state: !faults ? 'DORMANT' : faults.size ? 'UNKNOWN' : 'OBSERVING',
                 faults: Object.freeze(faults ? [...faults] : []), scopeClosure: 'NOT_IMPLEMENTED' })
@@ -2972,8 +2988,16 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             const badge = media.player.querySelector('.ytp-live-badge');
             return { place: media.video.currentTime, atHead: !!badge && (badge.classList.contains('ytp-live-badge-is-livehead') || badge.disabled === true) };
         },
-        withdraw() { retract(() => true); } });
+        show(list) {
+            try { session.images?.still?.(list); } catch { /* Images are optional. */ }
+            const { pendingOwner, productLease } = lastOwner ?? {};
+            const go = () => contentHandoff.showKept(list, pendingOwner, productLease);
+            if (lastOwner && go() === null) soon(go);
+        },
+        withdraw(note) { retract(message => { note?.(message); return true; }); } });
     function retract(test) { const go = () => phase3Runtime?.retract?.(test); if (go() === null) window.queueMicrotask(go); }
+    // The owner of the last batch: under it, and under no other, comments from the memory may wait.
+    let lastOwner = null;
     // Every answer passes here before its comments are given to the display, also one that is not displayed.
     function noteLive(told) {
         if (told.ended) { liveView.stopped(); return; }
@@ -3015,8 +3039,10 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
         // What the stream took back of this video, for one batch. It does not depend on whether the pinned message is shown.
         behind() { liveView.look(); return liveView.state() !== 'HEAD'; },
-        takenBack() { takenBack.of(videoKey(window.location.href)); return takenBack.refused; },
-        admitted(message, settings) {
+        takenBack(kept) { takenBack.of(videoKey(window.location.href)); return kept ? takenBack.took : takenBack.refused; },
+        admitted(message, settings, kept) {
+            liveView.drawn(message);
+            if (kept) return;
             try { session.images?.admitted(overlayCore.normalizeDanmakuMessage(message)); } catch { /* Images are optional. */ }
         },
         getPending: () => window.LiveFlowPendingSelection,
@@ -3029,6 +3055,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         setBinding(mode) { currentChatMode = mode; currentPageRevision = 0; currentPageLifecycleGeneration = 0;
             currentPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`; },
         onBatch(messages, scope, handle, pendingOwner, productLease) {
+            lastOwner = { pendingOwner, productLease };
             if (handle && contentHandoff.registerBatch(handle)) contentHandoff.processRegisteredBatch(handle, productLease);
             else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);
         }, onPins(told) {
