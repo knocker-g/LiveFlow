@@ -343,8 +343,9 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
  function sameCleanContext(row,f){
   return sameCleanIdentity(row)&&dataChannel.connection()===row.connection&&sameCleanSource(row,f);
  }
+ // Kept while nothing is asked. A seek does not change the source, and nothing starts before it has settled and the video plays.
  function retainSealed(row,f){
-  return sameCleanIdentity(row)&&sameCleanSource(row,f)&&
+  return sameCleanIdentity(row)&&!!f&&exact.every(k=>f[k]===row.identity[k])&&
       (dataChannel.connection()===row.connection||row.handoffPending||authority.canHandoffInitial(row.owner,row.connection));
  }
  function checkClean(type){
