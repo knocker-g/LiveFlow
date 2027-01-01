@@ -91,8 +91,9 @@ const PLACE = Object.freeze({ behind: 10, near: 4, step: 3, leap: 1.5, sure: 2 }
 // Where the picture is, as the time at which the head of the live was there. It is learned while the viewer is at the head: the numbers of the
 // video run on with the clock. What the player has loaded, how far it can seek and how long the video is tell nothing here: on a device the
 // seek range ended an hour after the head. When the numbers are lost, the present place is taken as the head, but never for a viewer who was behind.
-function createPlace(limits = PLACE) {
-    let head = null, behind = false, lost = false, shown = null, last = null, cut = null, steady = 0;
+// `known`: what the display of before had learned of the very same picture, or null.
+function createPlace(limits = PLACE, known = null) {
+    let head = known?.head ?? null, behind = known?.behind === true, lost = known?.lost === true, shown = null, last = null, cut = null, steady = 0;
     const lagOf = (wall, place) => wall + head - place;
     function anchor(wall, place) { head = place - wall; behind = false; lost = false; shown = null; }
     const isBehind = () => head !== null && (lost || behind);
@@ -132,14 +133,15 @@ function createPlace(limits = PLACE) {
         cut() { if (head !== null) cut ??= { place: last, behind: isBehind() }; },
         end() { head = null; behind = false; lost = false; shown = null; last = null; cut = null; steady = 0; },
         isBehind,
+        known: () => head === null || cut !== null ? null : Object.freeze({ head, behind, lost }),
         time: () => head === null || lost || last === null ? null : last - head
     });
 }
 
 // Both together, for one page. HEAD: what comes is shown as it always was. SYNC: behind the head, and the comments of this place are kept.
 // HOLD: behind, and they are not kept: nothing is shown. Why the picture is behind makes no difference.
-function createLiveView({ wall, picture, active, show = () => {}, withdraw = () => {}, changed = () => {}, later, cancel }) {
-    const kept = createKept(), place = createPlace();
+function createLiveView({ wall, picture, active, show = () => {}, withdraw = () => {}, changed = () => {}, later, cancel, known = null }) {
+    const kept = createKept(), place = createPlace(PLACE, known);
     let live = false, said = 'HEAD', due = null, timer = null, drawn = new WeakSet();
     function state() {
         if (!live || !place.isBehind()) return 'HEAD';
@@ -193,6 +195,7 @@ function createLiveView({ wall, picture, active, show = () => {}, withdraw = () 
         // The display is off, or the chat of the site itself is seen: nothing is kept. The place is still known afterwards.
         refresh() { if (!active()) { forget(); tell(); } },
         state,
+        known: place.known,
         now: () => Object.freeze({ state: state(), at: place.time(), wall: wall() }),
         kept: () => kept.state()
     });

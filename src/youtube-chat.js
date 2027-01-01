@@ -1,4 +1,6 @@
 (function () {
+    // For each Document: its clock for live videos, and the place that the display of before had learned.
+    const livePages = new WeakMap();
     // Private ownership namespaces. These objects are never page acquisition grants.
     const rendererStates = new WeakMap(), rendererEpochs = new WeakMap(), rendererResources = new WeakMap();
     const rendererScopes = new WeakMap(), rendererCleanupDepth = new WeakMap();
@@ -2416,9 +2418,24 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function soon(fn){window.queueMicrotask(guarded(fn));}
     function guardedObserver(Ctor){if(!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(guarded(fn));observers.push(x);return x;}};}
     const MutationObserver=guardedObserver(window.MutationObserver),ResizeObserver=guardedObserver(window.ResizeObserver);
-    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();pinned?.dispose();liveView?.end();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
+    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();pinned?.dispose();leavePlace();liveView?.end();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
 
     let avoidArea = null, pinned = null, liveView = null;
+    // When the connection is made anew, the display is too. Where the head of the live is stays known, as long as the player plays on the same thing.
+    function livePage() {
+        let page = livePages.get(document);
+        if (!page) livePages.set(document, page = { left: null, wall: require('./live-sync.js').createWall({ steady: () => performance.now(), day: () => Date.now() }) });
+        return page;
+    }
+    function leavePlace() {
+        const known = liveView?.known(), video = known ? getCurrentMainMedia()?.video : null;
+        livePage().left = video ? { known, video: new WeakRef(video), source: video.currentSrc, key: videoKey(window.location.href) } : null;
+    }
+    function takePlace() {
+        const page = livePage(), left = page.left, video = left ? getCurrentMainMedia()?.video : null;
+        page.left = null;
+        return video && left.video.deref() === video && left.source === video.currentSrc && left.key === videoKey(window.location.href) ? left.known : null;
+    }
     const privateBridge = session.createBridge();
     const PHASE3_UNTUNED_RUNTIME = Object.freeze({
         geometryEpsilon: 1,
@@ -2996,8 +3013,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         label: () => managementUI.message('areaFrame'), changed: () => { managementUI.schedule(); pinned?.schedule(); } });
     const { createPinnedDisplay } = require('./pinned-display.js'), { pinMemoryOf } = require('./pinned-message.js');
     const takenBack = pinMemoryOf(document);
-    const { createWall, createLiveView } = require('./live-sync.js');
-    liveView = createLiveView({ wall: createWall({ steady: () => performance.now(), day: () => Date.now() }), active: isEffectiveDisplayActive, later, cancel: cancelLater,
+    const { createLiveView } = require('./live-sync.js');
+    liveView = createLiveView({ wall: livePage().wall, known: takePlace(), active: isEffectiveDisplayActive, later, cancel: cancelLater,
         picture() {
             const media = getCurrentMainMedia();
             if (media && isAdPlaybackActive(media.player)) return 'AD';

@@ -132,3 +132,29 @@ test('comments from the memory owe no proof, and the others still do', () => {
     assert.equal(registry.evaluationSource.coverage(), seen.filter(kind => kind === 'evaluation').length);
     assert.equal(registry.generation(identity).phase, 'ACTIVE');
 });
+
+test('a display that is made anew for the same picture knows that it is behind, and shows nothing until the head', () => {
+    const before = live().go(60); before.run = false; before.go(45);
+    const known = before.view.known(); assert.ok(known);
+    const look = (known, place) => {
+        let at = before.t; const states = [], from = place;
+        const view = createLiveView({ wall: () => at, active: () => true, picture: () => ({ place, atHead: false }), changed: state => states.push(state), later: () => 1, cancel() {}, known });
+        view.came({ mode: 'live', first: true, late: false, due: 5000, events: [] }, [before.post(1e6)], null, () => false);
+        for (let i = 0; i < 40; i++) { at += 0.25; place += 0.25; view.look(); }
+        assert.ok(place > from);
+        return { state: view.state(), states, back() { place += before.head() - from; for (let i = 0; i < 40; i++) { at += 0.25; place += 0.25; view.look(); } return view.state(); } };
+    };
+    // As it was found: without what was learned, the late picture was taken for the head.
+    assert.equal(look(null, before.place).state, 'HEAD');
+    const late = look(known, before.place); assert.equal(late.state, 'HOLD'); assert.equal(late.back(), 'HEAD');
+    assert.equal(look(known, before.place - 20).state, 'HOLD');
+    // At the head nothing changes.
+    const there = live().go(60), same = there.view.known(); before.t = there.t; assert.equal(look(same, there.place).state, 'HEAD');
+});
+
+test('nothing is known of another video, or when the numbers may have begun anew', () => {
+    const v = live().go(60); assert.ok(v.view.known());
+    v.view.cut(); assert.equal(v.view.known(), null);
+    const w = live().go(60); w.view.end(); assert.equal(w.view.known(), null);
+    assert.equal(live().view.known(), null);
+});
