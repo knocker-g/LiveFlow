@@ -1,6 +1,6 @@
 # Privacy
 
-Applies to LiveFlow 1.0.0 (published 2026-12-28). What it collects, sends and stores is the same as in 0.9.0 (published 2026-12-26)
+Applies to LiveFlow 2.0.0. What it sends, whom it talks to and the kinds of data stored on your device are the same as in 1.0.0. Two things differ: comments of a live stay in the memory of the page so that they can be shown when you rewind ("What is not kept" below), and a video ID that is no longer needed is deleted earlier ("When a video ID stays").
 
 LiveFlow sends nothing to its developer or to third parties, and collects no usage data.
 
