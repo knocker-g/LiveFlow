@@ -389,7 +389,7 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
                    !coverageOK(rows.get(parentCoverage),route,sourceId)||!rows.get(parentCoverage).dataClosed||before.result!=='SOURCE_NOT_READY'))return 'UNKNOWN_DENY';
                 if(cleanAdmission!==undefined||previous.initialAdmission!==undefined){
                     const intake=previous.initialAdmission;
-                    if(intake?.state!=='ADMITTED'||intake.binding!==cleanAdmission||intake.operation!==(recovery?sourceId:operationId))return 'UNKNOWN_DENY';
+                    if(intake?.state!==(recovery?'ADMITTED':'WAITING')||intake.binding!==cleanAdmission||intake.operation!==(recovery?sourceId:operationId))return 'UNKNOWN_DENY';
                 }
                 if(g.active!==null)return 'DATA_SLOT_BUSY';
                 const prior=rows.get(cleanCadence);
@@ -408,7 +408,8 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
             if (left(rows.get(global).hold, now) > 0) return 'DATA_HOLD_WAIT';
             if (wait > 0) return 'DATA_CADENCE_WAIT';
             if(cleanCoverage){
-                if(!recovery)put(cleanCoverage,{...rows.get(cleanCoverage),followed:true});
+                // WAITING ends here, with the reservation and the key to hand it on, in one transaction.
+                if(!recovery){const {handoffVerifier:consumed,...sealed}=rows.get(cleanCoverage);put(cleanCoverage,{...sealed,followed:true,...(sealed.initialAdmission?{initialAdmission:{...sealed.initialAdmission,state:'ADMITTED'}}:{})});}
                 put(cleanCadence,{version:1,key:operationId,incarnation,at:now});
             }
             if (retired) put(retired, {...retiredRow, postOwnerSpent: true});
@@ -807,16 +808,17 @@ function createPersistentStore({indexedDB,now,incarnation=globalThis.crypto?.ran
        function take(){
           if(!current())return 'UNKNOWN_DENY';
           if(kind==='ADMIT'){
-             if(intake.state==='ADMITTED')return intake.operation===operation?'COMMITTED':'UNKNOWN_DENY';
+             if(intake.state==='WAITING')return intake.operation===operation?'COMMITTED':'UNKNOWN_DENY';
              if(!['UNUSED','TRANSFERRED'].includes(intake.state))return 'UNKNOWN_DENY';
-             put(cover,{...row,initialAdmission:{state:'ADMITTED',binding,operation}});
+             put(cover,{...row,initialAdmission:{state:'WAITING',binding,operation}});
              return 'COMMITTED';
           }
-          if(intake.state!=='UNUSED'||!handoffKey(row.handoffVerifier)||!bindingOK(intake.binding))return 'UNKNOWN_DENY';
+          // WAITING says by itself that nothing was reserved: the one reservation ends it in its own transaction. ADMITTED never counts as such,
+          // not even without `followed`: the version before wrote it for both. The old binding and operation stop to count with the change below.
+          if(!['UNUSED','TRANSFERRED','WAITING'].includes(intake.state)||intake.state==='WAITING'&&!opOK(intake.operation)||!handoffKey(row.handoffVerifier)||!bindingOK(intake.binding))return 'UNKNOWN_DENY';
           if(kind==='LOOKUP')return {epoch:previous.epoch,binding:intake.binding,verifier:row.handoffVerifier};
           if(kind!=='TRANSFER'||epoch!==previous.epoch||verifier!==row.handoffVerifier||newBinding===binding)return 'UNKNOWN_DENY';
-          const {handoffVerifier:consumed,...sealed}=row;
-          put(cover,{...sealed,initialAdmission:{state:'TRANSFERRED',binding:newBinding}});
+          put(cover,{...row,initialAdmission:{state:'TRANSFERRED',binding:newBinding}});
           return 'COMMITTED';
        }
        return withKnownPeerRead(global,route,get,()=>withKnownPeerData(budget,route,get,take));

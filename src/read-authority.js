@@ -230,7 +230,8 @@ const r6Crypto=(()=>{try{return (function createRebindPrimitives(crypto, Encoder
                 return true;
             },
             start({oldPort,newPort,expectedEpoch,expectedBinding,fenced}){
-                if(disabled||(purpose==="R6_LIVE_READ_TRANSPORT"?used===expectedEpoch:used)||pending||oldPort!==(cutover?.port??originalPort)||purpose!=='D26_INITIAL_HANDOFF'&&expectedEpoch!==(cutover?.epoch??1)||cutover&&expectedBinding!==cutover.binding||!newPort||newPort===oldPort||!epoch(expectedEpoch)||!id(expectedBinding)||
+                const again=purpose==='D26_INITIAL_HANDOFF';if(again&&pending&&used===pending.expectedBinding&&expectedBinding!==used)pending=null;
+                if(disabled||(purpose==="R6_LIVE_READ_TRANSPORT"?used===expectedEpoch:again?used===expectedBinding:used)||pending||oldPort!==(cutover?.port??originalPort)||purpose!=='D26_INITIAL_HANDOFF'&&expectedEpoch!==(cutover?.epoch??1)||cutover&&expectedBinding!==cutover.binding||!newPort||newPort===oldPort||!epoch(expectedEpoch)||!id(expectedBinding)||
                    typeof fenced!=='function'||fenced()!==true)return null;
                 const attempt=nonce();
                 pending={port:newPort,expectedEpoch,expectedBinding,attempt,fenced};
@@ -238,10 +239,10 @@ const r6Crypto=(()=>{try{return (function createRebindPrimitives(crypto, Encoder
             },
             async prove(port,challenge){
                 const row=pending, bytes=transcript(challenge,purpose);
-                if(disabled||!row||(purpose==="R6_LIVE_READ_TRANSPORT"?used===row.expectedEpoch:used)||port!==row.port||!bytes||challenge.attempt!==row.attempt||
+                if(disabled||!row||(purpose==="R6_LIVE_READ_TRANSPORT"?used===row.expectedEpoch:purpose==='D26_INITIAL_HANDOFF'?used===row.expectedBinding:used)||port!==row.port||!bytes||challenge.attempt!==row.attempt||
                    challenge.generation!==generation||challenge.expectedEpoch!==row.expectedEpoch||
                    challenge.expectedBinding!==row.expectedBinding||!sameRoute(challenge.route,route)||row.fenced()!==true)return null;
-                used=row.expectedEpoch;
+                used=purpose==='D26_INITIAL_HANDOFF'?row.expectedBinding:row.expectedEpoch;
                 try{
                     const signature=encode(await sign(signatureAlgorithm,keys.privateKey,bytes));
                     return !disabled&&pending===row&&row.fenced()===true?signature:null;
@@ -574,9 +575,7 @@ function sealRetiredAcquisition(candidate,coordinator,receipt,channel,realm,curr
    }else if(packet.kind==='D_D26_COMMIT'){
     const accepted=Reflect.ownKeys(packet).length===4&&packet.attempt===attempt&&packet.generation===value.operationId&&packet.accepted===true&&!!offer;
     if(accepted&&value.handoffSigner){
-     const row={channel,offer,peerClosed:false,started:false,spent:false};
-     value.initialHandoff=row;
-     channel.onWake(kind=>{if(kind==='DISCONNECTED')row.peerClosed=true;});
+     holdInitial(value,channel,offer);
     }
     finish(accepted);
    }
@@ -603,6 +602,11 @@ function reportEnded(candidate,coordinator,receipt,channel,realm){
   if(!next.post({kind:'D_READ_ENDED',generation:value.operationId,epoch:binding.epoch,binding:binding.id,...(delay===undefined?{}:{delay})}))finish(null);
  });
 }
+function holdInitial(value,channel,offer){
+ const row={channel,offer,peerClosed:false,started:false,spent:false};
+ value.initialHandoff=row;
+ channel.onWake(kind=>{if(kind==='DISCONNECTED')row.peerClosed=true;});
+}
 function canHandoffInitial(candidate,previous){
  const value=candidates.get(candidate), row=value?.initialHandoff;
  return !!row&&row.channel===previous&&row.peerClosed&&previous.closed&&!row.started&&!row.spent;
@@ -626,7 +630,10 @@ function handoffInitial(candidate,previous,channel,currentContext,complete){
  const remove=channel.onWake(kind=>{if(kind==='DISCONNECTED')finish(false);});
  function finish(accepted){
     if(done)return;
-    done=true;remove();next.closurePacket=null;value.handoffSigner.disable();complete(accepted);
+    done=true;remove();next.closurePacket=null;
+    // What was given can be given on, as long as nothing was reserved under it. Anything but a clear yes ends it.
+    if(accepted)holdInitial(value,channel,offer);else value.handoffSigner.disable();
+    complete(accepted);
  }
  next.closurePacket=async packet=>{
     if(done||!current()){finish(false);return;}

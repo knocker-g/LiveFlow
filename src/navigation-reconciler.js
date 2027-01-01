@@ -354,15 +354,29 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   return !!row?.cleanFrom&&row.waiting&&!row.inFlight&&!row.pendingAdmission&&!row.invalid&&!!f&&
       dataChannel.connection()===row.connection&&exact.every(k=>f[k]===row.identity[k]);
  }
+ // Its connection ended while it waited and nothing had been reserved: it is kept again as before it was asked, for the next connection.
+ function takeBack(row){
+  if(!row?.cleanFrom||!row.waiting||row.inFlight||row.pendingAdmission||row.invalid||row.stage!=='INITIAL'||sealedRecovery||
+     dataChannel.connection()===row.connection||active!==row.cleanOwner||retired!==active||
+     !authority.canHandoffInitial(row.cleanOwner,row.connection))return false;
+  const ready={owner:row.cleanOwner,identity:row.identity,navigation:row.navigation,connection:row.connection,cleanFrom:row.cleanFrom};
+  if(!retainSealed(ready,authority.observe(realm,route).value))return false;
+  row.waiting=false;row.finished=true;sealedRecovery=ready;
+  return true;
+ }
  function checkClean(type){
   if(type==='yt-navigate-start')cleanRevision++;
   if(sealedRecovery&&(type==='yt-navigate-start'||!retainSealed(sealedRecovery,authority.observe(realm,route).value)))
       sealedRecovery=null;
   const row=attempt;
+  if(type!=='yt-navigate-start'&&takeBack(row))return;
   if(!row?.cleanFrom||row.invalid||row.finished&&row.stage!=='ELIGIBLE'&&!row.pendingAdmission)return;
   const f=authority.observe(realm,route).value;
   if(type!=='yt-navigate-start'&&cleanWaits(row,f)&&sameCleanIdentity(row))return;
   if(type!=='yt-navigate-start'&&sameCleanContext(row,f)&&(!row.inFlight&&!row.pendingAdmission||cleanReady(f)))return;
+  // The one look at the page is on its way. A pause, a seek, an advertisement or a hidden tab changes nothing of what it reads: its answer is
+  // used, or kept until the video plays, as for a page that was just opened.
+  if(type!=='yt-navigate-start'&&row.inFlight&&!row.pendingAdmission&&row.stage==='INITIAL'&&sameCleanIdentity(row)&&dataChannel.connection()===row.connection&&!!f&&exact.every(k=>f[k]===row.identity[k]))return;
   row.invalid=true;row.connection.cancelData(row.operationId);
  }
  async function step(){
@@ -379,6 +393,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
       !exact.every(k=>observed.value[k]===attempt.identity[k])))invalidatePost(attempt);
    checkRecoveryWait(attempt,observed,navigationState);
    const held=attempt&&heldState(attempt,observed,navigationState);
+  takeBack(attempt);
   if(attempt?.waiting && (observed.state!=='READY'||attempt.navigation!==navigationState||
       !exact.every(k=>attempt.identity[k]===observed.value[k]))&&
       !(observed.state==='WAIT'&&attempt.navigation===navigationState&&cleanWaits(attempt,observed.value)))cancelWaiting();
@@ -625,11 +640,14 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
      pending=(async()=>{
     if(candidateAttempt.cleanFrom){
      candidateAttempt.inFlight=true;
-     if(candidateAttempt.stage==='INITIAL')authority.consumeLocalInitial(candidateAttempt.cleanOwner);
     }
     const outcome=await dataChannel.request(operationId,candidateAttempt.identity,sourceId,candidateAttempt.stage==='INITIAL'&&dataChannel.connection()===candidateAttempt.connection?candidateAttempt.predecessor:undefined,candidateAttempt.transition?.binding.operationId,candidateAttempt.discovery&&(candidateAttempt.stage==="INITIAL"||candidateAttempt.discoveryChild),
      candidateAttempt.stage==="INITIAL"||candidateAttempt.postChild?candidateAttempt.postOwner:undefined,candidateAttempt.postChild===true&&candidateAttempt.postAck||!!candidateAttempt.cleanFrom&&candidateAttempt.stage==='RECOVERY',candidateAttempt.cleanFrom,candidateAttempt.waitedFrom,leftover(navigationState)),latest=observeWithSnapshot();
-       if(candidateAttempt.cleanFrom)candidateAttempt.inFlight=false;
+       if(candidateAttempt.cleanFrom){
+        candidateAttempt.inFlight=false;
+        // Only the clear word that nothing was reserved keeps what the next connection could take over.
+        if(candidateAttempt.stage==='INITIAL'&&outcome.kind!=='WAIT_DATA_BUDGET')authority.consumeLocalInitial(candidateAttempt.cleanOwner);
+       }
     candidateAttempt.waiting=outcome.kind==='WAIT_DATA_BUDGET';candidateAttempt.hold=outcome.hold===true;
    candidateAttempt.finished=!candidateAttempt.waiting;
     if(candidateAttempt.cleanFrom&&candidateAttempt.invalid)return {state:'STALE_GENERATION'};
