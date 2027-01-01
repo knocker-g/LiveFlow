@@ -24,7 +24,7 @@ English follows the Japanese text.
 **直した不具合**
 
 - コメントの多いアーカイブで、シークや広告のあとに弾幕が止まり、再読み込みが必要になることがありました。1分ほど流れないこともありました。
-- アーカイブで、次の動画へ移った直後や長い一時停止のあと、流れ始める前にシークや広告が入ると、弾幕が流れず再読み込みが必要でした。
+- アーカイブで、次の動画へ移った直後や、長い一時停止、しばらく別のタブを見たあと、流れ始める前にシークや広告が入ると、弾幕が流れず再読み込みが必要でした。
 - ライブを止めてタブを裏に回し、戻ってから巻き戻すと、弾幕が止まることがありました。
 - 一度にとても多くのコメントが届くと、弾幕が止まることがありました。
 - 一時停止やシークで片付けたコメントがメモリに残り、長く見るほど増えていました。
@@ -94,7 +94,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 **Fixed**
 
 - In past streams with many comments, comments could stop after a seek or an ad until the page was reloaded, or stay away for about a minute.
-- In past streams, a seek or an ad before the comments had started, right after another video or after a long pause, kept them away until the page was reloaded.
+- In past streams, a seek or an ad before the comments had started, right after another video, after a long pause or after some time in another tab, kept them away until the page was reloaded.
 - After a live was paused in a hidden tab, a rewind could stop the comments.
 - Comments could stop when a very large number of them came at once.
 - Comments taken away by a pause or a seek stayed in memory, more and more the longer you watched.

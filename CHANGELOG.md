@@ -27,7 +27,7 @@
 - コメントの多いアーカイブや、広告から戻ったあとに、シークすると弾幕が止まり、再読み込みが必要になることがある不具合を直しました。
 - コメントの多いアーカイブで、シークや広告のあと、1分ほど弾幕が流れないことがある不具合を直しました。
 - 一時停止、シーク、広告などで片付けたコメントが、ページを閉じるまでメモリに残る不具合を直しました。
-- アーカイブで、次の動画へ移った直後や長い一時停止のあと、流れ始めるまでの間にシーク・一時停止・広告・タブの切替えがあると、弾幕が流れず再読み込みが必要になる不具合を直しました。
+- アーカイブで、次の動画へ移った直後や、長い一時停止、しばらく別のタブを見たあと、流れ始めるまでの間にシーク・一時停止・広告・タブの切替えがあると、弾幕が流れず再読み込みが必要になる不具合を直しました。
 - ライブを止めてタブを裏に回し、戻ってから巻き戻すと、弾幕が止まることがある不具合を直しました。
 - 一度にとても多くのコメントが届くと弾幕が止まり、再読み込みが必要になる不具合を直しました。
 - 接続の引継ぎに使った動画IDを、端末の記録から早く消すようにしました。
@@ -66,7 +66,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 - In past streams with many comments, or after an ad, comments could stop after a jump until the page was reloaded.
 - In past streams with many comments, nothing could be shown for about a minute after a jump or an ad.
 - Comments taken away by a pause, a jump or an ad stayed in memory until the page was closed.
-- In past streams, a jump, a pause, an ad or a change of the tab could keep the comments away until the page was reloaded, when it came before they had started: right after another video, or after a long pause.
+- In past streams, a jump, a pause, an ad or a change of the tab could keep the comments away until the page was reloaded, when it came before they had started: right after another video, after a long pause, or after some time in another tab.
 - After a live was paused in a hidden tab, a rewind could stop the comments until the page was reloaded.
 - Comments could stop until the page was reloaded when a very large number of them came at once.
 - The video ID used to hand over a connection is deleted from the records earlier.

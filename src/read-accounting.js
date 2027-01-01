@@ -70,6 +70,7 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
   row.busy=true;
   const store=row.store;
   try{
+   if(row.status!=='COMMITTED'&&row.retirement.settling?.())return;
    if(!row.retirement.retired()&&row.current()&&row.eligible()&&row.status!=='COMMITTED'){
      row.retirement.noteClaim('PENDING');
     row.status=await store.claim({key:row.key,now:now(),...row.retirement.cadence(row.key,row.epoch,row.portCurrent)});
@@ -174,7 +175,7 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
   if(requestPolicy===READ_REQUEST_POLICY&&Object.hasOwn(body,'currentPlayerState')&&
      (!replay||!player||typeof player!=='object'||Reflect.ownKeys(player).length!==1||!Object.hasOwn(player,'playerOffsetMs'))){throw Error('BODY_INVALID');}
   const mode=player?'REANCHOR':replay?'REPLAY':'LIVE';
-  const encoded=guard.validateAndEncodeChatRequest({kind:mode,context:body?.context,continuation:body?.continuation,playerOffsetMs:player?.playerOffsetMs,policy:requestPolicy});
+  let encoded=guard.validateAndEncodeChatRequest({kind:mode,context:body?.context,continuation:body?.continuation,playerOffsetMs:player?.playerOffsetMs,policy:requestPolicy});
   if(!validResponsePolicy(responsePolicy)){throw Error('RESPONSE_POLICY_UNQUALIFIED');}
   const key=epoch+':READ:'+ ++serial;if(!encoded.ok||!current()||!await (settlementBound?reserveReplay(store,key,epoch,current,eligible,retirement,portCurrent):reserve(store,key,current,eligible))){denied++;throw Error('READ_DENIED_NO_REFUND');}
   if(settlementBound){
@@ -182,6 +183,10 @@ function createAccounting({store,now,responsePolicy=null,requestPolicy=FIXTURE_P
     // Once BEGIN is invoked, neither its error nor its result can certify non-invocation.
     if(!liveRetirement)retirement.rejectPausedReservation();
     let blocked=retirement.retired()||!current()||!eligible();
+    // The same request with the same continuation, checked and written again by the same guard, when its position has changed while it waited.
+    const aim=blocked||!player?undefined:retirement.aim?.();
+    if(aim!==undefined){encoded=guard.validateAndEncodeChatRequest({kind:mode,context:body.context,continuation:body.continuation,playerOffsetMs:aim,policy:requestPolicy});
+     blocked=aim===null||!encoded.ok||retirement.retired()||!current()||!eligible();}
     if(blocked&&liveRetirement&&!retirement.retired()&&current()&&retirement.liveHold(true)){
       const resumed=await new Promise(resolve=>waiting.set(key,
         {store,key,epoch,current,eligible,retirement,portCurrent,resolve,status:'COMMITTED'}));

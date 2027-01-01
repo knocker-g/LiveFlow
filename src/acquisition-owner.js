@@ -317,6 +317,9 @@ function reloadReason(body, consumed) {
                 if(privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket&&ticket.valid&&facts()?.paused===true)synchronize();
                 return !privateLive&&(canPauseSequential(ticket,facts())||replay?.bootstrapHeld?.(ticket)===true);
             },
+            settling(){return !!privateReplay&&replay?.settling?.(ticket)===true;},
+            // Where the request asks for now, when it was held while it waited. null: it must not go out.
+            aim(){return privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket?replay?.aim?.(ticket):undefined;},
             rejectPausedReservation(){
                 if(privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket&&ticket.valid&&fetchGate==='READY'&&facts()?.paused===true)synchronize();
                 if(fetchGate==='READY')pauseCollision(ticket,key,audit);
@@ -1353,17 +1356,61 @@ function reloadReason(body, consumed) {
                 !flight.controller?.signal.aborted && !revoked && phase !== 'TERMINAL' && state.phase === 'BOOTSTRAPPING' &&
                 ['PENDING', 'NO_DEBIT'].includes(parserAudits.get(flight)?.claimStatus);
         }
+        // A recovery request that only waits for the shared slot, when nothing unused is left to recover with after it. Nothing was sent.
+        // An interruption leaves it too. It is not claimed again before the video plays on, and then it asks for the position of that time.
+        function reanchorWaiting() {
+            return !!privateReplay && flight?.kind === 'REANCHOR' && flight.valid && !flight.accepted && !flight.dispatch && !flight.invoked &&
+                !flight.controller?.signal.aborted && !revoked && phase !== 'TERMINAL' && state.phase === 'REANCHORING' && recovery !== null &&
+                ['PENDING', 'NO_DEBIT'].includes(parserAudits.get(flight)?.claimStatus) && !retained() && !hasSpare();
+        }
+        function requestWaiting() { return bootstrapWaiting() || reanchorWaiting(); }
+        function holdRequest(f) {
+            const first = !flight.held;
+            flight.held = true; flight.calm = null; clearTimer('read'); cancelWake();
+            if (flight.kind !== 'REANCHOR' || f.visible && !f.adActive && !f.seeking) return;
+            const sought = f.visible && !f.adActive && f.seeking;
+            if (sought && !flight.sought) seekEpoch++;
+            flight.sought = sought;
+            const reason = sought || recovery.reason === 'SEEK' ? 'SEEK' : f.adActive ? 'AD_EXIT' : recovery.reason === 'AD_EXIT' ? 'AD_EXIT' : 'FOREGROUND';
+            if (foregroundActive) { foregroundActive = false; foregroundResult = sought ? 'SEEK_ABORTED' : f.adActive ? 'AD_ACTIVE' : 'REHIDDEN_ABORTED'; }
+            if (first || recovery.reason !== reason) clearPending();
+            recovery = Object.freeze({ reason, epoch: seekEpoch, video: binding.video, after: null });
+        }
+        // Whether a held request still has to rest after the interruption.
+        function settling(ticket) {
+            if (ticket !== flight || !flight?.held) return false;
+            const f = facts();
+            if (!f || ticket !== flight) return false;
+            if (requestWaiting() && !interrupted(f)) restartHeld(f);
+            return flight?.held === true && requestWaiting();
+        }
+        // The position of a request that was held, as it is when its turn has come. undefined: it was not held, and keeps the one it has.
+        function aim(ticket) {
+            if (!ticket.aims) return undefined;
+            const f = facts(), at = f && ticket === flight && ticket.valid && !interrupted(f) ? core.validatePlayerSeekOffset(f.currentTime, f.duration) : null;
+            if (at === null || !recovery || phase === 'TERMINAL') return null;
+            ticket.aims = false; lastReanchor = recovery.reason;
+            ticket.moved = movedFor(recovery.reason, f.currentTime); ticket.movedEpoch = seekEpoch;
+            ticket.aimed?.(at, recovery.reason);
+            return at;
+        }
         function interrupted(f) { return !f.visible || f.adActive || f.seeking || f.paused; }
         function bootstrapHeld(ticket) {
-            if (ticket !== flight || !bootstrapWaiting()) return false;
+            if (ticket !== flight || !requestWaiting()) return false;
             const f = facts();
-            if (!f || !bootstrapWaiting() || !associationCurrent(f) || !interrupted(f)) return false;
-            return ticket.held = true;
+            if (!f || !requestWaiting() || !associationCurrent(f) || !interrupted(f)) return false;
+            holdRequest(f);
+            return true;
         }
         function restartHeld(f) {
             if (!flight?.held || interrupted(f) || !f.ready || f.ended) return;
             const at = core.validatePlayerSeekOffset(f.currentTime, f.duration);
-            if (at === null) return;
+            const now = time();
+            if (at === null || now === null) return;
+            // As after any seek, 1500 ms must pass without another interruption before its turn is asked for.
+            flight.calm ??= now;
+            if (now - flight.calm < 1500) return;
+            if (flight.kind === 'REANCHOR') { flight.held = flight.sought = false; flight.aims = true; phase = 'READING'; return; }
             flight.held = false; start = f.currentTime; initialTarget = at; flight.sentAt = time(); phase = 'READING';
         }
         let asking = false;
@@ -1750,8 +1797,8 @@ function reloadReason(body, consumed) {
                 phase = !f.visible ? 'HIDDEN' : f.adActive ? 'AD' : 'SEEKING';
                 return false;
             }
-            if (bootstrapWaiting() && (!f.visible || f.adActive || f.seeking)) {
-                flight.held = true; clearTimer('read'); cancelWake();
+            if (requestWaiting() && (!f.visible || f.adActive || f.seeking)) {
+                holdRequest(f);
                 phase = !f.visible ? 'HIDDEN' : f.adActive ? 'AD' : 'SEEKING';
                 return false;
             }
@@ -1978,7 +2025,7 @@ function reloadReason(body, consumed) {
             if (!validMedia(f)) { terminal('REPLAY_MEDIA_INVALID'); return false; }
             if (f.paused) {
                 clearTimer('read'); cancelWake();
-                if (bootstrapWaiting()) { flight.held = true; phase = 'PAUSED'; return false; }
+                if (requestWaiting()) { holdRequest(f); phase = 'PAUSED'; return false; }
                 if (flight && !flight.accepted) {
                     if (privateReplay && (canPauseSequential(flight,f)||pausedResponse(flight,f)||
                         flight.holdPauseCollision?.()===true)) {
@@ -2116,7 +2163,7 @@ function reloadReason(body, consumed) {
               if (free !== null) { due = free; armRead(); return; } }
             const free = documentSlots.get(document);
             if (bootstrapUnused() && free > now) { due = Math.min(free, now + 60000); armRead(); return; }
-            const recoveryReason = type === 'REANCHOR' ? (recovery?.reason || 'INITIAL_ALIGNMENT') : null;
+            let recoveryReason = type === 'REANCHOR' ? (recovery?.reason || 'INITIAL_ALIGNMENT') : null;
             const requestGrant = grant || authorize(authority, type, f);
             grant = null;
             if (!requestGrant) { terminal('REPLAY_AUTHORITY_INVALID'); return; }
@@ -2149,6 +2196,7 @@ function reloadReason(body, consumed) {
                 if (type === 'REANCHOR') {
                     offset = core.validatePlayerSeekOffset(current.currentTime, current.duration);
                     ticket.moved = movedFor(recoveryReason, current.currentTime); ticket.movedEpoch = seekEpoch;
+                    ticket.aimed = (at, reason) => { offset = at; recoveryReason = reason; };
                 }
                 const body = core.buildLiveChatReadRequest(context, claimed.opaqueToken);
                 if (!body) { terminal('INVALID_REQUEST'); return; }
@@ -2331,7 +2379,7 @@ function reloadReason(body, consumed) {
             arm() { const at = time(); if (at !== null && phase !== 'TERMINAL') {
                 try { readTimer = timers.setTimeout(read, Math.max(0, due - at)); } catch { terminal('TIMER_FAILED'); }
             } },
-            read: executeReplay, sync, observe, pausedResponse, unsentClosed, bootstrapHeld, noteClaimed, noteSettled, dropSpares,
+            read: executeReplay, sync, observe, pausedResponse, unsentClosed, bootstrapHeld, settling, aim, noteClaimed, noteSettled, dropSpares,
             cadenceEpisode(ticket,previous){
                 const row=recoveredRunway;
                 if(row?.ticket!==previous.ticket||!row.depleted||!row.episode)return;
