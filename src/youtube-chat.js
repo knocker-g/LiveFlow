@@ -62,6 +62,13 @@
                 (!record.node || rendererResources.get(record.node) === instance) &&
                 (!record.animation || rendererResources.get(record.animation) === instance);
         }
+        // A cancelled animation gets a new promise that never settles. The browser would keep it, with the comment it
+        // moved, for as long as the page is open.
+        function cancelAnimation(animation) {
+            if (!animation) return;
+            animation.cancel();
+            try { animation.effect = null; } catch { /* It only stays in memory. */ }
+        }
         const productRecordOwner = Symbol('original-renderer-product-record');
         const faults = new Set();
         const nativeThen = Promise.prototype.then;
@@ -136,7 +143,7 @@
                     try {
                         if (attempt.record?.animation && !attempt.cancelIssued) {
                             attempt.cancelIssued = true;
-                            attempt.record.animation.cancel();
+                            cancelAnimation(attempt.record.animation);
                         }
                     } catch (error) { primary = error; threw = true; }
                     try { attempt.clean(); } catch (error) { if (!threw) { primary = error; threw = true; } }
@@ -364,7 +371,7 @@
                     const record = records?.get(token);
                     try {
                         if (record) record.cancel = 'THREW';
-                        animation?.cancel();
+                        cancelAnimation(animation);
                         if (record) record.cancel = animation ? 'ISSUED_RETURNED' : 'NONE';
                         node?.remove();
                     } catch (error) {
@@ -430,7 +437,7 @@
                     if (value.productAttempt || value[productRecordOwner]) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); return; }
                     const record = records?.get(token);
                     if (record) record.cancel = 'THREW';
-                    animation?.cancel();
+                    cancelAnimation(animation);
                     if (record) record.cancel = animation ? 'ISSUED_RETURNED' : 'NONE';
                     node?.remove();
                 });
@@ -564,7 +571,7 @@
                     if (value.productAttempt || value[productRecordOwner]) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); continue; }
                     const record = records?.get(token);
                     if (record) record.cancel = 'THREW';
-                    value.animation?.cancel();
+                    cancelAnimation(value.animation);
                     if (record) record.cancel = value.animation ? 'ISSUED_RETURNED' : 'NONE';
                     value.node?.remove();
                     state.activeDanmaku.delete(token);
