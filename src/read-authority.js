@@ -715,6 +715,12 @@ function connectDataChannel(api,document,readOnly=false,openSignal,explain){
    if(!finishClose(true))return;
    try{port.disconnect();}catch{}
   }
+  // The browser does not tell a page that it had frozen about a connection that ended meanwhile. A word without a meaning to the Worker
+  // finds it out: it can not be sent on an ended connection. On one that is there nothing happens.
+  function endedWhileFrozen(){
+   if(closed)return;
+   try{port.postMessage({kind:'D_DATA_CANCEL',operationId:'0'.repeat(32)});}catch{finishClose(true);}
+  }
   function account(binding,generation,action,operation,delay,signal,retainTerminal=false,onSent,predecessor,episode,localOnly,derived,background,failure){if(!binding)return Promise.resolve('UNKNOWN_DENY');const starts=action==='CLAIM'||action==='BEGIN',mode=starts?eligible.get(generation)?.():null;if(closed||!route||starts&&!mode)return Promise.resolve('UNKNOWN_DENY');return new Promise(resolve=>{
    const requestId=++accountSequence;
    const stopped=()=>done('UNKNOWN_DENY');
@@ -779,7 +785,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal,explain){
    }
    if(packet?.kind==='D_ACCOUNT_RESULT'){const done=accounts.get(packet.requestId);if(done){accounts.delete(packet.requestId);done(['COMMITTED','NO_DEBIT','ALREADY_SPENT','CLOSED_NO_EMISSION'].includes(packet.status)||packet.status?.kind==='TERMINAL_SETTLED'?packet.status:'UNKNOWN_DENY');}return;}
    if(!route){if(packet?.kind!=='D_ROUTE')return;const c=validateEnvelope({version:1,operationId:'0'.repeat(32),route:packet.route,result:{status:'ERROR',stage:'COORDINATOR',code:'PERMIT_DENIED'}});if(!c.valid||c.value.route.frameId!==0){closeLocal();return;}route=Object.freeze(c.value.route);
-    channel=Object.freeze({route,get closed(){return closed;},close:closeLocal,closedWhileKept,onWake(f){if(closed||typeof f!=='function')return ()=>{};wakeListeners.add(f);return ()=>wakeListeners.delete(f);},bound(generation){
+    channel=Object.freeze({route,get closed(){return closed;},close:closeLocal,closedWhileKept,endedWhileFrozen,onWake(f){if(closed||typeof f!=='function')return ()=>{};wakeListeners.add(f);return ()=>wakeListeners.delete(f);},bound(generation){
       let original=null;
       const capture=()=>original??=(bindings.get(generation)??null);
       const issue=(...args)=>account(capture(),...args);
