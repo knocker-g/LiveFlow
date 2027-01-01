@@ -964,7 +964,8 @@ function reloadReason(body, consumed) {
             const messageKeys = ['id', 'authorName', 'message', 'timestampUsec', 'authorPhoto', 'authorBadges',
                 'badges', 'messageType', 'authorRole', 'messageRuns', 'authorExternalChannelId',
                 'purchaseAmountText', 'sticker', 'colors', 'replayOffsetMsec'];
-            const messages = parseResponse(ticket, payload, 'live', true)
+            const messages = parseResponse(ticket, origins && typeof core.fitLiveAnswer === 'function'
+                ? core.fitLiveAnswer(payload, 1024 - origins.status().occurrences) : payload, 'live', true)
                 .map(message => Object.fromEntries(messageKeys.map(key => [key, message[key]])));
             const next = validation.continuationInfo.continuation;
             // Final actual media/currentness check after parsing, before commit.
@@ -2171,7 +2172,10 @@ function reloadReason(body, consumed) {
                 const validation = core.validateReplayChatReadResponse(payload, offset === null
                     ? { requestContinuation: claimed.opaqueToken, consumedContinuations: registry } : null);
                 if (!validation.ok) { terminal('REPLAY_RESPONSE_INVALID'); return; }
-                const messages = parseResponse(ticket, payload, 'replay');
+                // No more than the accounting can hold. Almost every answer is far below that.
+                const fitted = origins && typeof core.fitReplayAnswer === 'function'
+                    ? core.fitReplayAnswer(payload, 1024 - origins.status().occurrences, facts()?.currentTime) : null;
+                const messages = parseResponse(ticket, fitted?.response ?? payload, 'replay');
                 const token = core.extractPlayerSeekContinuation(payload);
                 if (!currentFlight(ticket)) return;
                 if (type === 'REANCHOR') {
@@ -2249,7 +2253,13 @@ function reloadReason(body, consumed) {
                 if (!event(type === 'BOOTSTRAP' ? 'BOOTSTRAP_SUCCEEDED' : type === 'REANCHOR' ? 'REANCHOR_SUCCEEDED' : 'SEQUENTIAL_SUCCEEDED')) return;
                 if (!currentFlight(ticket)) return;
                 authority = fresh; kind = 'SEQUENTIAL'; pending = pending.concat(messages);
-                coverEnd = lastOffset(messages) ?? (type === 'REANCHOR' ? null : coverEnd); spentWindow = null; behindCount = !wait ? 0 : recoveryReason === 'STRETCH' ? behindCount + 1 : 1;
+                coverEnd = lastOffset(messages) ?? (type === 'REANCHOR' ? null : coverEnd);
+                if (fitted?.left) {
+                    // What was left out counts as dropped. The answer still reached as far as it did.
+                    dropped += fitted.left; coverEnd = Math.max(coverEnd ?? 0, fitted.end);
+                    if (fitted.gap !== null) gaps.push(fitted.gap);
+                }
+                spentWindow = null; behindCount = !wait ? 0 : recoveryReason === 'STRETCH' ? behindCount + 1 : 1;
                 recovery = null;
                 if (recoveryReason === 'FOREGROUND') { foregroundActive = false; foregroundResult = 'SUCCESS'; }
                 accepted++; ticket.accepted = true;

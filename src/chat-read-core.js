@@ -850,6 +850,50 @@
         return messages;
     }
 
+    // The comments to leave out when so many have to go: the oldest, those of the streamer and of moderators last.
+    function oldestToLeave(actions, count) {
+        const staff = action => Object.values(action.addChatItemAction.item ?? {})[0]?.authorBadges?.some?.(badge =>
+            ['OWNER', 'MODERATOR'].includes(badge?.liveChatAuthorBadgeRenderer?.icon?.iconType)) === true;
+        return [...actions.filter(action => !staff(action)), ...actions.filter(staff)].slice(0, Math.max(0, count));
+    }
+    // The same for a live answer as for the one of a replay below. All its comments are due at once.
+    function fitLiveAnswer(response, room, { least = 512 } = {}) {
+        const chat = response?.continuationContents?.liveChatContinuation, actions = chat?.actions;
+        if (!Array.isArray(actions) || !Number.isSafeInteger(room) || room < least || actions.length <= room) return response;
+        const comments = actions.filter(action => action?.addChatItemAction), over = actions.length - room;
+        if (comments.length < over) return response;
+        const out = new Set(oldestToLeave(comments, over));
+        return { ...response, continuationContents: { ...response.continuationContents, liveChatContinuation: { ...chat, actions: actions.filter(action => !out.has(action)) } } };
+    }
+    // An answer with more actions than can still be followed would end the accounting of the page. It loses comments that would be dropped
+    // after the parser anyway: first those beyond the nearest `ahead` that are still to come, then the oldest. Everything else of the answer
+    // stays, and an answer that fits is handed back as it is. So is every answer while less than half of the places are free: then something
+    // else holds them, and the accounting has to end as ever instead of leaving out more and more without a word. left: how many were left out. gap: the last offset before those to come.
+    function fitReplayAnswer(response, room, currentTimeSeconds, { ahead = 100, least = 512 } = {}) {
+        const whole = { response, left: 0, gap: null, end: null };
+        const chat = response?.continuationContents?.liveChatContinuation, actions = chat?.actions;
+        if (!Array.isArray(actions) || !Number.isSafeInteger(room) || room < least || !Number.isFinite(currentTimeSeconds)) return whole;
+        const offsets = actions.map(entry => Array.isArray(entry?.replayChatItemAction?.actions)
+            ? parseReplayOffsetMsec(entry.replayChatItemAction.videoOffsetTimeMsec) : null);
+        const count = offsets.reduce((sum, at, index) => at === null ? sum : sum + actions[index].replayChatItemAction.actions.length, 0);
+        if (count <= room) return whole;
+        const comments = offsets.flatMap((at, index) => at === null ? []
+            : actions[index].replayChatItemAction.actions.filter(action => action?.addChatItemAction).map(action => ({ at, index, action })));
+        const keep = room - (count - comments.length);
+        if (keep < 0) return whole;
+        comments.sort((a, b) => a.at - b.at);
+        const due = comments.filter(comment => comment.at <= currentTimeSeconds * 1000 + 250).length;
+        const end = Math.min(comments.length, Math.max(keep, due + ahead));
+        const out = new Set([...oldestToLeave(comments.slice(0, end).map(comment => comment.action), end - keep), ...comments.slice(end).map(comment => comment.action)]);
+        const fitted = actions.flatMap((entry, index) => {
+            if (offsets[index] === null) return [entry];
+            const rest = entry.replayChatItemAction.actions.filter(action => !out.has(action));
+            return rest.length ? [{ ...entry, replayChatItemAction: { ...entry.replayChatItemAction, actions: rest } }] : [];
+        });
+        return { response: { ...response, continuationContents: { ...response.continuationContents, liveChatContinuation: { ...chat, actions: fitted } } },
+            left: out.size, gap: end < comments.length ? comments[end - 1]?.at ?? 0 : null, end: comments.at(-1)?.at ?? null };
+    }
+
     function extractReplayChatMessagesFromResponse(response, pins = null) {
         return extractReplayMessages(response, null, pins);
     }
@@ -2000,7 +2044,7 @@
     };
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { ...api, collectPins, createReplayParserTrace, extractReplayChatMessagesWithTrace, createLiveParserTrace, extractLiveChatMessagesWithTrace, createReplayTemporalTrace, selectReplayTemporalWithTrace };
+        module.exports = { ...api, collectPins, fitLiveAnswer, fitReplayAnswer, createReplayParserTrace, extractReplayChatMessagesWithTrace, createLiveParserTrace, extractLiveChatMessagesWithTrace, createReplayTemporalTrace, selectReplayTemporalWithTrace };
     }
     global.LiveFlowChatReadCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -16,17 +16,18 @@ let serial = 0;
 const answer = (rows, wait = 20000) => { const n = ++serial; return { continuationContents: { liveChatContinuation: { actions: rows, continuations: [
     { liveChatReplayContinuationData: { continuation: 'next-' + n, timeUntilLastMessageMsec: wait } }, { playerSeekContinuationData: { continuation: 'seek-' + n } }] } } }; };
 
+// exact: a read is asked for, and goes out, only while the video plays on in view, as on the real page. n: the number of the visit.
 // position: where the video begins, in s. reply(read): the answer to one read, or a promise of it. read.at: where the video is, in ms; read.asked: the position asked for, or null.
-async function replay({ position, reply, w = world(), tab = 1 }) {
-    const said = w.answer, page = w.page(tab), film = page.state; film.position = position;
+async function replay({ position, reply, w = world(), tab = 1, n = tab, exact = false, page = w.page(tab) }) {
+    const said = w.answer, film = page.state; film.position = position;
     w.answer = target => ({ ...said(target), mode: 'replay' });
-    const v = await visit(w, tab, tab, { live: false, page });
+    const v = await visit(w, tab, n, { live: false, page });
     assert.ok(v.candidate, 'a replay is admitted');
     const { channel, candidate } = v, reads = [], shown = [], pins = [], batches = [];
     const accounting = createAccounting({ store: v.ledger, now: () => w.now, responsePolicy, requestPolicy: READ_REQUEST_POLICY });
-    const connected = () => !channel.closed;
-    const transport = accounting.transport({ epoch: op(tab), mode: 'replay', captureOperation: () => ({ store: v.ledger, portCurrent: connected, current: connected,
-        eligible: () => connected() && A.observation(candidate, channel, true) === 'READY',
+    const connected = () => !channel.closed, current = () => connected() && (!exact || A.replayEffectCurrent(candidate));
+    const transport = accounting.transport({ epoch: op(n), mode: 'replay', captureOperation: () => ({ store: v.ledger, portCurrent: connected, current,
+        eligible: () => current() && A.observation(candidate, channel, true) === 'READY',
         async send(url, init, enter) {
             enter?.();
             const body = JSON.parse(init.body), read = { n: reads.length, when: w.now, at: film.position * 1000, asked: body.currentPlayerState ? Number(body.currentPlayerState.playerOffsetMs) : null, token: body.continuation, url };
@@ -52,7 +53,7 @@ async function replay({ position, reply, w = world(), tab = 1 }) {
     assert.equal(await A.prepareTransport(channel, candidate, port, () => true), true);
     assert.equal(start.receive(A.envelope(candidate, start.operationId)), true);
     assert.equal(A.confirmAdmission(channel, candidate, port), true);
-    const s = { w, v, film, owner, reads, shown, pins, batches, scopes: [], went, page, status: () => owner.status(), hold: n => { waiting = n; }, ids: () => shown.map(x => x[0]),
+    const s = { w, v, film, owner, reads, shown, pins, batches, scopes: [], went, page, status: () => owner.status(), evidence: () => port.observationStatus(), hold: n => { waiting = n; }, ids: () => shown.map(x => x[0]),
         // Lets the video run and tells the owner about it four times a second, as the page does.
         async play(sec) {
             for (let i = 0; i < Math.round(sec * 20); i++) {
