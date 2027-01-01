@@ -23,7 +23,7 @@ async function replay({ position, reply, w = world(), tab = 1, n = tab, exact = 
     w.answer = target => ({ ...said(target), mode: 'replay' });
     const v = await visit(w, tab, n, { live: false, page });
     assert.ok(v.candidate, 'a replay is admitted');
-    const { channel, candidate } = v, reads = [], shown = [], pins = [], batches = [];
+    const { channel, candidate } = v, reads = [], shown = [], pins = [], batches = [], audits = [];
     const accounting = createAccounting({ store: v.ledger, now: () => w.now, responsePolicy, requestPolicy: READ_REQUEST_POLICY });
     const connected = () => !channel.closed, current = () => connected() && (!exact || A.replayEffectCurrent(candidate));
     const transport = accounting.transport({ epoch: op(n), mode: 'replay', captureOperation: () => ({ store: v.ledger, portCurrent: connected, current,
@@ -40,7 +40,7 @@ async function replay({ position, reply, w = world(), tab = 1, n = tab, exact = 
     let port, waiting = 0;
     const config = { sourceObservation: () => A.observation(candidate, channel), document: page.document, route: channel.route, readFacts: () => A.ownerFacts(candidate, () => waiting), readPendingCount: () => waiting,
         clock: page.realm.performance, timers: page.realm, entropy: bytes => crypto.getRandomValues(bytes), AbortController, transport, core, control,
-        provenance: { connect(p) { port = p; }, onParserAudit() {}, onTemporalTransition: note, onDisposition() {} },
+        provenance: { connect(p) { port = p; }, onParserAudit(event) { audits.push(event); }, onTemporalTransition: note, onDisposition() {} },
         // The display side: each scope lasts until its waiting comments are taken back.
         pendingScopePort: { connect: () => { const leases = new WeakMap(); return { status: () => ({}), open: () => { const scope = {}; s.scopes.push('OPEN'); return scope; }, terminal: () => { s.scopes.push('END'); },
             lease: scope => { const lease = {}; leases.set(lease, Object.freeze({ document: page.document, scope, pendingOwner: {} })); return lease; }, resolveLease: lease => leases.get(lease) }; } }, onPins: told => pins.push(told),
@@ -53,7 +53,7 @@ async function replay({ position, reply, w = world(), tab = 1, n = tab, exact = 
     assert.equal(await A.prepareTransport(channel, candidate, port, () => true), true);
     assert.equal(start.receive(A.envelope(candidate, start.operationId)), true);
     assert.equal(A.confirmAdmission(channel, candidate, port), true);
-    const s = { w, v, film, owner, reads, shown, pins, batches, scopes: [], went, page, status: () => owner.status(), evidence: () => port.observationStatus(), hold: n => { waiting = n; }, ids: () => shown.map(x => x[0]),
+    const s = { w, v, film, owner, reads, shown, pins, batches, audits, scopes: [], went, page, status: () => owner.status(), evidence: () => port.observationStatus(), hold: n => { waiting = n; }, ids: () => shown.map(x => x[0]),
         // Lets the video run and tells the owner about it four times a second, as the page does.
         async play(sec) {
             for (let i = 0; i < Math.round(sec * 20); i++) {

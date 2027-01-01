@@ -2182,6 +2182,8 @@ function reloadReason(body, consumed) {
             const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null, early, kind: type, request: 'NONE', token: claimed.opaqueToken };
             const previous=cadencePredecessor;
             cadencePredecessor=null;
+            // That read is over and asks for no turn any more. Otherwise each would keep the one before it, back to the first.
+            if(previous)previous.ticket.cadencePrevious=null;
             if(privateReplay&&previous?.ticket.id===ticket.id-1&&previous.owner===originOwner&&
                previous.binding===binding&&previous.portCurrent()&&
                (type==='REANCHOR'||type==='SEQUENTIAL'))
