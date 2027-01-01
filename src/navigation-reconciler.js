@@ -348,6 +348,12 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   return sameCleanIdentity(row)&&!!f&&exact.every(k=>f[k]===row.identity[k])&&
       (dataChannel.connection()===row.connection||row.handoffPending||authority.canHandoffInitial(row.owner,row.connection));
  }
+ // The way on after a rest that only waits for its turn: nothing is on its way, and it holds back no other tab. A seek, an
+ // advertisement or a hidden tab does not change the source then. The same request goes out after that, when the video plays.
+ function cleanWaits(row,f){
+  return !!row?.cleanFrom&&row.waiting&&!row.inFlight&&!row.pendingAdmission&&!row.invalid&&!!f&&
+      dataChannel.connection()===row.connection&&exact.every(k=>f[k]===row.identity[k]);
+ }
  function checkClean(type){
   if(type==='yt-navigate-start')cleanRevision++;
   if(sealedRecovery&&(type==='yt-navigate-start'||!retainSealed(sealedRecovery,authority.observe(realm,route).value)))
@@ -355,6 +361,7 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
   const row=attempt;
   if(!row?.cleanFrom||row.invalid||row.finished&&row.stage!=='ELIGIBLE'&&!row.pendingAdmission)return;
   const f=authority.observe(realm,route).value;
+  if(type!=='yt-navigate-start'&&cleanWaits(row,f)&&sameCleanIdentity(row))return;
   if(type!=='yt-navigate-start'&&sameCleanContext(row,f)&&(!row.inFlight&&!row.pendingAdmission||cleanReady(f)))return;
   row.invalid=true;row.connection.cancelData(row.operationId);
  }
@@ -373,7 +380,8 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
    checkRecoveryWait(attempt,observed,navigationState);
    const held=attempt&&heldState(attempt,observed,navigationState);
   if(attempt?.waiting && (observed.state!=='READY'||attempt.navigation!==navigationState||
-      !exact.every(k=>attempt.identity[k]===observed.value[k])))cancelWaiting();
+      !exact.every(k=>attempt.identity[k]===observed.value[k]))&&
+      !(observed.state==='WAIT'&&attempt.navigation===navigationState&&cleanWaits(attempt,observed.value)))cancelWaiting();
      const replayEnd=active&&activeNavigation===navigationState&&navigation.observed()===navigationState&&
       lastSnapshot.nativeEnded===true&&observed.value?.visible&&!observed.value.adActive&&!observed.value.seeking&&
       attempt?.identity&&exact.every(k=>attempt.identity[k]===observed.value[k])&&authority.replayEndedContext(active);
