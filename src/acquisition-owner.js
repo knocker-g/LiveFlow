@@ -5,7 +5,7 @@ const { validateEnvelope } = require('./bootstrap-contract.js');
 const { createEpochExitController } = require('./epoch-exit-controller.js');
 
 // When the shared read slot can be free, as far as this Document knows. Another tab is not seen; the claim stays the only decision.
-let documentSlot = null;
+const documentSlots = new WeakMap();
 
 function createSuccessorOwner(config, ticket) {
     const association = require('./read-authority.js').consume(ticket, config);
@@ -315,7 +315,7 @@ function reloadReason(body, consumed) {
             },
             pauseWait(){
                 if(privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket&&ticket.valid&&facts()?.paused===true)synchronize();
-                return !privateLive&&canPauseSequential(ticket,facts());
+                return !privateLive&&(canPauseSequential(ticket,facts())||replay?.bootstrapHeld?.(ticket)===true);
             },
             rejectPausedReservation(){
                 if(privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket&&ticket.valid&&fetchGate==='READY'&&facts()?.paused===true)synchronize();
@@ -420,10 +420,11 @@ function reloadReason(body, consumed) {
             },
             confirmSettlement(operation,epoch,portCurrent,payload){
                 try{
-                    const at=clock(),checked=privateLive?ticket.reloadValidation?.body.deref()===payload?ticket.reloadValidation.check:core.validateLiveChatReadResponse(payload):
+                    const at=clock.now(),checked=privateLive?ticket.reloadValidation?.body.deref()===payload?ticket.reloadValidation.check:core.validateLiveChatReadResponse(payload):
                         core.validateReplayChatReadResponse(payload,null);
-                    documentSlot=checked.ok&&Number.isFinite(at)&&Number.isFinite(checked.effectiveDelayMs)?at+checked.effectiveDelayMs:null;
-                }catch{documentSlot=null;}
+                    if(checked.ok&&Number.isFinite(at)&&Number.isFinite(checked.effectiveDelayMs))documentSlots.set(document,at+checked.effectiveDelayMs);
+                    else documentSlots.delete(document);
+                }catch{documentSlots.delete(document);}
                 if(privateLive){
                     if(retired()&&key===operation&&ticket.dispatch?.operation===operation&&ticket.dispatch.epoch===epoch&&
                        epoch===epochId&&ticket.dispatch.portCurrent===portCurrent&&portCurrent()&&
@@ -1343,6 +1344,26 @@ function reloadReason(body, consumed) {
             return !!privateReplay && kind === 'BOOTSTRAP' && !!authority && !grant && !flight && !seekAuthority && attempts === 0 &&
                 !revoked && phase !== 'TERMINAL' && state.phase === 'BOOTSTRAPPING';
         }
+        // The first request while it only waits for the shared slot: nothing was sent, and it names no position. An interruption
+        // leaves it as it is. It is not claimed again before the video plays on, and then it starts at the position of that time.
+        function bootstrapWaiting() {
+            return !!privateReplay && flight?.kind === 'BOOTSTRAP' && flight.valid && !flight.accepted && !flight.dispatch && !flight.invoked &&
+                !flight.controller?.signal.aborted && !revoked && phase !== 'TERMINAL' && state.phase === 'BOOTSTRAPPING' &&
+                ['PENDING', 'NO_DEBIT'].includes(parserAudits.get(flight)?.claimStatus);
+        }
+        function interrupted(f) { return !f.visible || f.adActive || f.seeking || f.paused; }
+        function bootstrapHeld(ticket) {
+            if (ticket !== flight || !bootstrapWaiting()) return false;
+            const f = facts();
+            if (!f || !bootstrapWaiting() || !associationCurrent(f) || !interrupted(f)) return false;
+            return ticket.held = true;
+        }
+        function restartHeld(f) {
+            if (!flight?.held || interrupted(f) || !f.ready || f.ended) return;
+            const at = core.validatePlayerSeekOffset(f.currentTime, f.duration);
+            if (at === null) return;
+            flight.held = false; start = f.currentTime; initialTarget = at; flight.sentAt = time(); phase = 'READING';
+        }
         let asking = false;
         function available(value, type) {
             // While the media time is not known nothing can be used, and asking would end the policy context.
@@ -1727,6 +1748,12 @@ function reloadReason(body, consumed) {
                 phase = !f.visible ? 'HIDDEN' : f.adActive ? 'AD' : 'SEEKING';
                 return false;
             }
+            if (bootstrapWaiting() && (!f.visible || f.adActive || f.seeking)) {
+                flight.held = true; clearTimer('read'); cancelWake();
+                phase = !f.visible ? 'HIDDEN' : f.adActive ? 'AD' : 'SEEKING';
+                return false;
+            }
+            restartHeld(f);
             if (lastRate !== null && lastRate !== f.playbackRate) {
                 event('PLAYBACK_RATE_CHANGED');
                 if (Number.isFinite(recovery?.after) && !flight) { clearTimer('read'); due = time(); deferDue(f); }
@@ -1949,6 +1976,7 @@ function reloadReason(body, consumed) {
             if (!validMedia(f)) { terminal('REPLAY_MEDIA_INVALID'); return false; }
             if (f.paused) {
                 clearTimer('read'); cancelWake();
+                if (bootstrapWaiting()) { flight.held = true; phase = 'PAUSED'; return false; }
                 if (flight && !flight.accepted) {
                     if (privateReplay && (canPauseSequential(flight,f)||pausedResponse(flight,f)||
                         flight.holdPauseCollision?.()===true)) {
@@ -2084,9 +2112,8 @@ function reloadReason(body, consumed) {
             const type = kind;
             { const free = type === 'REANCHOR' && !grant ? slotDue(now) : null;
               if (free !== null) { due = free; armRead(); return; } }
-            if (bootstrapUnused() && Number.isFinite(documentSlot) && documentSlot > now) {
-                due = Math.min(documentSlot, now + 60000); armRead(); return;
-            }
+            const free = documentSlots.get(document);
+            if (bootstrapUnused() && free > now) { due = Math.min(free, now + 60000); armRead(); return; }
             const recoveryReason = type === 'REANCHOR' ? (recovery?.reason || 'INITIAL_ALIGNMENT') : null;
             const requestGrant = grant || authorize(authority, type, f);
             grant = null;
@@ -2302,7 +2329,7 @@ function reloadReason(body, consumed) {
             arm() { const at = time(); if (at !== null && phase !== 'TERMINAL') {
                 try { readTimer = timers.setTimeout(read, Math.max(0, due - at)); } catch { terminal('TIMER_FAILED'); }
             } },
-            read: executeReplay, sync, observe, pausedResponse, unsentClosed, noteClaimed, noteSettled, dropSpares,
+            read: executeReplay, sync, observe, pausedResponse, unsentClosed, bootstrapHeld, noteClaimed, noteSettled, dropSpares,
             cadenceEpisode(ticket,previous){
                 const row=recoveredRunway;
                 if(row?.ticket!==previous.ticket||!row.depleted||!row.episode)return;
