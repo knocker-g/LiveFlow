@@ -329,6 +329,8 @@ function reloadReason(body, consumed) {
                 if(fetchGate!=='READY'||flight!==ticket||!ticket.valid||revoked||key!==operation||
                    epoch!==epochId||audit.claimPortCurrent?.()!==true)throw Error('READ_INVOCATION_DENIED');
                 fetchGate='INVOKED';ticket.invoked=true;
+                // It stood still on the way: whether it is asked for late is told by the time at which it goes out.
+                if(ticket.stood)noteLate(ticket);
             },
             observeBeforeFetch(){if(flight===ticket&&fetchGate==='READY'&&!revoked)synchronize();},
             excludeDispatch(operation,epoch){
@@ -496,6 +498,7 @@ function reloadReason(body, consumed) {
         } catch { /* It is only shown. */ }
         ticket.pins = null;
     }
+    function noteLate(ticket) { try { ticket.late = !(clock.now() - ticket.notBefore <= 3000); } catch { ticket.late = true; } }
     function endPins() { try { if (typeof onPins === 'function') onPins({ source: originOwner, ended: true }); } catch { /* It is only shown. */ } }
     function finishParserAudit(ticket) {
         const audit = parserAudits.get(ticket);
@@ -886,6 +889,7 @@ function reloadReason(body, consumed) {
         if(revoked||phase==='TERMINAL')return false;
         if(readyWaiter){if(!f.adActive&&f.ready){const w=readyWaiter;readyWaiter=null;phase='READING';w.resolve(true);}return false;}
         if (replay) return replay.sync(f);
+        if(flight&&(f.adActive||f.paused||f.seeking||!f.ready))flight.stood=true;
         if(continuing){
             phase=f.seeking?'PAUSED':'LIVE_PAUSE';
             if(flight)return false;
@@ -949,7 +953,7 @@ function reloadReason(body, consumed) {
             if(!await waitReady(ticket))return;
             if (privateLive) ticket.request = 'OPEN';
             // Asked for clearly after its time: hidden, an advertisement, a long pause. Only the pinned message looks at this.
-            try { ticket.late = !(clock.now() - current.notBefore <= 3000); } catch { ticket.late = true; }
+            ticket.notBefore = current.notBefore; noteLate(ticket);
             const response = await transport('/youtubei/v1/live_chat/get_live_chat?prettyPrint=false', request);
             if (response.failure) ticket.request = 'ENDED';
             if(!await waitReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();ticket.request='ENDED';}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
