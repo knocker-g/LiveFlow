@@ -2014,9 +2014,10 @@ function reloadReason(body, consumed) {
             }
             if (!grant && !available(authority, kind)) { terminal('REPLAY_AUTHORITY_INVALID'); return false; }
             if (paused) {
+                // After a recovery the next read is already permitted: its grant, made once and not claimed yet, stands for the authority.
+                const ready = Boolean(grant) || available(authority, 'SEQUENTIAL');
                 const a = { paused: true, pendingCount: pending.length, maximumPending: 100,
-                    authorityAvailable: Boolean(authority), authorityCurrent: available(authority, 'SEQUENTIAL'),
-                    authorityUnused: available(authority, 'SEQUENTIAL') };
+                    authorityAvailable: Boolean(authority), authorityCurrent: ready, authorityUnused: ready };
                 if (core.evaluateReplayNormalResume(a).eligible) {
                     event('BUFFER_LOW_WATERMARK'); paused = false; resumeRead = true;
                 } else {
