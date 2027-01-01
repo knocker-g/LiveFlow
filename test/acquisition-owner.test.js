@@ -259,6 +259,19 @@ test('no read starts during an ad, and reading goes on after it', async () => {
     assert.equal(v.requests.length, 2);
 });
 
+test('an owner that waited for a new connection and is given up tells that the connection was lost, so that the page goes on', async () => {
+    for (const state of ['ad', 'hidden']) {
+        const { w, v } = await running();
+        await v.run(0);
+        v.page.state[state] = true; v.owner.synchronize();
+        v.pair.lose();
+        assert.ok(v.port.fenceClosedReplayTransport(v.channel), 'it waits');
+        // The cleanup comes first, and ends the owner.
+        v.port.abandonLiveFence({ begin() { v.owner.cancel(); } });
+        await stopped(w, v, 'CURRENTNESS_INVALID');
+    }
+});
+
 test('a cancelled owner stays cancelled', async () => {
     const { w, v } = await running();
     await v.run(0);

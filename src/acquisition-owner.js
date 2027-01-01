@@ -132,7 +132,7 @@ function reloadDelay(eligible, previous) {
         bootstrapChannel = null;
         return transportFence;
     }
-    let terminalNotifier = null, revocationNotified = false;
+    let terminalNotifier = null, revocationNotified = false, fenceAbandoned = false;
     function notifyRevocation() {
         if (!terminalNotifier || revocationNotified) return;
         // Spend before the callback: synchronous reentry cannot notify twice.
@@ -1144,7 +1144,9 @@ function reloadReason(body, consumed) {
                 retirePresentation();
             },
             abandonLiveFence(coordinator) {
-                // Reacquire the cleanup-only presentation root before terminal seals readExit.
+                // Reacquire the cleanup-only presentation root before terminal seals readExit. That cleanup ends this owner first, so it
+                // is told the reason: the connection was lost, and nobody cancelled.
+                fenceAbandoned = !!privateLive && !!transportFence;
                 if (privateLive && (transportFence?.suspension === 'LIVE_AD' || transportFence?.suspension === 'LIVE_PAUSE')) coordinator?.begin();
                 if (privateLive && transportFence) terminal('CURRENTNESS_INVALID');
             },
@@ -1200,7 +1202,7 @@ function reloadReason(body, consumed) {
             allowScheduler:()=>!transportFence&&!pauseNoEmission&&!gapSeen&&!gapSuspended&&!gapInvalidated&&sourceObservation()==='READY'&&!revoked&&phase!=='TERMINAL'}), localReadExit: readExit.consumer, cancel: () => {
         revoked = true;
         if (observingSource) { notifyRevocation(); origins.fault('REENTRANT_OBSERVATION'); return false; }
-        return terminal('CANCELLED');
+        return terminal(fenceAbandoned ? 'CURRENTNESS_INVALID' : 'CANCELLED');
     },
         status: () => Object.freeze({ phase, bootstrap, permit, cursor: cursor?.state || 'MISSING',
             inFlight: flight !== null, attempts, accepted, reason, ...(replay ? replay.status() : {}),
