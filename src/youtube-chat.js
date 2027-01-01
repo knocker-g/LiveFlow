@@ -1490,7 +1490,8 @@
         }
         function enqueue(runtime, payload, options, index, productLease) {
             if (productInvalidated(productLease)) return false;
-            if (state.currentChatMode === 'live') runtime?.makeRoom?.();
+            // A comment that is pushed out at once by the one that comes looks like one that was never taken in, and ends the accounting.
+            runtime?.makeRoom?.();
             return active ? observeAdmission(runtime, active.visible[index], payload, options, productLease)
                 : runtime.enqueue(payload, options);
         }
