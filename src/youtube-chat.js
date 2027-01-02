@@ -717,8 +717,9 @@
                 node.style.color = '#FFFFFF';
             } else if (special || settingsSnapshot.roleColorsEnabled === false) {
                 node.style.color = '#FFFFFF';
-                // The outline of an ordinary comment is the wider one, as in the style sheet.
-                node.style.textShadow = overlayCore.createOutlineShadow(!special && normalized.authorRole === 'guest' ? 2.4 : 1.4, '#101010');
+                // The outline of an ordinary comment is the wider and lighter one, as in the style sheet.
+                const ordinary = !special && normalized.authorRole === 'guest';
+                node.style.textShadow = overlayCore.createOutlineShadow(ordinary ? 2.4 : 1.4, ordinary ? '#404040' : '#101010');
             }
 
             const header = card ? document.createElement('div') : node;
@@ -2185,8 +2186,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             .liveflow-danmaku-special .liveflow-danmaku-author { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; color: #fff; }
             .liveflow-danmaku-amount { flex: 0 0 auto; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.25); color: #fff; font-weight: 700; }
             .liveflow-danmaku-sticker { flex: 0 0 32px; width: 32px; height: 32px; object-fit: contain; }
-            .liveflow-danmaku[data-author-role="guest"] { color: #fff; text-shadow: ${core.createOutlineShadow(2.4, '#101010')}; }
-            .liveflow-danmaku[data-author-role="member"] { color: #66e08a; text-shadow: ${core.createOutlineShadow(1.1, '#0b2011')}; }
+            .liveflow-danmaku[data-author-role="guest"] { color: #fff; text-shadow: ${core.createOutlineShadow(2.4, '#404040')}; }
+            .liveflow-danmaku[data-author-role="member"] { color: #99ffaa; text-shadow: ${core.createOutlineShadow(1.1, '#0b2011')}; }
             .liveflow-danmaku[data-author-role="moderator"] { color: #70b7ff; text-shadow: ${core.createOutlineShadow(1.1, '#0e2338')}; }
             .liveflow-danmaku[data-author-role="owner"] { color: #ffd75e; text-shadow: ${core.createOutlineShadow(1.1, '#302709')}; }
             .liveflow-danmaku.liveflow-danmaku-special { text-shadow: none; -webkit-text-stroke: .8px rgba(0,0,0,.85); paint-order: stroke fill; }

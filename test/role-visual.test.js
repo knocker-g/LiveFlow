@@ -22,13 +22,13 @@ function create(message) {
 }
 
 test('selected Typography A strengthens outlines and preserves normalized role fills', () => {
-    for (const [role, color, outline] of [['member', '#66e08a', '#0b2011'], ['moderator', '#70b7ff', '#0e2338'], ['owner', '#ffd75e', '#302709']]) {
+    for (const [role, color, outline] of [['member', '#99ffaa', '#0b2011'], ['moderator', '#70b7ff', '#0e2338'], ['owner', '#ffd75e', '#302709']]) {
         const rule = source.match(new RegExp(`\\.liveflow-danmaku\\[data-author-role="${role}"\\] \\{([^}]+)\\}`))[1];
         assert.match(rule, new RegExp(`color: ${color};`));
         assert.ok(rule.includes(`text-shadow: ${overlayCore.createOutlineShadow(1.1, outline)};`));
         assert.doesNotMatch(rule, /font|width|height|animation|position|lane/);
     }
-    assert.ok(source.includes(`data-author-role="guest"] { color: #fff; text-shadow: ${overlayCore.createOutlineShadow(2.4, '#101010')}; }`));
+    assert.ok(source.includes(`data-author-role="guest"] { color: #fff; text-shadow: ${overlayCore.createOutlineShadow(2.4, '#404040')}; }`));
 });
 
 test('an outline is the letters in the dark colour on eight sides, half of the width away and without a blur', () => {
@@ -51,7 +51,7 @@ test('a comment has one outline: a shadow by its role, or the stroke of a card, 
 test('with the role colors off only an ordinary comment has the wider outline', () => {
     const text = role => ({ id: 'x-' + role, messageType: 'text', message: 'fixture', authorRole: role, authorName: '', messageRuns: [{ type: 'text', text: 'fixture' }] });
     const outline = (message, settings) => { const run = cardPage({ settings }).launch(message); assert.equal(run.refused, undefined); assert.equal(run.node.style.webkitTextStroke, undefined); return run.node.style.textShadow; };
-    const wide = overlayCore.createOutlineShadow(2.4, '#101010'), narrow = overlayCore.createOutlineShadow(1.4, '#101010');
+    const wide = overlayCore.createOutlineShadow(2.4, '#404040'), narrow = overlayCore.createOutlineShadow(1.4, '#101010');
     assert.equal(outline(text('guest'), { roleColorsEnabled: false }), wide);
     for (const role of ['member', 'moderator', 'owner']) assert.equal(outline(text(role), { roleColorsEnabled: false }), narrow, role);
     // With the colors the style sheet alone decides.

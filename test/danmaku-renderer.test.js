@@ -300,7 +300,7 @@ test('special card color alpha is bounded and invalid colors fail closed', () =>
 });
 
 test('rich text uses sharp strokes and special cards keep opaque white flexible headers', () => {
-    for (const [role, width, color] of [['guest', '2\\.4', '#101010'], ['member', '1\\.1', '#0b2011'], ['moderator', '1\\.1', '#0e2338'], ['owner', '1\\.1', '#302709']])
+    for (const [role, width, color] of [['guest', '2\\.4', '#404040'], ['member', '1\\.1', '#0b2011'], ['moderator', '1\\.1', '#0e2338'], ['owner', '1\\.1', '#302709']])
         assert.match(runtimeSource, new RegExp(`liveflow-danmaku\\[data-author-role="${role}"\\] \\{ color: #\\w+; text-shadow: \\$\\{core\\.createOutlineShadow\\(${width}, '${color}'\\)\\}; \\}`), role);
     assert.match(runtimeSource, /liveflow-danmaku\.liveflow-danmaku-special[^}]*-webkit-text-stroke:\s*\.8px rgba\(0,0,0,\.85\);[^}]*paint-order:\s*stroke fill/);
     assert.match(runtimeSource, /\.liveflow-danmaku img \{ -webkit-text-stroke: 0/);
