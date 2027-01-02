@@ -690,6 +690,19 @@
         } });
     }
 
+    // What the browser reports is rounded, and dividing by a scale rounds it again. Two rows that touch may then seem to lie on each other by less
+    // than a thousandth of a pixel, and the collision rules, which are exact, refuse the row. Where a comment was put is known: when the reported
+    // length is that near to it, it is that one. Anything further away stays as it is reported, so that an overlap is still seen as one.
+    const ROUNDING = 1 / 16;
+    function settleLength(seen, meant) {
+        return Math.abs(seen - meant) < ROUNDING ? meant : seen;
+    }
+    // Rows and half rows: the heights that the lanes have.
+    function settleRowHeight(height, pitch) {
+        const half = pitch / 2;
+        return settleLength(height, Math.max(1, Math.round(height / half)) * half);
+    }
+
     function calculateVideoSurfaceRect(playerRect, videoRect) {
         if (!playerRect || !videoRect) return null;
         const values = [
@@ -760,6 +773,8 @@
         calculateLaneCount,
         selectAvailableLane,
         createPlayerSpace,
+        settleLength,
+        settleRowHeight,
         calculateDanmakuMotion,
         calculateDanmakuSpeed,
         calculateCompensatedDanmakuDuration,

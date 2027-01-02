@@ -602,6 +602,13 @@
             return true;
         }
 
+        const settledHeight = (height, { lineHeight, laneGap }) => overlayCore.settleRowHeight(height, lineHeight + laneGap);
+        // The top with the precision that the browser itself has. Whole and half rows can be added to it without a rest.
+        function readSurfaceBounds(space) {
+            const { left, width, height, right, top } = space.toLocal(state.overlaySurface.getBoundingClientRect()), y = Math.fround(top);
+            return { left, top: y, width, height, right, bottom: y + height };
+        }
+
         function snapshotActiveGeometry(surfaceBounds, space) {
             const result = [];
             for (const record of state.activeDanmaku.values()) {
@@ -611,7 +618,8 @@
                 const rect = space.toLocal(node.getBoundingClientRect());
                 if (![rect.left, rect.top, rect.width, rect.height, trajectory.velocity].every(Number.isFinite) ||
                     rect.width <= 0 || rect.height <= 0 || trajectory.velocity <= 0) return null;
-                result.push(Object.freeze({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+                result.push(Object.freeze({ x: rect.left, y: overlayCore.settleLength(rect.top, surfaceBounds.top + trajectory.offset), width: rect.width,
+                    height: overlayCore.settleLength(rect.height, trajectory.height),
                     velocity: trajectory.velocity, anchorIndex: trajectory.anchorIndex,
                     exitX: surfaceBounds.left, surfaceRight: surfaceBounds.right,
                     semanticClass: trajectory.semanticClass,
@@ -1070,7 +1078,7 @@
                 return { blockedReason: state.activeDanmaku.size > 0 ? 'SURFACE_RECT_MISMATCH' : 'CANDIDATE_GEOMETRY_INVALID' };
             }
             // Before the probe, which would have the positions worked out again.
-            const surfaceBounds = once('bounds', () => space.toLocal(state.overlaySurface.getBoundingClientRect()));
+            const surfaceBounds = once('bounds', () => readSurfaceBounds(space));
             const readActive = () => once('active', () => snapshotActiveGeometry(surfaceBounds, space));
             if (step) readActive();
             const plan = planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true);
@@ -1094,7 +1102,7 @@
                 kept.size = { specialFit, width, height };
                 if (!fontsLoad && width > 0 && height > 0) kept.from = from;
             }
-            const { specialFit, width, height } = kept.size;
+            const { specialFit, width } = kept.size, height = settledHeight(kept.size.height, metricsOf(entry.payload.settingsSnapshot));
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const rows = metricsOf(entry.payload.settingsSnapshot);
             const laneCount = overlayCore.calculateLaneCount(surface.height, rows.lineHeight, rows.laneGap);
@@ -1252,14 +1260,14 @@
                 node.remove();
                 return { status: 'drop' };
             }
-            const renderedRect = space.toLocal(node.getBoundingClientRect());
+            const reported = space.toLocal(node.getBoundingClientRect()), renderedRect = { width: reported.width, height: settledHeight(reported.height, rows) };
             // An image may come while the player is shown at another size than now. The comment is then read in the same way again.
-            if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
+            if (productAttempt) try { dependencies.images?.measured(node, reported, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
             const speed = speedOf(commentWidth, surfaceRect.width, overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth), video, specialFit);
             const commitAt = performance.now();
-            const currentBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
+            const currentBounds = readSurfaceBounds(space);
             const commitRectangle = { ...launchProof?.rectangle, snapshotAt: commitAt / 1000, occlusionHistoryKnown: true };
             const refreshedGeometry = state.subtitleGeometryAdapter?.refresh();
             const activeGeometry = snapshotActiveGeometry(currentBounds, space);
@@ -1358,7 +1366,7 @@
                 node,
                 visualFootprint: Object.freeze({ width: commentWidth, height: renderedRect.height, anchorLane: launchProof.lane, logicalLaneSpan: 1 }),
                 trajectory: Object.freeze({ startTimeMs: now, startX: currentBounds.right,
-                    y: currentBounds.top + launchProof.lane * lanePitch,
+                    y: currentBounds.top + launchProof.lane * lanePitch, offset: launchProof.lane * lanePitch,
                     width: commentWidth, height: renderedRect.height, velocity: speed, anchorIndex,
                     semanticClass: special ? 'SPECIAL' : 'NORMAL' })
             };
