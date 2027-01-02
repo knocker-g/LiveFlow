@@ -63,8 +63,8 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 - 製品の正本は `main` だけです。直接Pushせず、Pull Requestと、CIの `deterministic` の成功を経て統合します。Force Pushと削除はできません。承認の人数は0なので、1人でも統合できます。
 - 作業ブランチは `fix/`、`feat/`、`docs/` に、内容の短い名前を続けます。統合すると自動で消えます。
 - 30日動きのない作業ブランチは、続けるか、手元に保存して消すかを決めます。統合していないものは、保存して復元を確かめるまで消しません。
-- リリースと公開候補はタグ `v<版>`、`v<版>-rc.<番号>` で残します。動かさず、消しません。
-- 試験用の候補や検証の記録は、手元に置きます。公開のブランチやタグにはしません。
+- リリースはタグ `v<版>` で残します。動かさず、消しません。0.9.0の公開候補のタグ（`v0.9.0-rc.1`〜`rc.7`）も、記録として残します。
+- 公開候補、試験用の候補、検証の記録は、手元に置きます。公開のブランチやタグにはしません。
 
 ### リリース
 
@@ -72,8 +72,8 @@ YouTubeのページ ─ content.js（ISOLATED）                      ─ worker
 2. 新しいCloneでBuildし、`aggregate` が記録と一致することを確かめます。
 3. `node tools/ci.mjs --integration` と、GitHub Actionsの手動実行（`integration` をオン）を通します。
 4. 製品フォルダーの中身をそのままZIPにします。
-5. 公開候補は、注釈付きのタグ `v<版>-rc.<番号>` で固定します。固定したあとに製品を変えたら、次の番号を使います。タグと成果物は上書きしません。
-6. 固定したものを実際のブラウザで確かめてから、公開に進みます。公開の日付、`aggregate`、ZIPのSHA-256、確かめた結果は、公開のタグを付ける前に文書へ書き、「未公開」などの言葉が残っていないことを確かめます。ZIPに文書は入らないので、製品は変わりません。
+5. 公開候補は、手元で固定します。Commit、`aggregate`、ZIPのSHA-256を記録し、`rc1`、`rc2` と番号を付けます。タグは作りません。固定したあとに製品を変えたら、次の番号を使い、前の候補は上書きしません。
+6. 固定したものを実際のブラウザで確かめてから、公開に進みます。公開するのは、確かめた候補と同じZIPです（名前だけ変え、SHA-256が同じことを見ます）。タグ `v<版>` は注釈付きで、`main` へ統合したあとのCommitに付けます。公開の日付、`aggregate`、ZIPのSHA-256、確かめた結果は、公開のタグを付ける前に文書へ書き、「未公開」などの言葉が残っていないことを確かめます。ZIPに文書は入らないので、製品は変わりません。
 7. 公開は、GitHubのReleasesだけで行います。ストアへの提出は、v2.1以降に改めて判断します。
 
 ### 配布を止めるとき
@@ -168,8 +168,8 @@ The public tests use made-up pages and answers only. The real YouTube and real b
 - `main` is the only source of the product. Nothing is pushed to it directly: a change comes in through a pull request with a passing `deterministic` check. It can not be force-pushed or deleted. No approval is required, so one person can merge.
 - A working branch is called `fix/`, `feat/` or `docs/` with a short name of the subject. It is deleted by itself after the merge.
 - When a working branch has not moved for 30 days, decide whether to go on or to keep a copy locally and delete it. Do not delete an unmerged one before the copy was restored as a test.
-- Releases and candidates stay as tags, `v<version>` and `v<version>-rc.<number>`. A tag is never moved or deleted.
-- Trial candidates and records of checks stay on your own computer, not in public branches or tags.
+- Releases stay as tags, `v<version>`. A tag is never moved or deleted. The tags of the candidates of 0.9.0 (`v0.9.0-rc.1` to `rc.7`) stay too, as a record.
+- Candidates, trial builds and records of checks stay on your own computer, not in public branches or tags.
 
 ### Release
 
@@ -177,8 +177,8 @@ The public tests use made-up pages and answers only. The real YouTube and real b
 2. Build from a new clone and compare the `aggregate` with the record.
 3. Pass `node tools/ci.mjs --integration` and the workflow on GitHub, started by hand with `integration` on.
 4. Make the ZIP from the product folder as it is.
-5. Freeze a candidate with an annotated tag `v<version>-rc.<number>`. When the product changes afterwards, take the next number. A tag and its files are never replaced.
-6. Check the frozen files in a real browser. Then comes the publication. The date, the `aggregate`, the SHA-256 of the ZIP and the results are written into the documents before the release tag is made, and no words such as "not published yet" may be left. The ZIP holds no documents, so the product stays the same.
+5. Freeze a candidate on your own computer: write down the commit, the `aggregate` and the SHA-256 of the ZIP, and number it `rc1`, `rc2` and so on. It gets no tag. When the product changes afterwards, take the next number. An earlier candidate is never replaced.
+6. Check the frozen files in a real browser. Then comes the publication. What is published is the ZIP that was checked: only its name changes, and the SHA-256 has to be the same. The tag `v<version>` is annotated and goes on the commit of `main` after the merge. The date, the `aggregate`, the SHA-256 of the ZIP and the results are written into the documents before the release tag is made, and no words such as "not published yet" may be left. The ZIP holds no documents, so the product stays the same.
 7. Publish through GitHub Releases only. Whether to go to a store is decided anew from v2.1 on.
 
 ### When the distribution stops
