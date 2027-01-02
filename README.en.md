@@ -110,6 +110,7 @@ While LiveFlow can not tell whether the message is still pinned, for example aft
 - When YouTube answers with an error or the connection breaks, every tab stops reading for about a minute, or for the time YouTube asks for when that is longer, and then goes on by itself. After a page was closed or left in the middle of a read, the next page can also take about a minute to start.
 - When the first read after that fails again, or YouTube refuses the read, that page has to be reloaded.
 - When a live stream ends and becomes a past stream, the page has to be reloaded. LiveFlow does not change over by itself.
+- A past stream that was opened in a background tab and left there for 30 seconds or more, or one that was left or paused just in the instant (about 0.1 seconds) when a read starts, may show no comments until the page is reloaded.
 - Nothing is shown for a premiere that has not started, or for a video without a chat replay. When you wait on the page for a premiere or a stream to start, the comments can begin about 45 seconds late. In a premiere they can begin during the countdown before the video.
 
 ## When something is wrong

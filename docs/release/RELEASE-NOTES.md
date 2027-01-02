@@ -63,6 +63,7 @@ LiveFlowは、チャット欄を閉じたまま、YouTubeのコメントを動�
 - シークや広告のあと、20秒ほど流れないことがあります。アーカイブを長く止めたあとや、別のタブやアプリから戻ったあとは、20〜40秒ほどかかり、初めは少し前のコメントが遅れて流れることがあります。
 - 巻き戻した場面では、まだ取得していなかったスタンプは名前の文字になり、アイコンは出ません。
 - ライブが終わってアーカイブへ切り替わったときは、ページの再読み込みが必要です。自動では切り替わりません。
+- アーカイブを裏のタブで開いて30秒以上おいたときや、読み込みを始める一瞬（0.1秒ほど）にちょうど離れたり止めたりしたときは、弾幕が流れず、ページの再読み込みが必要になることがあります。
 
 [すべての制約](https://github.com/knocker-g/LiveFlow/blob/v2.0.0/docs/release/PRE-RELEASE.md)
 
@@ -135,6 +136,7 @@ LiveFlow shows the comments of YouTube over the video, with the chat panel close
 - After a seek or an ad there may be no comments for about 20 seconds. After a long pause of a past stream, or some time in another tab or app, it can take about 20 to 40 seconds, and the first ones may be late.
 - For a rewound moment, stamps that were not loaded before are shown as names, and avatars are left out.
 - When a live stream ends and becomes a past stream, the page has to be reloaded. LiveFlow does not change over by itself.
+- A past stream that was opened in a background tab and left there for 30 seconds or more, or one that was left or paused just in the instant (about 0.1 seconds) when a read starts, may show no comments until the page is reloaded.
 
 [All limits, in Japanese](https://github.com/knocker-g/LiveFlow/blob/v2.0.0/docs/release/PRE-RELEASE.md)
 

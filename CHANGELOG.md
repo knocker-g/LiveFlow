@@ -42,6 +42,7 @@
 - 巻き戻した場面では、まだ取得していないスタンプは名前の文字で、アイコンは出ません。巻き戻した場面のために、画像を新しく取りに行かないためです。
 - 長い一時停止や、別のタブやアプリのあとでアーカイブの続きを見ると、流れ始めるまで20〜40秒ほどかかり、初めのうちは少し前のコメントが遅れて流れることがあります。
 - ライブが終わってアーカイブに変わったときは、ページの再読み込みが必要です。自動では切り替わりません。
+- アーカイブを裏のタブで開いて30秒以上おいたときや、読み込みを始める一瞬（0.1秒ほど）にちょうど離れたり止めたりしたときは、弾幕が流れず、ページの再読み込みが必要になることがあります。
 
 ### English
 
@@ -83,6 +84,7 @@ Permissions, targets and limits are the same as in 1.0.0. Your settings stay.
 - For a rewound moment, stamps that were not loaded before are shown as names, and avatars are left out: no new pictures are requested for it.
 - When you go on with a past stream after a long pause, or after some time in another tab or app, it can take about 20 to 40 seconds until comments start, and the first ones may be late.
 - When a live stream ends and becomes a past stream, the page has to be reloaded. LiveFlow does not change over by itself.
+- A past stream that was opened in a background tab and left there for 30 seconds or more, or one that was left or paused just in the instant (about 0.1 seconds) when a read starts, may show no comments until the page is reloaded.
 
 ## 1.0.0（2026-12-28）
 
