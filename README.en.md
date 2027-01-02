@@ -102,7 +102,7 @@ While LiveFlow can not tell whether the message is still pinned, for example aft
 - After a seek or an ad, and when you go from a past stream to the next video in the same tab, there can be about 20 seconds without comments, because the next read has to wait.
 - For a rewound moment, stamps that were not loaded before are shown as names, and avatars are left out: no new pictures are requested for it. Back at the newest comments, pictures come as usual.
 - When the video is already behind the live as the page opens, present comments are shown. Press "Live" once to correct it.
-- After a past stream was paused for long (about 30 seconds or more), it can take about 20 to 40 seconds until comments start, and the first ones may be late.
+- After a past stream was paused for long (about 30 seconds or more), or when you come back from another tab or app, it can take about 20 to 40 seconds until comments start, and the first ones may be late.
 - When there are more comments than fit, the rest is dropped. In a past stream with very many comments, it can take ten seconds or more until the next ones are read.
 - Only a visible tab reads comments. A tab behind another one gets no new comments.
 - After more than eight videos in a short time, the comments of the next one start late.

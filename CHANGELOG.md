@@ -28,6 +28,7 @@
 - コメントの多いアーカイブで、シークや広告のあと、1分ほど弾幕が流れないことがある不具合を直しました。
 - 一時停止、シーク、広告などで片付けたコメントが、ページを閉じるまでメモリに残る不具合を直しました。
 - アーカイブで、次の動画へ移った直後や、長い一時停止、しばらく別のタブを見たあと、流れ始めるまでの間にシーク・一時停止・広告・タブの切替えがあると、弾幕が流れず再読み込みが必要になる不具合を直しました。
+- 別のアプリやタブとの間を何度も行き来すると、弾幕が戻らず再読み込みが必要になることがある不具合を直しました。
 - ライブを止めてタブを裏に回し、戻ってから巻き戻すと、弾幕が止まることがある不具合を直しました。
 - 一度にとても多くのコメントが届くと弾幕が止まり、再読み込みが必要になる不具合を直しました。
 - 接続の引継ぎに使った動画IDを、端末の記録から早く消すようにしました。
@@ -38,7 +39,7 @@
 
 - ページを開いた時点で最新より遅れていると、今のコメントが流れます。一度「ライブ」を押すと直ります。
 - 巻き戻した場面では、まだ取得していないスタンプは名前の文字で、アイコンは出ません。巻き戻した場面のために、画像を新しく取りに行かないためです。
-- 長い一時停止のあとでアーカイブの続きを見ると、流れ始めるまで20〜40秒ほどかかり、初めのうちは少し前のコメントが遅れて流れることがあります。
+- 長い一時停止や、別のタブやアプリのあとでアーカイブの続きを見ると、流れ始めるまで20〜40秒ほどかかり、初めのうちは少し前のコメントが遅れて流れることがあります。
 - ライブが終わってアーカイブに変わったときは、ページの再読み込みが必要です。自動では切り替わりません。
 
 ### English
@@ -67,6 +68,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 - In past streams with many comments, nothing could be shown for about a minute after a jump or an ad.
 - Comments taken away by a pause, a jump or an ad stayed in memory until the page was closed.
 - In past streams, a jump, a pause, an ad or a change of the tab could keep the comments away until the page was reloaded, when it came before they had started: right after another video, after a long pause, or after some time in another tab.
+- Going back and forth between the video and other apps or tabs could stop the comments until the page was reloaded.
 - After a live was paused in a hidden tab, a rewind could stop the comments until the page was reloaded.
 - Comments could stop until the page was reloaded when a very large number of them came at once.
 - The video ID used to hand over a connection is deleted from the records earlier.
@@ -77,14 +79,8 @@ Permissions, targets and limits are the same as in 1.0.0. Your settings stay.
 
 - When the video is behind the live as the page opens, present comments are shown. Press "Live" once to correct it.
 - For a rewound moment, stamps that were not loaded before are shown as names, and avatars are left out: no new pictures are requested for it.
-- When you go on with a past stream after a long pause, it can take about 20 to 40 seconds until comments start, and the first ones may be late.
+- When you go on with a past stream after a long pause, or after some time in another tab or app, it can take about 20 to 40 seconds until comments start, and the first ones may be late.
 - When a live stream ends and becomes a past stream, the page has to be reloaded. LiveFlow does not change over by itself.
-
-**Known limits**
-
-- When the page is opened while the picture is already behind, present comments are shown. Press "Live" once to correct it.
-- For a rewound moment, stamps that were not loaded yet are shown as names, and avatars are left out: no new pictures are requested for it.
-- When a live ends and becomes a past stream, the page has to be reloaded.
 
 ## 1.0.0（2026-12-28）
 

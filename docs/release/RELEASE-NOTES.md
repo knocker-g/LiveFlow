@@ -25,6 +25,7 @@ English follows the Japanese text.
 
 - コメントの多いアーカイブで、シークや広告のあとに弾幕が止まり、再読み込みが必要になることがありました。1分ほど流れないこともありました。
 - アーカイブで、次の動画へ移った直後や、長い一時停止、しばらく別のタブを見たあと、流れ始める前にシークや広告が入ると、弾幕が流れず再読み込みが必要でした。
+- 別のアプリやタブとの間を何度も行き来すると、弾幕が戻らず再読み込みが必要になることがありました。
 - ライブを止めてタブを裏に回し、戻ってから巻き戻すと、弾幕が止まることがありました。
 - 一度にとても多くのコメントが届くと、弾幕が止まることがありました。
 - 一時停止やシークで片付けたコメントがメモリに残り、長く見るほど増えていました。
@@ -58,7 +59,7 @@ LiveFlowは、チャット欄を閉じたまま、YouTubeのコメントを動�
 ### 分かっている制約
 
 - 短い時間に続けて動画を移ると、流れ始めが遅れることがあります。
-- シークや広告のあと、20秒ほど流れないことがあります。アーカイブを長く止めたあとは、20〜40秒ほどかかり、初めは少し前のコメントが遅れて流れることがあります。
+- シークや広告のあと、20秒ほど流れないことがあります。アーカイブを長く止めたあとや、別のタブやアプリから戻ったあとは、20〜40秒ほどかかり、初めは少し前のコメントが遅れて流れることがあります。
 - 巻き戻した場面では、まだ取得していなかったスタンプは名前の文字になり、アイコンは出ません。
 - ライブが終わってアーカイブへ切り替わったときは、ページの再読み込みが必要です。自動では切り替わりません。
 
@@ -94,6 +95,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 **Fixed**
 
 - In past streams with many comments, comments could stop after a seek or an ad until the page was reloaded, or stay away for about a minute.
+- Going back and forth between the video and other apps or tabs could stop the comments until the page was reloaded.
 - In past streams, a seek or an ad before the comments had started, right after another video, after a long pause or after some time in another tab, kept them away until the page was reloaded.
 - After a live was paused in a hidden tab, a rewind could stop the comments.
 - Comments could stop when a very large number of them came at once.
@@ -128,7 +130,7 @@ LiveFlow shows the comments of YouTube over the video, with the chat panel close
 ### Known limits
 
 - After many quick changes of the video, the comments may start late.
-- After a seek or an ad there may be no comments for about 20 seconds. After a long pause of a past stream it can take about 20 to 40 seconds, and the first ones may be late.
+- After a seek or an ad there may be no comments for about 20 seconds. After a long pause of a past stream, or some time in another tab or app, it can take about 20 to 40 seconds, and the first ones may be late.
 - For a rewound moment, stamps that were not loaded before are shown as names, and avatars are left out.
 - When a live stream ends and becomes a past stream, the page has to be reloaded. LiveFlow does not change over by itself.
 
