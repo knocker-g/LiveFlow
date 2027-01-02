@@ -6,6 +6,7 @@ const { createReconciler, createNavigationReadiness } = require('../src/navigati
 function resting() {
     const document = {}, video = {}, asked = [], told = [], answers = [], cancelled = [], f = { visible: true, ready: true, adActive: false, seeking: false, paused: false };
     const link = () => ({ closed: false, cancelData(operation) { cancelled.push(operation); } });
+    let scope = null, lost = false;
     let connection = link(), target = 'AAAAAAAAAAA', serial = 0, budget = 0, now = 0, ended = false, sealed = false;
     const realm = { document, performance: { now: () => ++now }, crypto: { getRandomValues(bytes) { bytes.fill(++serial); return bytes; } }, setTimeout: () => ++serial, clearTimeout() {} };
     const coordinator = { begin() { ended = true; }, evaluate: () => ({ state: 'READY', receipt: 'receipt' }), recognize: () => null };
@@ -13,7 +14,7 @@ function resting() {
     const authority = {
         observeTarget: () => target,
         observe(_, route, snapshot) { if (snapshot) snapshot.target = target; return { state: idle() ? 'WAIT' : 'READY', value: { document, watch: document, player: document, video, targetId: target, ...f } }; },
-        inspect: () => ({ targetId: target }), current: () => !ended, needsAdmissionAck: () => false, admit: () => ({ n: asked.length }), transportLost: () => false,
+        inspect: () => ({ targetId: target }), current: () => !ended, needsAdmissionAck: () => false, admit: row => { scope = row.replayScope; ended = false; return { n: asked.length }; }, transportLost: () => lost, reportEnded: async () => 'CLEAR',
         revokeAdmission() {}, retire() {}, closeRetiredRead() {}, livePeerClosed: () => false, canHandoffInitial: () => false, consumeLocalInitial: () => null, replayEndedContext: () => false,
         sealRetiredAcquisition: () => sealed ? null : (sealed = true, Promise.resolve(true)) // Once for each ended owner.
     };
@@ -21,10 +22,13 @@ function resting() {
     const reconciler = createReconciler({ authority, realm, navigation, notice: (_, key) => told.push(key), wake() {}, sourceOpportunity: () => 0, dataOpportunity: () => budget,
         retirement: () => coordinator, readSettled: () => true, readUnsettled: () => false,
         dataChannel: { route: { tabId: 1, frameId: 0, documentId: 'd' }, connection: () => connection, available: () => !connection.closed, cancelData(operation) { cancelled.push(operation); }, receiptTime: () => 0,
-            async request(operation) { asked.push(operation); if (answers.length) return answers.shift(); return { kind: 'VALID_DATA', result: { mode: 'replay', targetId: target, continuation: 'c' + asked.length, context: {} } }; } } });
-    return { f, asked, told, answers, cancelled, reconciler, turn() { budget++; }, go: next => { target = next; },
+            async request(operation) { asked.push(operation); if (answers.length) return answers.shift(); return { kind: 'VALID_DATA', result: { mode: world.mode, targetId: target, continuation: 'c' + asked.length, context: {} } }; } } });
+    const world = { mode: 'replay', f, asked, told, answers, cancelled, reconciler, turn() { budget++; }, go: next => { target = next; },
         event(type) { reconciler.checkClean(type); return reconciler.step(); },
-        lose() { connection.closed = true; connection = link(); ended = true; } };
+        lose() { connection.closed = true; connection = link(); ended = true; },
+        // The Worker ended while the first read waited for its turn: that read has no answer.
+        cut() { lost = true; scope.failed(undefined); scope.ended('CURRENTNESS_INVALID'); this.lose(); } };
+    return world;
 }
 async function rested() {
     const s = resting();
@@ -83,5 +87,27 @@ test('another video ends it also while it waits for its turn', async () => {
     await s.event('yt-navigate-start');
     s.turn();
     assert.equal((await s.reconciler.step()).state, 'STALE_GENERATION');
+    assert.equal(s.asked.length, 2);
+});
+for (const key of ['paused', 'hidden']) test('a first read that was lost while the video was ' + key + ' is made up for when it plays, however often the Worker ends before', async () => {
+    const s = resting(), set = on => { if (key === 'hidden') s.f.visible = !on; else s.f.paused = on; };
+    assert.equal((await s.reconciler.step()).state, 'ADMITTED');
+    set(true); s.cut();
+    for (let i = 0; i < 4; i++) {
+        assert.match((await s.event(key === 'hidden' ? 'visibilitychange' : 'pause')).state, /^WAIT/);
+        assert.equal(s.asked.length, 1, 'nothing is asked for while nothing can use it');
+        s.lose();
+    }
+    set(false);
+    assert.equal((await s.event('playing')).state, 'ADMITTED');
+    assert.equal(s.asked.length, 2, 'and then once');
+    assert.ok(!s.told.includes('movingStop'));
+});
+test('a live video asks for it at once, as before: it is read in a hidden tab too', async () => {
+    const s = resting();
+    s.mode = 'live';
+    assert.equal((await s.reconciler.step()).state, 'ADMITTED');
+    s.f.paused = true; s.cut();
+    assert.equal((await s.event('pause')).state, 'ADMITTED');
     assert.equal(s.asked.length, 2);
 });

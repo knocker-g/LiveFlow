@@ -535,6 +535,8 @@ function createReconciler({notice,readUnsettled,authority,realm,dataChannel,reti
      goesOn()&&activeNavigation===navigationState&&['RELEASED','CLEAR'].includes(report?.owner===active&&report.state)&&
      exact.every(k=>attempt.identity[k]===identity[k])){
    if(realm.navigator?.onLine===false)return {state:'WAIT_ONLINE'};
+   // A replay can use the answer only when it plays in sight. Asked for before that, it would be lost with the next Worker that ends meanwhile.
+   if(activeBinding.mode==='replay'&&!cleanReady(identity))return {state:'WAIT_MEDIA'};
    const sourceId=nextId();
    attempt={identity,navigation:navigationState,sourceId,operationId:sourceId,connection:dataChannel.connection(),
     restarted:active,transition:null,stage:'INITIAL',waiting:false,finished:false};
