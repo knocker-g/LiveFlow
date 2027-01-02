@@ -29,6 +29,7 @@ English follows the Japanese text.
 - 別のアプリやタブとの間を何度も行き来すると、弾幕が戻らず再読み込みが必要になることがありました。
 - ライブを止めてタブを裏に回し、戻ってから巻き戻すと、弾幕が止まることがありました。
 - 一度にとても多くのコメントが届くと、弾幕が止まることがありました。
+- チャットを開いた全画面などで、弾幕の行の間隔が約1.5倍に広がることがありました。
 - 一時停止やシークで片付けたコメントがメモリに残り、長く見るほど増えていました。
 - 削除されたコメントが、あとから流れることがありました。
 
@@ -102,6 +103,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 - In past streams, a seek or an ad before the comments had started, right after another video, after a long pause or after some time in another tab, kept them away until the page was reloaded.
 - After a live was paused in a hidden tab, a rewind could stop the comments.
 - Comments could stop when a very large number of them came at once.
+- Rows of comments could be about one and a half times as far apart as they should be, for example in fullscreen with the chat open.
 - Comments taken away by a pause or a seek stayed in memory, more and more the longer you watched.
 - Deleted comments could still start afterwards.
 

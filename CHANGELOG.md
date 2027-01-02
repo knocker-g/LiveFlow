@@ -32,6 +32,7 @@
 - 別のアプリやタブとの間を何度も行き来すると、弾幕が戻らず再読み込みが必要になることがある不具合を直しました。
 - ライブを止めてタブを裏に回し、戻ってから巻き戻すと、弾幕が止まることがある不具合を直しました。
 - 一度にとても多くのコメントが届くと弾幕が止まり、再読み込みが必要になる不具合を直しました。
+- チャットを開いた全画面などで、弾幕の行の間隔が約1.5倍に広がることがある不具合を直しました。
 - 接続の引継ぎに使った動画IDを、端末の記録から早く消すようにしました。
 
 権限、通信先、取得の上限は1.0.0と同じです。設定もそのまま引き継ぎます。
@@ -74,6 +75,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 - Going back and forth between the video and other apps or tabs could stop the comments until the page was reloaded.
 - After a live was paused in a hidden tab, a rewind could stop the comments until the page was reloaded.
 - Comments could stop until the page was reloaded when a very large number of them came at once.
+- Rows of comments could be about one and a half times as far apart as they should be, for example in fullscreen with the chat open.
 - The video ID used to hand over a connection is deleted from the records earlier.
 
 Permissions, targets and limits are the same as in 1.0.0. Your settings stay.
