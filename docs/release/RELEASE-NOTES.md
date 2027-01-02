@@ -18,7 +18,8 @@ English follows the Japanese text.
 **見やすさ**
 
 - 小さい画面で、文字の大きさと行の数を画面に合わせます。
-- 白い文字の縁取りを太くしました。ブラウザの自動ダークでも、縁は黒いままです。
+- 白い文字の縁取りを太くし、映像を暗くしすぎない濃いグレーにしました。ブラウザの自動ダークでも、縁は暗い色のままです。
+- メンバーの文字を明るい緑にしました。
 - 長いSuper Chatと、スタンプの多い長いコメントが、流れやすくなりました。
 
 **直した不具合**
@@ -89,7 +90,8 @@ This version adds comments for a rewound live, the pinned message and easier rea
 **Easier to read**
 
 - On a small screen, the size of the letters and the number of rows follow the screen.
-- White letters have a stronger outline, which stays black in the automatic dark mode of a browser.
+- White letters have a wider outline, in a dark gray that darkens the video less. It stays dark in the automatic dark mode of a browser.
+- The letters of members are a lighter green.
 - Long Super Chats and long comments with many stamps are shown more often.
 
 **Fixed**

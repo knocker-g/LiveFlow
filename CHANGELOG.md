@@ -16,7 +16,8 @@
 **変更**
 
 - 小さい画面で、文字の大きさと行の数を画面に合わせます。
-- 白い文字の縁取りを太くし、ブラウザの自動ダークでも縁が黒いままになりました。
+- 白い文字の縁取りを太くし、映像を暗くしすぎない濃いグレーにしました。ブラウザの自動ダークでも、縁は暗い色のままです。
+- メンバーの文字を明るい緑にしました。
 - 長いSuper Chatと、スタンプの多い長いコメントが、流れやすくなりました。小さい画面のSuper Chatは1行のカードになります。
 - アーカイブの先頭から再生したときと、少し先へ進めたときの待ち時間を短くしました。
 
@@ -56,7 +57,8 @@ This version adds comments for a rewound live, the pinned message and easier rea
 **Changed**
 
 - On a small screen, the size of the letters and the number of rows follow the screen.
-- White letters have a stronger outline, which stays black in the automatic dark mode of a browser.
+- White letters have a wider outline, in a dark gray that darkens the video less. It stays dark in the automatic dark mode of a browser.
+- The letters of members are a lighter green.
 - Long Super Chats and long comments with many stamps are shown more often. On a small screen a Super Chat is a card of one row.
 - The wait is shorter when a past stream is played from its start and after a short jump ahead.
 
