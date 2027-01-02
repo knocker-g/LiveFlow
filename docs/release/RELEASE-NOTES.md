@@ -33,7 +33,7 @@ English follows the Japanese text.
 - 一時停止やシークで片付けたコメントがメモリに残り、長く見るほど増えていました。
 - 削除されたコメントが、あとから流れることがありました。
 
-作り物のページで比べた測定では、処理の負荷は1.0.0とほぼ同じで、小さい画面では流れるコメントが増えました。発熱や電池の減り方は、機種、動画、コメントの量、ほかの拡張機能によって変わります。
+作り物のページで比べた測定では、処理の負荷は1.0.0とほぼ同じで、小さい画面では流れるコメントが増えました。スマートフォンの発熱は「1.0.0より軽くなった」という報告が1件ありますが、使った人の体感で、温度や電池の減りは測っていません。発熱や電池の減り方は、機種、動画、コメントの量、ほかの拡張機能によって変わります。
 
 LiveFlowは、チャット欄を閉じたまま、YouTubeのコメントを動画の上に流す拡張機能です。パソコン版のChromeとEdge（バージョン123以上）と、AndroidのQuetta（PC版サイト）に対応しています。読み取り専用で、投稿やアカウントの操作はしません。[変更点の一覧](https://github.com/knocker-g/LiveFlow/blob/main/CHANGELOG.md)
 
@@ -107,7 +107,7 @@ This version adds comments for a rewound live, the pinned message and easier rea
 - Comments taken away by a pause or a seek stayed in memory, more and more the longer you watched.
 - Deleted comments could still start afterwards.
 
-In measurements with a made-up page the load is about the same as with 1.0.0, and more comments are shown on a small screen. Heat and battery use depend on the device, the video, the number of comments and other extensions.
+In measurements with a made-up page the load is about the same as with 1.0.0, and more comments are shown on a small screen. One person found that a phone gets less warm than with 1.0.0. That is an impression: neither the temperature nor the battery was measured. Heat and battery use depend on the device, the video, the number of comments and other extensions.
 
 LiveFlow shows the comments of YouTube over the video, with the chat panel closed. It is for Chrome and Edge on a computer, version 123 or later, and for Quetta on Android, on the desktop site. It only reads. It never posts and never acts on your account. [All changes](https://github.com/knocker-g/LiveFlow/blob/main/CHANGELOG.md)
 
@@ -153,3 +153,4 @@ Forks, other developers and people who want to help maintain it are welcome. [Ho
 ---
 
 `liveflow-2.0.0-product.zip`
+SHA-256: `676dc1636801cd142a28019663af987cc2c492474c95936156a2e00759a3d10a`
