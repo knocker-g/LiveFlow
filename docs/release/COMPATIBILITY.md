@@ -13,6 +13,8 @@
 | Firefox（Android） | 静的 | パソコン版と同じ理由で動かない。`m.youtube.com` も対象外 |
 | Chrome（Android） | 静的 | 拡張機能に対応していない |
 
+2.0.0では、ほかの拡張機能と一緒に使う場合を、隔離したChromeと作り物のページで確かめました。YouTube Narrow View 1.0.0、Fullscreen Video Auto Orientation 0.2.0、Mobile Desktop Profile Switcher 1.0.2の、それぞれと3つ同時で、全画面、画面の回転、広告、次の動画まで弾幕が流れ続け、映像の外には出ませんでした。全画面で映像を横へ寄せる動き、向きの固定、切り替えたUser-Agentでの表示は、この環境では確かめられません。
+
 幅を狭めたパソコンのChromeでは表示を確かめました。これはAndroidでの合格ではありません。
 
 Quettaの問題は1つではありませんでした。最初の端末での診断では、ページの `window.ytcfg` が、通常の値ではなくGetterになっていました。その下のデータは通常の値です。前の候補はページのGetterを原則として断るので、チャットの最初の位置を読めませんでした。`window.ytcfg` だけを条件つきで読むように直しました（[条件](../product-integration/SECURITY-PREFLIGHT.md)）。ブラウザ名では判断しません。この修正のあとも、内蔵ブロックがONのライブでは「判定できません」のままでした。

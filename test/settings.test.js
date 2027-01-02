@@ -88,7 +88,7 @@ test('storage absence fails safely to defaults', async () => {
 test('only the settings of the popup and of the bar are enabled capabilities', () => {
     assert.deepEqual(Object.keys(CAPABILITIES).sort(), ['autoEnableLiveFlowWhenNativeChatClosed', 'autoOpenNativeChatWhenLiveFlowDisabled',
         'displayEnabled', 'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars',
-        'showUsernames', 'specialPresentationMode']);
+        'showPinnedComments', 'showUsernames', 'specialPresentationMode']);
     assert.ok(Object.values(CAPABILITIES).every(value => value === true));
 });
 

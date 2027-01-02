@@ -5,7 +5,7 @@ const { validateEnvelope } = require('./bootstrap-contract.js');
 const { createEpochExitController } = require('./epoch-exit-controller.js');
 
 // When the shared read slot can be free, as far as this Document knows. Another tab is not seen; the claim stays the only decision.
-let documentSlot = null;
+const documentSlots = new WeakMap();
 
 function createSuccessorOwner(config, ticket) {
     const association = require('./read-authority.js').consume(ticket, config);
@@ -15,7 +15,7 @@ function createSuccessorOwner(config, ticket) {
         ...(privateReplay?{readFacts:privateReplay.readFacts}:{})});
 }
 function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, transport,
-    core, control, entropy, AbortController: Controller, onBatch, pendingScopePort, provenance, terminalNotice = null,
+    core, control, entropy, AbortController: Controller, onBatch, onPins = null, pendingScopePort, provenance, terminalNotice = null,
     sourceObservation, privateReplay = null, privateLive = null }) {
     let initial, operationId;
     try {
@@ -47,7 +47,7 @@ function constructAcquisitionEpoch({ document, route, readFacts, clock, timers, 
             'evaluateReplayNormalResume', 'evaluateReplayBufferEarlyResume', 'classifyNearestReplayFuture',
             'transitionReplayEarlyResumeSuppression', 'evaluateReplayReadAheadCadence', 'classifyReplayReadAheadHorizon',
             'validateReplayChatReadResponse', 'extractReplayChatMessagesFromResponse', 'extractPlayerSeekContinuation',
-            'classifyReplayInitialStartupCoverage', 'summarizePlayerSeekResponse',
+            'classifyReplayInitialStartupCoverage', 'canUseFirstReplayAnswer', 'summarizePlayerSeekResponse',
             'classifySequentialContinuationProgress', 'getReplayCoverageAwareReadDelayMs',
             'hasReplayCurrentWindowCoverageHole', 'evaluateReplayCoverageHoleRepair', 'transitionReplayCoverageHoleEpisode',
             'classifyReplayCoverageHoleRepairResult',
@@ -132,7 +132,7 @@ function reloadDelay(eligible, previous) {
         bootstrapChannel = null;
         return transportFence;
     }
-    let terminalNotifier = null, revocationNotified = false;
+    let terminalNotifier = null, revocationNotified = false, fenceAbandoned = false;
     function notifyRevocation() {
         if (!terminalNotifier || revocationNotified) return;
         // Spend before the callback: synchronous reentry cannot notify twice.
@@ -315,8 +315,11 @@ function reloadReason(body, consumed) {
             },
             pauseWait(){
                 if(privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket&&ticket.valid&&facts()?.paused===true)synchronize();
-                return !privateLive&&canPauseSequential(ticket,facts());
+                return !privateLive&&(canPauseSequential(ticket,facts())||replay?.bootstrapHeld?.(ticket)===true);
             },
+            settling(){return !!privateReplay&&replay?.settling?.(ticket)===true;},
+            // Where the request asks for now, when it was held while it waited. null: it must not go out.
+            aim(){return privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket?replay?.aim?.(ticket):undefined;},
             rejectPausedReservation(){
                 if(privateReplay&&ticket.kind==='REANCHOR'&&flight===ticket&&ticket.valid&&fetchGate==='READY'&&facts()?.paused===true)synchronize();
                 if(fetchGate==='READY')pauseCollision(ticket,key,audit);
@@ -326,6 +329,8 @@ function reloadReason(body, consumed) {
                 if(fetchGate!=='READY'||flight!==ticket||!ticket.valid||revoked||key!==operation||
                    epoch!==epochId||audit.claimPortCurrent?.()!==true)throw Error('READ_INVOCATION_DENIED');
                 fetchGate='INVOKED';ticket.invoked=true;
+                // It stood still on the way: whether it is asked for late is told by the time at which it goes out.
+                if(ticket.stood)noteLate(ticket);
             },
             observeBeforeFetch(){if(flight===ticket&&fetchGate==='READY'&&!revoked)synchronize();},
             excludeDispatch(operation,epoch){
@@ -420,10 +425,11 @@ function reloadReason(body, consumed) {
             },
             confirmSettlement(operation,epoch,portCurrent,payload){
                 try{
-                    const at=clock(),checked=privateLive?ticket.reloadValidation?.body.deref()===payload?ticket.reloadValidation.check:core.validateLiveChatReadResponse(payload):
+                    const at=clock.now(),checked=privateLive?ticket.reloadValidation?.body.deref()===payload?ticket.reloadValidation.check:core.validateLiveChatReadResponse(payload):
                         core.validateReplayChatReadResponse(payload,null);
-                    documentSlot=checked.ok&&Number.isFinite(at)&&Number.isFinite(checked.effectiveDelayMs)?at+checked.effectiveDelayMs:null;
-                }catch{documentSlot=null;}
+                    if(checked.ok&&Number.isFinite(at)&&Number.isFinite(checked.effectiveDelayMs))documentSlots.set(document,at+checked.effectiveDelayMs);
+                    else documentSlots.delete(document);
+                }catch{documentSlots.delete(document);}
                 if(privateLive){
                     if(retired()&&key===operation&&ticket.dispatch?.operation===operation&&ticket.dispatch.epoch===epoch&&
                        epoch===epochId&&ticket.dispatch.portCurrent===portCurrent&&portCurrent()&&
@@ -462,24 +468,38 @@ function reloadReason(body, consumed) {
         return signal;
     }
     function parseResponse(ticket, payload, mode, countOmittedLiveActions = false) {
+        const pins = typeof onPins === 'function' && typeof core.collectPins === 'function' ? core.collectPins(ticket.pins = []) : null;
         const ordinary = mode === 'live' ? core.extractChatMessagesFromResponse : core.extractReplayChatMessagesFromResponse;
         const audit = parserAudits.get(ticket);
-        if (!audit) return ordinary.call(core, payload);
+        if (!audit) return ordinary.call(core, payload, pins);
         const create = mode === 'live' ? core.createLiveParserTrace : core.createReplayParserTrace;
         const parse = mode === 'live' ? core.extractLiveChatMessagesWithTrace : core.extractReplayChatMessagesWithTrace;
         try {
             if (typeof create === 'function' && typeof parse === 'function') audit.trace = create.call(core, { slots: true, countOmittedLiveActions });
         } catch (_) { origins.fault('PARSER_AUDIT_INCOMPLETE'); }
-        if (!audit.trace) { origins.fault('PARSER_AUDIT_INCOMPLETE'); return ordinary.call(core, payload); }
+        if (!audit.trace) { origins.fault('PARSER_AUDIT_INCOMPLETE'); return ordinary.call(core, payload, pins); }
         audit.observed = true;
         // The actual parser is executed once. Its original exception escapes to
         // the unchanged Owner failure handler, never to a fallback parser.
-        try { return parse.call(core, payload, audit.trace); }
+        try { return parse.call(core, payload, audit.trace, pins); }
         finally {
             try { audit.parser = audit.trace.snapshot(); }
             catch (_) { origins.fault('PARSER_AUDIT_INCOMPLETE'); }
         }
     }
+    // What an accepted answer told about the pinned message. It passes beside the comments: no occurrence, no disposition, no result.
+    // Whoever takes it can change nothing here, also not by failing.
+    function publishPins(ticket, messages, first, target = null, due = null) {
+        if (!ticket.pins || revoked || phase === 'TERMINAL') return;
+        const offsets = messages.map(message => message.replayOffsetMsec).filter(Number.isFinite), least = Math.min(target ?? Infinity, ...offsets);
+        try {
+            onPins({ source: originOwner, target: binding.targetId, mode: binding.mode, first, late: ticket.late === true, due, events: ticket.pins, messages: binding.mode === 'live' ? messages : null, latest: Math.max(0, ...messages.map(message => Number(message.timestampUsec) || 0)),
+                from: Number.isFinite(least) ? least : null, to: offsets.length ? Math.max(...offsets) : null });
+        } catch { /* It is only shown. */ }
+        ticket.pins = null;
+    }
+    function noteLate(ticket) { try { ticket.late = !(clock.now() - ticket.notBefore <= 3000); } catch { ticket.late = true; } }
+    function endPins() { try { if (typeof onPins === 'function') onPins({ source: originOwner, ended: true }); } catch { /* It is only shown. */ } }
     function finishParserAudit(ticket) {
         const audit = parserAudits.get(ticket);
         if (!audit) return;
@@ -661,6 +681,7 @@ function reloadReason(body, consumed) {
         context = null; spent.clear();
         notifyRevocation();
         clearTimer('deadline'); clearTimer('read');
+        endPins();
         if (replay) replay.stop();
         retirePresentation();
         if (flight) {
@@ -868,6 +889,7 @@ function reloadReason(body, consumed) {
         if(revoked||phase==='TERMINAL')return false;
         if(readyWaiter){if(!f.adActive&&f.ready){const w=readyWaiter;readyWaiter=null;phase='READING';w.resolve(true);}return false;}
         if (replay) return replay.sync(f);
+        if(flight&&(f.adActive||f.paused||f.seeking||!f.ready))flight.stood=true;
         if(continuing){
             phase=f.seeking?'PAUSED':'LIVE_PAUSE';
             if(flight)return false;
@@ -930,6 +952,8 @@ function reloadReason(body, consumed) {
             if (!currentFlight(ticket)) return;
             if(!await waitReady(ticket))return;
             if (privateLive) ticket.request = 'OPEN';
+            // Asked for clearly after its time: hidden, an advertisement, a long pause. Only the pinned message looks at this.
+            ticket.notBefore = current.notBefore; noteLate(ticket);
             const response = await transport('/youtubei/v1/live_chat/get_live_chat?prettyPrint=false', request);
             if (response.failure) ticket.request = 'ENDED';
             if(!await waitReady(ticket)){const discarded=readExit.producers.BODY_PARSE.begin(root);try{await response.json();ticket.request='ENDED';}finally{if(discarded)readExit.producers.BODY_PARSE.complete(discarded);}return;}
@@ -948,7 +972,8 @@ function reloadReason(body, consumed) {
             const messageKeys = ['id', 'authorName', 'message', 'timestampUsec', 'authorPhoto', 'authorBadges',
                 'badges', 'messageType', 'authorRole', 'messageRuns', 'authorExternalChannelId',
                 'purchaseAmountText', 'sticker', 'colors', 'replayOffsetMsec'];
-            const messages = parseResponse(ticket, payload, 'live', true)
+            const messages = parseResponse(ticket, origins && typeof core.fitLiveAnswer === 'function'
+                ? core.fitLiveAnswer(payload, 1024 - origins.status().occurrences) : payload, 'live', true)
                 .map(message => Object.fromEntries(messageKeys.map(key => [key, message[key]])));
             const next = validation.continuationInfo.continuation;
             // Final actual media/currentness check after parsing, before commit.
@@ -965,6 +990,7 @@ function reloadReason(body, consumed) {
             accepted++;
             if(privateLive&&ticket.gaps!==undefined)drainedGaps=ticket.gaps;
             const occurrences = captureOrigin(ticket, binding, messages);
+            publishPins(ticket, messages, accepted === 1, null, validation.effectiveDelayMs);
             if(privateLive&&facts()?.visible===false){
                 if(!revoked&&phase!=='TERMINAL'){
                     origins?.discard(occurrences,'TEMPORAL_REPLACED');
@@ -1125,7 +1151,9 @@ function reloadReason(body, consumed) {
                 retirePresentation();
             },
             abandonLiveFence(coordinator) {
-                // Reacquire the cleanup-only presentation root before terminal seals readExit.
+                // Reacquire the cleanup-only presentation root before terminal seals readExit. That cleanup ends this owner first, so it
+                // is told the reason: the connection was lost, and nobody cancelled.
+                fenceAbandoned = !!privateLive && !!transportFence;
                 if (privateLive && (transportFence?.suspension === 'LIVE_AD' || transportFence?.suspension === 'LIVE_PAUSE')) coordinator?.begin();
                 if (privateLive && transportFence) terminal('CURRENTNESS_INVALID');
             },
@@ -1181,7 +1209,7 @@ function reloadReason(body, consumed) {
             allowScheduler:()=>!transportFence&&!pauseNoEmission&&!gapSeen&&!gapSuspended&&!gapInvalidated&&sourceObservation()==='READY'&&!revoked&&phase!=='TERMINAL'}), localReadExit: readExit.consumer, cancel: () => {
         revoked = true;
         if (observingSource) { notifyRevocation(); origins.fault('REENTRANT_OBSERVATION'); return false; }
-        return terminal('CANCELLED');
+        return terminal(fenceAbandoned ? 'CURRENTNESS_INVALID' : 'CANCELLED');
     },
         status: () => Object.freeze({ phase, bootstrap, permit, cursor: cursor?.state || 'MISSING',
             inFlight: flight !== null, attempts, accepted, reason, ...(replay ? replay.status() : {}),
@@ -1211,6 +1239,9 @@ function reloadReason(body, consumed) {
         let suspensionCandidate = null, adSeekPending = false, adSeekSince = null, pausedRecovery = null, awaiting = null, replacedOps = 0;
         let heldEnd = null, heldFrom = null, behind = false, behindCount = 0;
         let coverEnd = null, spentWindow = null;
+        // ahead: the comments that were read ahead of a seek, kept only while it lasts. bridging: they are used again until the answer for the new position.
+        // shownTo: the last offset that was handed on meanwhile. coverFrom: where a first answer begins that did not reach the start. gaps: the last offsets before comments that were dropped for the limit.
+        let ahead = null, bridging = false, shownTo = null, coverFrom = null, gaps = [];
         // main: the last known position of the content. move: a change of it that no recovery has answered yet.
         // playMs counts the time outside ads. adSince: an ad was seen since the last recovery.
         let main = null, other = null, move = null, adSince = false, playMs = 0, trackedAt = null, trackedAd = false, wasSeeking = false;
@@ -1321,6 +1352,70 @@ function reloadReason(body, consumed) {
         function bootstrapUnused() {
             return !!privateReplay && kind === 'BOOTSTRAP' && !!authority && !grant && !flight && !seekAuthority && attempts === 0 &&
                 !revoked && phase !== 'TERMINAL' && state.phase === 'BOOTSTRAPPING';
+        }
+        // The first request while it only waits for the shared slot: nothing was sent, and it names no position. An interruption
+        // leaves it as it is. It is not claimed again before the video plays on, and then it starts at the position of that time.
+        function bootstrapWaiting() {
+            return !!privateReplay && flight?.kind === 'BOOTSTRAP' && flight.valid && !flight.accepted && !flight.dispatch && !flight.invoked &&
+                !flight.controller?.signal.aborted && !revoked && phase !== 'TERMINAL' && state.phase === 'BOOTSTRAPPING' &&
+                ['PENDING', 'NO_DEBIT'].includes(parserAudits.get(flight)?.claimStatus);
+        }
+        // A recovery request that only waits for the shared slot, when nothing unused is left to recover with after it. Nothing was sent.
+        // An interruption leaves it too. It is not claimed again before the video plays on, and then it asks for the position of that time.
+        function reanchorWaiting() {
+            return !!privateReplay && flight?.kind === 'REANCHOR' && flight.valid && !flight.accepted && !flight.dispatch && !flight.invoked &&
+                !flight.controller?.signal.aborted && !revoked && phase !== 'TERMINAL' && state.phase === 'REANCHORING' && recovery !== null &&
+                ['PENDING', 'NO_DEBIT'].includes(parserAudits.get(flight)?.claimStatus) && !retained() && !hasSpare();
+        }
+        function requestWaiting() { return bootstrapWaiting() || reanchorWaiting(); }
+        function holdRequest(f) {
+            const first = !flight.held;
+            flight.held = true; flight.calm = null; clearTimer('read'); cancelWake();
+            if (flight.kind !== 'REANCHOR' || f.visible && !f.adActive && !f.seeking) return;
+            const sought = f.visible && !f.adActive && f.seeking;
+            if (sought && !flight.sought) seekEpoch++;
+            flight.sought = sought;
+            const reason = sought || recovery.reason === 'SEEK' ? 'SEEK' : f.adActive ? 'AD_EXIT' : recovery.reason === 'AD_EXIT' ? 'AD_EXIT' : 'FOREGROUND';
+            if (foregroundActive) { foregroundActive = false; foregroundResult = sought ? 'SEEK_ABORTED' : f.adActive ? 'AD_ACTIVE' : 'REHIDDEN_ABORTED'; }
+            if (first || recovery.reason !== reason) clearPending();
+            recovery = Object.freeze({ reason, epoch: seekEpoch, video: binding.video, after: null });
+        }
+        // Whether a held request still has to rest after the interruption.
+        function settling(ticket) {
+            if (ticket !== flight || !flight?.held) return false;
+            const f = facts();
+            if (!f || ticket !== flight) return false;
+            if (requestWaiting() && !interrupted(f)) restartHeld(f);
+            return flight?.held === true && requestWaiting();
+        }
+        // The position of a request that was held, as it is when its turn has come. undefined: it was not held, and keeps the one it has.
+        function aim(ticket) {
+            if (!ticket.aims) return undefined;
+            const f = facts(), at = f && ticket === flight && ticket.valid && !interrupted(f) ? core.validatePlayerSeekOffset(f.currentTime, f.duration) : null;
+            if (at === null || !recovery || phase === 'TERMINAL') return null;
+            ticket.aims = false; lastReanchor = recovery.reason;
+            ticket.moved = movedFor(recovery.reason, f.currentTime); ticket.movedEpoch = seekEpoch;
+            ticket.aimed?.(at, recovery.reason);
+            return at;
+        }
+        function interrupted(f) { return !f.visible || f.adActive || f.seeking || f.paused; }
+        function bootstrapHeld(ticket) {
+            if (ticket !== flight || !requestWaiting()) return false;
+            const f = facts();
+            if (!f || !requestWaiting() || !associationCurrent(f) || !interrupted(f)) return false;
+            holdRequest(f);
+            return true;
+        }
+        function restartHeld(f) {
+            if (!flight?.held || interrupted(f) || !f.ready || f.ended) return;
+            const at = core.validatePlayerSeekOffset(f.currentTime, f.duration);
+            const now = time();
+            if (at === null || now === null) return;
+            // As after any seek, 1500 ms must pass without another interruption before its turn is asked for.
+            flight.calm ??= now;
+            if (now - flight.calm < 1500) return;
+            if (flight.kind === 'REANCHOR') { flight.held = flight.sought = false; flight.aims = true; phase = 'READING'; return; }
+            flight.held = false; start = f.currentTime; initialTarget = at; flight.sentAt = time(); phase = 'READING';
         }
         let asking = false;
         function available(value, type) {
@@ -1513,14 +1608,41 @@ function reloadReason(body, consumed) {
                 ['READING', 'BUFFER_PAUSED'].includes(state.phase) && kind === 'SEQUENTIAL' && (!flight || flight.kind === 'SEQUENTIAL') &&
                 pending.length > 0 && Number.isFinite(coverEnd));
         }
-        function clearPending(keep = false) {
+        // What was read ahead, taken out at the start of a seek. Only from an ordinary stretch that is known, or from one that is already used again.
+        function setAhead() {
+            if (!privateReplay || !origins || !main || other || Number.isFinite(heldEnd) || !Array.isArray(pending) || !pending.length ||
+                !Array.isArray(pendingOrigins) || pendingOrigins.length !== pending.length || !Number.isFinite(coverEnd) ||
+                !(bridging || kind === 'SEQUENTIAL' && ['READING', 'BUFFER_PAUSED'].includes(state.phase))) return;
+            const from = main.at * 1000;
+            ahead = { pending, origins: pendingOrigins, from: Math.max(from, coverFrom ?? 0), end: Math.min(coverEnd, ...gaps.filter(at => at >= from)), gaps, coverFrom };
+            pending = []; pendingOrigins = [];
+        }
+        function dropAhead(old, reason = 'TEMPORAL_REPLACED') {
+            if (!old) return;
+            replaced += old.pending.length;
+            origins.discard(old.origins, reason);
+        }
+        // Forward into what was already read without a gap: these comments are shown at their times until the answer for the new position.
+        // Only the display goes on. The read for the new position is the same, at the same time.
+        function useAhead(old, f) {
+            const at = f.currentTime * 1000;
+            if (!old || pending.length || recovery?.reason !== 'SEEK' || awaiting !== null || !Number.isFinite(at) || at < old.from || at >= old.end) { dropAhead(old); return; }
+            const past = old.pending.map(message => !(message.replayOffsetMsec >= at));
+            dropAhead({ pending: old.pending.filter((_, i) => past[i]), origins: old.origins.filter((_, i) => past[i]) });
+            pending = old.pending.filter((_, i) => !past[i]); pendingOrigins = old.origins.filter((_, i) => !past[i]);
+            ({ gaps, coverFrom } = old); bridging = true;
+        }
+        // seeking: what was read ahead stays set aside. joining: what was already handed on for the new position stays with the display.
+        function clearPending(keep = false, { seeking = false, joining = false } = {}) {
             recoveredRunway=null;
-            retirePresentation();
+            if (!joining) retirePresentation();
+            if (!seeking) { const old = ahead; ahead = null; dropAhead(old); }
+            bridging = false; shownTo = null;
             paused = false; deferred = false; behind = false;
             if (keep) { heldFrom = main?.at ?? null; if (heldEnd === null) { heldEnd = coverEnd; } }
             else {
             const removedOrigins = pendingOrigins;
-            pendingOrigins = []; heldEnd = null; heldFrom = null;
+            pendingOrigins = []; heldEnd = null; heldFrom = null; gaps = []; coverFrom = null;
             replaced += pending.length; pending = [];
             if (origins && removedOrigins?.length) origins.discard(removedOrigins, 'TEMPORAL_REPLACED');
             }
@@ -1550,6 +1672,12 @@ function reloadReason(body, consumed) {
         // Whether a position cannot be reached from a known one by playing on.
         function displaced(from, at, below, above, still = from.paused) {
             return at < from.at - below || at > from.at + (still ? 0 : (playMs - from.ms) / 1000 * Math.max(from.rate, lastRate ?? 1)) + above;
+        }
+        // Whether the video did no more than play on since the first read was sent: a jump to the place of the last visit may come without a seek.
+        function playedOn(ticket) {
+            const f = facts(), now = time();
+            return !!f && now !== null && Number.isFinite(ticket.sentAt) && !f.seeking && !seekObserved && !move && f.currentTime >= start &&
+                f.currentTime <= start + (now - ticket.sentAt) / 1000 * Math.max(f.playbackRate, lastRate ?? 1) + 1;
         }
         // Reads the state of the owned video only. It decides nothing here and sends nothing.
         function trackPosition(f) {
@@ -1673,6 +1801,12 @@ function reloadReason(body, consumed) {
                 phase = !f.visible ? 'HIDDEN' : f.adActive ? 'AD' : 'SEEKING';
                 return false;
             }
+            if (requestWaiting() && (!f.visible || f.adActive || f.seeking)) {
+                holdRequest(f);
+                phase = !f.visible ? 'HIDDEN' : f.adActive ? 'AD' : 'SEEKING';
+                return false;
+            }
+            restartHeld(f);
             if (lastRate !== null && lastRate !== f.playbackRate) {
                 event('PLAYBACK_RATE_CHANGED');
                 if (Number.isFinite(recovery?.after) && !flight) { clearTimer('read'); due = time(); deferDue(f); }
@@ -1726,7 +1860,7 @@ function reloadReason(body, consumed) {
                 if (!seekObserved) {
                     seekObserved = true; seekEpoch++;
                     if (foregroundActive && !unsentForeground()) { if (seekAuthority) { invalidate(seekAuthority); seekAuthority = null; } }
-                    abortActive('SEEK_STARTED'); clearPending(); recovery = null; kind = 'SEQUENTIAL';
+                    setAhead(); abortActive('SEEK_STARTED'); clearPending(false, { seeking: true }); recovery = null; kind = 'SEQUENTIAL';
                     if (foregroundActive) { foregroundActive = false; foregroundResult = 'SEEK_ABORTED'; }
                     pausedRecovery = null;
                     if (!event('SEEK_STARTED', { retainsUnusedReanchor: !flight && retained(), awaitingRecovery: awaiting !== null })) return false;
@@ -1782,7 +1916,9 @@ function reloadReason(body, consumed) {
             }
             if (seekObserved) {
                 seekObserved = false;
-                if (!event('SEEK_COMPLETED', { retainsUnusedReanchor: !flight && retained() }) || !recoverOrAwait('SEEK', f)) return false;
+                const old = ahead; ahead = null;
+                if (!event('SEEK_COMPLETED', { retainsUnusedReanchor: !flight && retained() }) || !recoverOrAwait('SEEK', f)) { dropAhead(old); return false; }
+                useAhead(old, f);
             }
             // Known unready media waits without treating a historical readiness
             // sample as permanent authorization. Revalidated again at dispatch.
@@ -1805,6 +1941,8 @@ function reloadReason(body, consumed) {
             pendingOrigins = slots?.pending || null;
             if (!selection) { terminal('REPLAY_TEMPORAL_INVALID'); return null; }
             pending = selection.pending; dropped += selection.capacityDropped;
+            gaps = gaps.filter(at => at >= f.currentTime * 1000); if (selection.capacityDropped) gaps.push(lastOffset(pending) ?? 0);
+            if (bridging && selection.due.length) shownTo = Math.max(shownTo ?? 0, lastOffset(selection.due));
             const schedulerKnown = Number.isInteger(f.schedulerPendingCount) && f.schedulerPendingCount >= 0;
             runway = selection.due.length > 0 || (schedulerKnown && f.schedulerPendingCount > 0)
                 ? core.transitionReplayRunwayDepletionEpisode(runway, 'RUNWAY_POSITIVE')
@@ -1846,7 +1984,7 @@ function reloadReason(body, consumed) {
                         sequenceCurrent: true, generationCurrent: true, revisionCurrent: true, lifecycleCurrent: true,
                         targetCurrent: true, modeReplay: binding.mode === 'replay', visible: current.visible,
                         navigationPending: false, adActive: current.adActive, seekActive: current.seeking,
-                        reanchorActive: kind === 'REANCHOR' && !Number.isFinite(recovery?.after), singleFlightLock: false,
+                        reanchorActive: kind === 'REANCHOR' && !Number.isFinite(recovery?.after) && !bridging, singleFlightLock: false,
                         controlSuspended: state.phase === 'SUSPENDED', videoCurrent: current.video === binding.video,
                         mediaPaused: current.paused, mediaEnded: current.ended, mediaSeeking: current.seeking,
                         playerTimingValid: core.validatePlayerSeekOffset(current.currentTime, current.duration) !== null,
@@ -1891,6 +2029,7 @@ function reloadReason(body, consumed) {
             if (!validMedia(f)) { terminal('REPLAY_MEDIA_INVALID'); return false; }
             if (f.paused) {
                 clearTimer('read'); cancelWake();
+                if (requestWaiting()) { holdRequest(f); phase = 'PAUSED'; return false; }
                 if (flight && !flight.accepted) {
                     if (privateReplay && (canPauseSequential(flight,f)||pausedResponse(flight,f)||
                         flight.holdPauseCollision?.()===true)) {
@@ -1957,9 +2096,10 @@ function reloadReason(body, consumed) {
             }
             if (!grant && !available(authority, kind)) { terminal('REPLAY_AUTHORITY_INVALID'); return false; }
             if (paused) {
+                // After a recovery the next read is already permitted: its grant, made once and not claimed yet, stands for the authority.
+                const ready = Boolean(grant) || available(authority, 'SEQUENTIAL');
                 const a = { paused: true, pendingCount: pending.length, maximumPending: 100,
-                    authorityAvailable: Boolean(authority), authorityCurrent: available(authority, 'SEQUENTIAL'),
-                    authorityUnused: available(authority, 'SEQUENTIAL') };
+                    authorityAvailable: Boolean(authority), authorityCurrent: ready, authorityUnused: ready };
                 if (core.evaluateReplayNormalResume(a).eligible) {
                     event('BUFFER_LOW_WATERMARK'); paused = false; resumeRead = true;
                 } else {
@@ -2025,10 +2165,9 @@ function reloadReason(body, consumed) {
             const type = kind;
             { const free = type === 'REANCHOR' && !grant ? slotDue(now) : null;
               if (free !== null) { due = free; armRead(); return; } }
-            if (bootstrapUnused() && Number.isFinite(documentSlot) && documentSlot > now) {
-                due = Math.min(documentSlot, now + 60000); armRead(); return;
-            }
-            const recoveryReason = type === 'REANCHOR' ? (recovery?.reason || 'INITIAL_ALIGNMENT') : null;
+            const free = documentSlots.get(document);
+            if (bootstrapUnused() && free > now) { due = Math.min(free, now + 60000); armRead(); return; }
+            let recoveryReason = type === 'REANCHOR' ? (recovery?.reason || 'INITIAL_ALIGNMENT') : null;
             const requestGrant = grant || authorize(authority, type, f);
             grant = null;
             if (!requestGrant) { terminal('REPLAY_AUTHORITY_INVALID'); return; }
@@ -2043,6 +2182,8 @@ function reloadReason(body, consumed) {
             const ticket = { id: ++nextTicket, valid: true, accepted: false, controller: null, early, kind: type, request: 'NONE', token: claimed.opaqueToken };
             const previous=cadencePredecessor;
             cadencePredecessor=null;
+            // That read is over and asks for no turn any more. Otherwise each would keep the one before it, back to the first.
+            if(previous)previous.ticket.cadencePrevious=null;
             if(privateReplay&&previous?.ticket.id===ticket.id-1&&previous.owner===originOwner&&
                previous.binding===binding&&previous.portCurrent()&&
                (type==='REANCHOR'||type==='SEQUENTIAL'))
@@ -2057,10 +2198,11 @@ function reloadReason(body, consumed) {
                 const current = facts();
                 if (!validMedia(current) || current.paused || phase === 'TERMINAL') { terminal('REPLAY_MEDIA_INVALID'); return; }
                 let offset = null;
-                if (type === 'BOOTSTRAP') { start = current.currentTime; initialTarget = core.validatePlayerSeekOffset(current.currentTime, current.duration); }
+                if (type === 'BOOTSTRAP') { start = current.currentTime; initialTarget = core.validatePlayerSeekOffset(current.currentTime, current.duration); ticket.sentAt = time(); }
                 if (type === 'REANCHOR') {
                     offset = core.validatePlayerSeekOffset(current.currentTime, current.duration);
                     ticket.moved = movedFor(recoveryReason, current.currentTime); ticket.movedEpoch = seekEpoch;
+                    ticket.aimed = (at, reason) => { offset = at; recoveryReason = reason; };
                 }
                 const body = core.buildLiveChatReadRequest(context, claimed.opaqueToken);
                 if (!body) { terminal('INVALID_REQUEST'); return; }
@@ -2113,7 +2255,10 @@ function reloadReason(body, consumed) {
                 const validation = core.validateReplayChatReadResponse(payload, offset === null
                     ? { requestContinuation: claimed.opaqueToken, consumedContinuations: registry } : null);
                 if (!validation.ok) { terminal('REPLAY_RESPONSE_INVALID'); return; }
-                const messages = parseResponse(ticket, payload, 'replay');
+                // No more than the accounting can hold. Almost every answer is far below that.
+                const fitted = origins && typeof core.fitReplayAnswer === 'function'
+                    ? core.fitReplayAnswer(payload, 1024 - origins.status().occurrences, facts()?.currentTime) : null;
+                const messages = parseResponse(ticket, fitted?.response ?? payload, 'replay');
                 const token = core.extractPlayerSeekContinuation(payload);
                 if (!currentFlight(ticket)) return;
                 if (type === 'REANCHOR') {
@@ -2137,7 +2282,8 @@ function reloadReason(body, consumed) {
                 if (type === 'BOOTSTRAP') {
                     retainReplaySeek(ticket,token,validation.continuationInfo.continuation,payload);
                     const alignment = control.evaluateInitialReplayAlignment({ targetOffsetMsec: initialTarget,
-                        coverage: core.classifyReplayInitialStartupCoverage(messages, initialTarget),
+                        coverage: core.canUseFirstReplayAnswer(payload, messages, initialTarget, validation.continuationInfo.timeoutMs) && playedOn(ticket)
+                            ? 'ALIGNED' : core.classifyReplayInitialStartupCoverage(messages, initialTarget),
                         reanchorEligible: available(seekAuthority, 'REANCHOR'), attempted: alignmentUsed });
                     if (alignment.action !== 'COMMIT_BOOTSTRAP') {
                         if (!currentFlight(ticket)) return;
@@ -2175,7 +2321,11 @@ function reloadReason(body, consumed) {
                 const fresh = wait ? null : make('SEQUENTIAL', next);
                 if (!fresh && !wait || !currentFlight(ticket)) { terminal('REPLAY_NO_FRESH_CHAIN'); return; }
                 if (type === 'REANCHOR') {
-                    if (recoveryReason !== 'COVERAGE_HOLE') { clearPending(); start = offset / 1000; }
+                    if (recoveryReason !== 'COVERAGE_HOLE') {
+                        // What was handed on since the seek is not taken from this answer again.
+                        const to = bridging ? shownTo : null;
+                        clearPending(false, { joining: bridging }); start = Math.max(offset, to === null ? 0 : to + 250.5) / 1000;
+                    }
                     if (!currentFlight(ticket)) return;
                     grant = wait ? null : authorize(fresh, 'SEQUENTIAL', facts(), opening);
                     if (!grant && !wait) { rejectAudit(ticket, messages, 'REPLAY_NO_FRESH_CHAIN'); terminal('REPLAY_NO_FRESH_CHAIN'); return; }
@@ -2186,10 +2336,18 @@ function reloadReason(body, consumed) {
                 if (!event(type === 'BOOTSTRAP' ? 'BOOTSTRAP_SUCCEEDED' : type === 'REANCHOR' ? 'REANCHOR_SUCCEEDED' : 'SEQUENTIAL_SUCCEEDED')) return;
                 if (!currentFlight(ticket)) return;
                 authority = fresh; kind = 'SEQUENTIAL'; pending = pending.concat(messages);
-                coverEnd = lastOffset(messages) ?? (type === 'REANCHOR' ? null : coverEnd); spentWindow = null; behindCount = !wait ? 0 : recoveryReason === 'STRETCH' ? behindCount + 1 : 1;
+                coverEnd = lastOffset(messages) ?? (type === 'REANCHOR' ? null : coverEnd);
+                if (fitted?.left) {
+                    // What was left out counts as dropped. The answer still reached as far as it did.
+                    dropped += fitted.left; coverEnd = Math.max(coverEnd ?? 0, fitted.end);
+                    if (fitted.gap !== null) gaps.push(fitted.gap);
+                }
+                spentWindow = null; behindCount = !wait ? 0 : recoveryReason === 'STRETCH' ? behindCount + 1 : 1;
                 recovery = null;
                 if (recoveryReason === 'FOREGROUND') { foregroundActive = false; foregroundResult = 'SUCCESS'; }
                 accepted++; ticket.accepted = true;
+                if (type === 'BOOTSTRAP') coverFrom = messages.length ? Math.min(...messages.map(message => message.replayOffsetMsec)) : null;
+                publishPins(ticket, messages, type !== 'SEQUENTIAL', type === 'BOOTSTRAP' ? initialTarget : offset);
                 if (origins) {
                     const occurrences = captureOrigin(ticket, b, messages);
                     if (!currentFlight(ticket)) return;
@@ -2227,7 +2385,7 @@ function reloadReason(body, consumed) {
             arm() { const at = time(); if (at !== null && phase !== 'TERMINAL') {
                 try { readTimer = timers.setTimeout(read, Math.max(0, due - at)); } catch { terminal('TIMER_FAILED'); }
             } },
-            read: executeReplay, sync, observe, pausedResponse, unsentClosed, noteClaimed, noteSettled, dropSpares,
+            read: executeReplay, sync, observe, pausedResponse, unsentClosed, bootstrapHeld, settling, aim, noteClaimed, noteSettled, dropSpares,
             cadenceEpisode(ticket,previous){
                 const row=recoveredRunway;
                 if(row?.ticket!==previous.ticket||!row.depleted||!row.episode)return;
@@ -2257,7 +2415,7 @@ function reloadReason(body, consumed) {
             stop() { control.invalidateOwnerPolicyContext(policyContext);
                 cancelWake(); invalidate(authority); invalidate(seekAuthority); authority = null; seekAuthority = null;
                 dropSpares(); slot = null; grant = null; registry = null; seekAuthorityToken = null;
-                const removedOrigins = pendingOrigins;
+                const removedOrigins = pendingOrigins, old = ahead; ahead = null; bridging = false; dropAhead(old, 'OWNER_TERMINAL');
                 pendingOrigins = []; pending = []; recovery = null; suspensionCandidate = null; foregroundActive = false;
                 adSeekPending = false; adSeekSince = null; pausedRecovery = null; awaiting = null; spentWindow = null;
                 if (origins && removedOrigins?.length) origins.discard(removedOrigins, 'OWNER_TERMINAL');

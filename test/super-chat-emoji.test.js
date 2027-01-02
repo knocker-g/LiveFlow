@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { overlay, core, getImageCandidate, E, A, em, av, settle, page } = require('./fixtures/image-page.js');
 const { cardPage, widthOf } = require('./fixtures/card-page.js');
-const { CURRENT } = require('../src/phase5-tuning.js');
+const { superChatMaximumSpeed } = require('../src/phase5-tuning.js');
 
 // A message as the reader of the chat makes it. A number is a member emoji, a string is text.
 function read(type, parts, { author, custom = true, url = em, alt = p => `:e${p}:`, more = {} } = {}) {
@@ -101,14 +101,16 @@ for (const mode of ['live', 'replay']) for (const [width, height] of [[480, 270]
     for (const look of ['CARD', 'NORMAL_APPEARANCE']) for (const count of [1, 20, 60, 100, 160]) {
         const w = await start(), f = cardPage({ width, height, mode, images: w.images, settings: { emojiImages: true, showAvatars: true, specialPresentationMode: look } });
         const run = f.launch(paid(['応援 ', ...Array.from({ length: count }, (_, i) => i + 1)], { author: av(1), alt: () => 'e' }));
-        const text = widthOf('応援 ') + count * 1.2 * 28, limit = Math.min(width * CURRENT.specialMaximumWidthFraction, CURRENT.specialMaximumWidthPx), scale = Math.min(1, limit / text);
-        if (look === 'CARD' && scale * 28 < CURRENT.specialMinimumBodyFontSize) { assert.equal(run.refused, 'UNREPRESENTABLE_SPECIAL'); continue; }
+        const size = height < 432 ? 25 : 28, text = widthOf('応援 ', size) + count * 1.2 * size;
         assert.equal(run.refused, undefined, `${look} ${count}`);
         assert.equal(run.place.rectangle.width, run.node.own.width);
         assert.equal(run.place.rectangle.height, run.node.own.height);
-        assert.ok(speedOf(run) <= CURRENT.maximumSpeed + 1e-9);
+        if (look !== 'CARD') continue;
+        const header = run.node.querySelector('.liveflow-danmaku-special-header').content;
+        near(run.node.own.width, height < 432 ? 16 + header + 8 + text : Math.max(16 + text, header + 16, 180));
+        assert.equal(run.place.specialFit.maximumSpeed, superChatMaximumSpeed(text, size));
+        assert.ok(speedOf(run) <= superChatMaximumSpeed(text, size) + 1e-9);
         assert.equal(run.to, -run.node.own.width);
-        if (look === 'CARD') near(run.node.own.width, Math.max(Math.min(16 + text * scale, scale < 1 ? Infinity : limit), run.node.querySelector('.liveflow-danmaku-special-header').content + 16, 180), 0.5);
     }
 });
 

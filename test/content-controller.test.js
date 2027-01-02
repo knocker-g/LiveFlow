@@ -7,7 +7,8 @@ function replace(name, change) {
     const file = require.resolve(name), real = require(file);
     require.cache[file].exports = { ...real, ...change };
 }
-const document = { hidden: false, documentElement: {}, addEventListener() {}, removeEventListener() {} };
+const heard = {}, said = [];
+const document = { hidden: false, documentElement: {}, addEventListener(type, f) { (heard[type] ??= []).push(f); }, removeEventListener() {} };
 const route = { tabId: 1, frameId: 0, documentId: 'd' };
 let asked = 0;
 replace('../src/read-authority.js', {
@@ -17,7 +18,7 @@ replace('../src/read-authority.js', {
         return { state: 'READY', value: { document, watch: document, player: document, video: document, targetId: 'AAAAAAAAAAA', visible: true, ready: true } };
     },
     async connectDataChannel(api, page, readOnly, signal, explain) {
-        return { route, closed: false, onWake: () => () => {}, cancelData() {}, close() {},
+        return { route, closed: false, onWake: () => () => {}, cancelData() {}, close() {}, endedWhileFrozen: () => said.push('ended?'), closedWhileKept: () => said.push('kept'),
             async request() { asked++; explain('ACCESSOR_FORBIDDEN'); return { kind: 'POLICY_DENIED' }; } };
     }
 });
@@ -41,4 +42,10 @@ test('a start that is refused is shown at once, without another event of the pag
     assert.equal(notices.at(-1), 'movingUnknown');
     assert.equal(asked, 1);
     assert.deepEqual(lines, ['[LiveFlow] START ACCESSOR_FORBIDDEN']);
+    // The page was frozen and goes on: its connection is looked at once, and nothing is asked for.
+    assert.equal(heard.resume.length, 1);
+    heard.resume[0]({ type: 'resume' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(said, ['ended?']);
+    assert.equal(asked, 1);
 });

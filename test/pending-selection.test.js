@@ -35,25 +35,68 @@ function completionQueue(specialIds) {
     return queue;
 }
 
+// After three paid launches in a row the usual scan alone decides, from the third place of its rotation on.
+function usualScan(queue) {
+    for (const id of ['x', 'y', 'z']) {
+        assert.equal(queue.enqueue(item(id, 0, 'liveChatPaidMessageRenderer')), true);
+        assert.equal(queue.confirmSuccessfulLaunch(evaluate(queue, { isSafe: candidate => candidate.id === id }).token), true);
+    }
+    return queue;
+}
+const usualQueue = specialIds => {
+    const queue = usualScan(createPendingQueue());
+    fill(queue, completionQueue(specialIds).snapshot());
+    return queue;
+};
+
+test('up to three places for paid comments come first, none is looked at twice, and never more than ten are', () => {
+    for (let count = 1; count <= 31; count++) for (const paid of [[0], [3, 9], [1, 2, 3, 4, 5, 6, 7, 8, 9]]) {
+        const queue = createPendingQueue(), special = id => paid.includes(id), around = new Set();
+        fill(queue, Array.from({ length: count }, (_, id) => item(id, 100, special(id) ? 'liveChatPaidMessageRenderer' : undefined)));
+        const waiting = paid.filter(id => id < count);
+        for (let look = 0; look < 40; look++) {
+            const calls = [];
+            assert.equal(evaluate(queue, { ...completionOptions, isSafe: one => { calls.push(one.id); return false; } }), null);
+            assert.ok(calls.length <= 10); assert.equal(new Set(calls).size, calls.length);
+            if (waiting.length) assert.equal(calls[0], waiting[0], 'without known colors the oldest one');
+            if (waiting.length > 1) { assert.ok(special(calls[1])); around.add(calls[1]); }
+        }
+        assert.deepEqual([...around].sort((a, b) => a - b), waiting.slice(1), 'each of the others has its look');
+        assert.equal(queue.snapshot().length, count);
+    }
+});
+
+test('after three paid launches in a row an ordinary comment is asked with them, unless none waits', () => {
+    const start = () => usualScan(createPendingQueue()), paid = id => item(id, 100, 'liveChatPaidMessageRenderer');
+    const queue = start(); fill(queue, [item('a', 0), paid('late')]);
+    // Outside of the period of the usual scan, so the older ordinary one goes. Then the places are there again.
+    assert.equal(evaluate(queue, completionOptions).item.id, 'late', 'inside of the period a paid one still goes first');
+    const chosen = evaluate(queue, { ...completionOptions, cohortMaximumSpan: 50 });
+    assert.equal(chosen.item.id, 'a'); assert.equal(queue.confirmSuccessfulLaunch(chosen.token), true);
+    fill(queue, [item('b', 100)]); assert.equal(evaluate(queue, { ...completionOptions, cohortMaximumSpan: 50 }).inspectedCount, 1);
+    const only = start(); fill(only, [paid('p')]);
+    assert.equal(evaluate(only).item.id, 'p');
+});
+
 const completionOptions = { scanDepth: 5, cohortMaximumItems: 5, cohortMaximumSpan: 800 };
 
 test('cohort completion is conditional and preserves scanned SPECIAL tie order', () => {
-    const queue = completionQueue([0, 1, 2]);
+    const queue = usualQueue([3, 1, 2]);
     const calls = [];
     const selected = evaluate(queue, { ...completionOptions, isSafe: candidate => { calls.push(candidate.id); return true; } });
-    assert.deepEqual(calls, [0, 5, 10, 15, 20]);
-    assert.equal(selected.item.id, 0);
+    assert.deepEqual(calls, [3, 16, 29, 11, 24]);
+    assert.equal(selected.item.id, 3);
     assert.equal(selected.inspectedCount, 5);
 });
 
 test('omitted SPECIAL candidates use enqueue order and stop at first safe candidate', () => {
-    const queue = completionQueue([1, 2, 3]);
+    const queue = usualQueue([0, 1, 2]);
     const calls = [];
     const selected = evaluate(queue, { ...completionOptions, isSafe: candidate => {
-        calls.push(candidate.id); return candidate.id !== 1;
+        calls.push(candidate.id); return candidate.id !== 0;
     } });
-    assert.deepEqual(calls, [0, 5, 10, 15, 20, 1, 2]);
-    assert.equal(selected.item.id, 2);
+    assert.deepEqual(calls, [3, 16, 29, 11, 24, 0, 1]);
+    assert.equal(selected.item.id, 1);
     assert.equal(new Set(calls).size, calls.length);
     assert.equal(queue.snapshot().length, 31);
     assert.equal(queue.confirmSuccessfulLaunch(selected.token), true);
@@ -61,8 +104,8 @@ test('omitted SPECIAL candidates use enqueue order and stop at first safe candid
 });
 
 test('five supplementary checks preserve outside-cohort FIFO fallback with ten unique evaluations', () => {
-    const queue = completionQueue([0, 1, 2, 3, 4]);
-    for (let i = 0; i < 6; i++) assert.equal(evaluate(queue, { ...completionOptions, isSafe: () => false }), null);
+    const queue = usualQueue([0, 1, 2, 3, 4]);
+    for (let i = 0; i < 3; i++) assert.equal(evaluate(queue, { ...completionOptions, isSafe: () => false }), null);
     const calls = [];
     const selected = evaluate(queue, { ...completionOptions, isSafe: candidate => {
         calls.push(candidate.id); return candidate.semanticClass === SEMANTIC_CLASSES.NORMAL;
@@ -94,14 +137,14 @@ test('supplementary structural removal happens once after evaluation and preserv
 
 test('completion does not expand the temporal cohort by age or item count', () => {
     for (const outside of ['age', 'count']) {
-        const queue = createPendingQueue();
+        const queue = usualScan(createPendingQueue());
         fill(queue, Array.from({ length: 31 }, (_, index) => item(index,
             outside === 'age' && index >= 1 ? 901 : 100,
             index === (outside === 'age' ? 1 : 6) ? 'liveChatPaidMessageRenderer' : 'liveChatTextMessageRenderer')));
         const calls = [];
         const selected = evaluate(queue, { ...completionOptions, isSafe: candidate => { calls.push(candidate.id); return true; } });
-        assert.deepEqual(calls, [0, 5, 10, 15, 20]);
-        assert.equal(selected.item.id, 0);
+        assert.deepEqual(calls, [3, 16, 29, 11, 24]);
+        assert.equal(selected.item.id, 3);
     }
 });
 
@@ -156,7 +199,7 @@ test('failed selection and failed confirmation do not advance successful sequenc
     assert.equal(queue.successfulLaunchSequence(), 1);
 });
 
-test('SPECIAL preference applies only within the bounded temporal cohort', () => {
+test('SPECIAL preference reaches the whole queue, and after three paid launches only the bounded temporal cohort', () => {
     const queue = createPendingQueue();
     fill(queue, [
         item('normal-head', 0),
@@ -168,17 +211,19 @@ test('SPECIAL preference applies only within the bounded temporal cohort', () =>
 
     const outsideQueue = createPendingQueue();
     fill(outsideQueue, [item('normal', 0), item('outside-special', 200, 'liveChatPaidMessageRenderer')]);
-    assert.equal(evaluate(outsideQueue, { scanDepth: 2, cohortMaximumItems: 1 }).item.id, 'normal');
+    assert.equal(evaluate(outsideQueue, { scanDepth: 2, cohortMaximumItems: 1 }).item.id, 'outside-special');
+    const later = usualScan(createPendingQueue()); fill(later, outsideQueue.snapshot());
+    assert.equal(evaluate(later, { scanDepth: 2, cohortMaximumItems: 1 }).item.id, 'normal');
 });
 
-test('stale and hard-count drops are FIFO and ignore semantic class', () => {
+test('stale drops are FIFO and ignore semantic class; hard-count drops take the oldest NORMAL first', () => {
     const stale = createPendingQueue();
     fill(stale, [item('old-special', 0, 'liveChatPaidMessageRenderer'), item('old-normal', 1), item('current', 90)]);
     assert.deepEqual(stale.pruneStale(100, 20).map(({ id }) => id), ['old-special', 'old-normal']);
 
     const bounded = createPendingQueue();
     fill(bounded, [item('special', 0, 'liveChatPaidStickerRenderer'), item('normal', 1), item('new', 2)]);
-    assert.deepEqual(bounded.enforceHardCount(2).map(({ id }) => id), ['special']);
+    assert.deepEqual(bounded.enforceHardCount(2).map(({ id }) => id), ['normal']);
 });
 
 test('saturation relief drops the oldest NORMAL before SPECIAL without changing emergency FIFO', () => {
@@ -198,15 +243,15 @@ test('saturation relief drops the oldest NORMAL before SPECIAL without changing 
     assert.equal(specialOnly.snapshot().length, 2);
 });
 
-test('capacity relief uses ordinary, protected NORMAL, then existing SPECIAL protection', () => {
+test('capacity relief takes ordinary NORMAL only, never the stream side or SPECIAL', () => {
     const queue = createPendingQueue();
     const roles = ['owner', 'moderator', 'member', 'guest', 'UNKNOWN'];
     fill(queue, [item('special', 0, 'liveChatPaidMessageRenderer'), ...roles.map((role, index) =>
         createPendingItem({ id: role, enqueuedAt: index + 1, rendererType: 'liveChatTextMessageRenderer',
             payload: { message: { authorRole: role } }, footprint: { width: 50, height: 20 } }))]);
-    assert.deepEqual(queue.relieveSaturation(5).map(({ id }) => id), ['member', 'guest', 'UNKNOWN', 'owner', 'moderator']);
-    assert.deepEqual(queue.snapshot().map(({ id }) => id), ['special']);
-    assert.deepEqual(queue.relieveSaturation(1), [], 'SPECIAL-only saturation keeps existing protection');
+    assert.deepEqual(queue.relieveSaturation(5).map(({ id }) => id), ['member', 'guest', 'UNKNOWN']);
+    assert.deepEqual(queue.snapshot().map(({ id }) => id), ['special', 'owner', 'moderator']);
+    assert.deepEqual(queue.relieveSaturation(1), [], 'what is left stays until its age ends it');
 });
 
 test('items are neither aggregated nor deduplicated', () => {
@@ -255,12 +300,12 @@ test('bounded bypass cursor escapes an entirely blocked scan without advancing s
     fill(queue, Array.from({ length: 11 }, (_, index) => item(index, index,
         index === 1 ? 'liveChatPaidMessageRenderer' : 'liveChatTextMessageRenderer')));
     // Block the cohort SPECIAL too: this remains a no-safe-selection rotation test.
-    const initiallyBlocked = new Set([0, 1, 5, 10]);
+    const initiallyBlocked = new Set();
     const first = evaluate(queue, {
         scanDepth: 3,
         cohortMaximumItems: 11,
         cohortMaximumSpan: 20,
-        isSafe: (candidate) => !initiallyBlocked.has(candidate.id)
+        isSafe: (candidate) => { initiallyBlocked.add(candidate.id); return false; }
     });
     assert.equal(first, null);
     assert.equal(queue.successfulLaunchSequence(), 0);

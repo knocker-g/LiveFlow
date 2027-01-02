@@ -25,8 +25,8 @@ function build() {
     }
     return document;
 }
-async function open({ store = {}, language = 'ja', page = 'OK', fail = {} } = {}) {
-    const catalog = JSON.parse(read(`_locales/${language}/messages.json`)), document = build(), listeners = [], writes = [], asked = [];
+async function open({ store = {}, language = 'ja', page = 'OK', fail = {}, detail } = {}) {
+    const catalog = JSON.parse(read(`_locales/${language}/messages.json`)), document = build(), listeners = [], writes = [], asked = [], copied = [];
     let tick = null;
     const local = {
         get(keys, reply) {
@@ -38,16 +38,20 @@ async function open({ store = {}, language = 'ja', page = 'OK', fail = {} } = {}
     };
     const chrome = { runtime: {}, storage: { local, onChanged: { addListener: run => listeners.push(run) } },
         i18n: { getMessage: (key, values) => { let text = catalog[key]?.message ?? ''; if (values) text = text.replace(/\$\w+\$/, values[0]); return text; } },
-        tabs: { query: async () => [{ id: 7 }], sendMessage: async (id, message, options) => { asked.push([id, message, options]); if (page === null) throw Error('x'); return { state: page }; } } };
-    const context = vm.createContext({ chrome, document, setInterval: run => { tick = run; }, console, structuredClone, queueMicrotask });
+        tabs: { query: async () => [{ id: 7 }], sendMessage: async (id, message, options) => { asked.push([id, message, options]); if (page === null) throw Error('x'); return message.kind === 'liveflow-image-detail-v1' ? structuredClone(typeof detail === 'function' ? await detail() : detail) : { state: page }; } } };
+    chrome.runtime.getManifest = () => ({ version: '9.8.7' });
+    const navigator = { clipboard: { async writeText(text) { if (fail.copy) throw Error('x'); copied.push(text); } } };
+    const context = vm.createContext({ chrome, document, navigator, setInterval: run => { tick = run; }, console, structuredClone, queueMicrotask });
     context.globalThis = context;
     vm.runInContext(read('src/settings-core.js'), context);
     vm.runInContext(fs.readFileSync(path.join(root, 'popup/popup.js'), 'utf8'), context);
     const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
     await settle();
     const get = id => document.getElementById(id);
-    return { document, get, store, writes, asked, settle, text: key => catalog[key].message, setting: key => get('setting-' + key),
-        status: () => get('image-status').textContent, refresh: async () => { tick(); await settle(); },
+    return { document, get, store, writes, asked, copied, settle, text: key => catalog[key].message, setting: key => get('setting-' + key),
+        status: () => get('image-status').textContent, detail: () => get('image-detail-text').textContent,
+        unfold: async (open = true) => { get('image-detail').open = open; get('image-detail').fire('toggle'); await settle(); },
+        copy: async () => { await get('copy-image-detail').fire('click'); await settle(); return copied.at(-1); }, refresh: async () => { tick(); await settle(); },
         elsewhere: async value => { Object.assign(store, value); for (const run of listeners) run(Object.fromEntries(Object.keys(value).map(key => [key, { newValue: value[key] }])), 'local'); await settle(); } };
 }
 const KEY = 'liveflowSettingsV1', BUDGET = 'cq44ImageBudget';
@@ -60,7 +64,7 @@ test('every text comes from the two catalogs and every control has a name and a 
         for (const node of v.document.querySelectorAll('[data-i18n]')) assert.equal(node.textContent, v.text(node.dataset.i18n));
         const controls = [...v.document.querySelectorAll('input'), ...v.document.querySelectorAll('select')];
         assert.deepEqual(controls.map(node => node.dataset.setting).sort(), ['autoEnableLiveFlowWhenNativeChatClosed', 'autoOpenNativeChatWhenLiveFlowDisabled',
-            'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showUsernames', 'specialPresentationMode']);
+            'fontScalePercent', 'fontSizeMode', 'opacityPercent', 'roleColorsEnabled', 'showAvatars', 'showPinnedComments', 'showUsernames', 'specialPresentationMode']);
         for (const node of controls) {
             assert.ok(node.getAttribute('aria-label'));
             for (const id of (node.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)) assert.ok(v.get(id), id);
@@ -71,7 +75,7 @@ test('every text comes from the two catalogs and every control has a name and a 
         assert.equal(v.setting('showAvatars').checked, true);
         // Every choice of two is a switch, still a checkbox of the browser: Space, labels and screen readers work as usual.
         const switches = v.document.querySelectorAll('input').filter(node => node.type === 'checkbox');
-        assert.equal(switches.length, 6);
+        assert.equal(switches.length, 7);
         for (const node of switches) assert.deepEqual([node.getAttribute('role'), node.parentNode.tagName], ['switch', 'LABEL']);
         assert.equal(v.status(), '', 'nothing is told while images work');
     }
@@ -160,4 +164,92 @@ test('a change in another window appears in the open popup', async () => {
     await v.elsewhere({ [KEY]: { showAvatars: false, opacityPercent: 35 } });
     assert.equal(v.setting('showAvatars').checked, false);
     assert.equal(v.setting('opacityPercent').value, '35');
+});
+
+const faults = { TIMEOUT: 0, NETWORK: 0, BUSY: 0, REFUSED: 0, ANSWER: 0, FORMAT: 0, OTHER: 0 };
+const numbers = more => ({ state: 'OK', wait: 0, icons: 'ON', stamps: 12, photos: 34, granted: 60, unused: 4, started: 56, ready: 50, stopped: 2, bytes: 1048576, unsized: 3, faults: { ...faults, TIMEOUT: 4 }, last: 'TIMEOUT', ago: 125000, ...more });
+const kept = (requests, bytes, more) => ({ v: 1, m: [[minute(), requests, bytes]], until: 0, step: 0, open: false, ...more });
+const line = (text, name) => text.split('\n').find(one => one.startsWith(name + ': '))?.slice(name.length + 2);
+
+test('the image status is closed at first, and closed it asks and reads nothing more than before', async () => {
+    assert.match(html, /<details id="image-detail">/);
+    const v = await open({ detail: numbers() }), kinds = () => new Set(v.asked.map(([, message]) => message.kind));
+    await v.refresh(); await v.refresh();
+    assert.deepEqual([...kinds()], ['liveflow-image-state-v1']);
+    assert.equal(v.detail(), '');
+    await v.unfold();
+    assert.deepEqual([...kinds()], ['liveflow-image-state-v1', 'liveflow-image-detail-v1']);
+    assert.notEqual(v.detail(), '');
+    await v.unfold(false); const count = v.asked.filter(([, message]) => /detail/.test(message.kind)).length;
+    await v.refresh();
+    assert.equal(v.asked.filter(([, message]) => /detail/.test(message.kind)).length, count);
+    assert.equal(v.writes.length, 0);
+});
+
+test('the image status tells the reason and an estimate, in both languages', async () => {
+    for (const language of ['ja', 'en']) {
+        const told = async (record, detail, fail) => { const v = await open({ language, store: record ? { [BUDGET]: record } : {}, detail, fail }); await v.unfold(); return [v.detail(), v]; };
+        const has = (text, v, key, n) => { const words = v.text(key).replace('{n}', n); assert.ok(text.includes(words), `${language} ${key}: ${text}`); };
+        let [text, v] = await told(kept(5, 5), numbers());
+        has(text, v, 'imageWorks'); has(text, v, 'imageAgo', 2); has(text, v, 'imageFaultTIMEOUT');
+        // Two minutes, begun by the last failure of this page.
+        const rest = kept(5, 5, { until: Date.now() + 90000, step: 120000 });
+        [text, v] = await told(rest, numbers({ state: 'REST', wait: 90000, ago: 30000 }));
+        has(text, v, 'imageRests'); has(text, v, 'imageRestLeft', 2); has(text, v, 'imageAgoSoon'); has(text, v, 'imageReason', v.text('imageFaultTIMEOUT'));
+        // Begun by something else: the reason is left out.
+        [text, v] = await told(rest, numbers({ ago: 70000 }));
+        assert.ok(!text.includes(v.text('imageReason').replace('{n}', v.text('imageFaultTIMEOUT'))));
+        [text, v] = await told(kept(10800, 5), numbers({ state: 'BUDGET' }));
+        has(text, v, 'imageFull'); has(text, v, 'imageFullLeft', 61); assert.equal(v.status(), v.text('imagesUnavailable'));
+        [text, v] = await told(kept(10, 50331648), numbers()); has(text, v, 'imageFull');
+        [text, v] = await told(kept(10260, 5), numbers()); has(text, v, 'imageWorks'); has(text, v, 'imageIconsFull', 61); assert.equal(v.status(), '');
+        [text, v] = await told({ v: 2 }, numbers()); has(text, v, 'imageRecord');
+        [text, v] = await told(kept(1, 1), numbers({ state: 'FAILING' })); has(text, v, 'imageInside');
+        [text, v] = await told(kept(1, 1), null); has(text, v, 'imageNoPage');
+        [text, v] = await told(null, numbers(), { get: true }); has(text, v, 'imageUnknown');
+        assert.doesNotMatch(text, /[{}]|undefined|NaN/);
+    }
+});
+
+test('the copied status holds the numbers, charges apart from traffic, and tells what is not known', async () => {
+    const v = await open({ store: { [BUDGET]: kept(1080, 5033165, { until: Date.now() + 90000, step: 240000 }) }, detail: numbers({ ago: 150000 }) }), text = await v.copy();
+    assert.equal(v.get('copy-status').textContent, v.text('imageDetailCopied'));
+    assert.equal(line(text, 'version'), '9.8.7');
+    assert.equal(line(text, 'state'), 'REST');
+    assert.match(line(text, 'rest'), /^reason TIMEOUT, left (90|89) s, level 3 of 6$/);
+    assert.equal(line(text, 'charged in the last hour, all tabs'), 'requests 1080 of 10800 (10.0%), bytes 4.80 MiB of 48.00 MiB (10.0%)');
+    assert.equal(line(text, 'grants of this page'), '60, unused 4');
+    assert.equal(line(text, 'requests of this page'), 'started 56, ok 50, failed 4, stopped by the page 2');
+    assert.equal(line(text, 'received by this page'), '1.00 MiB, size not known for 3');
+    assert.equal(line(text, 'kept by this page'), 'emoji 12, avatars 34');
+    assert.equal(line(text, 'failures of this page'), 'TIMEOUT 4');
+    assert.equal(line(text, 'last failure'), 'TIMEOUT, 150 s ago');
+    assert.equal(v.writes.length, 0);
+    const none = await open({ detail: null, fail: { get: true } }), empty = await none.copy();
+    for (const name of ['state', 'rest', 'charged in the last hour, all tabs', 'grants of this page', 'requests of this page', 'received by this page', 'kept by this page', 'failures of this page', 'last failure', 'avatars setting']) assert.equal(line(empty, name), 'unknown', name);
+    const refused = await open({ detail: numbers(), fail: { copy: true } });
+    await refused.copy();
+    assert.equal(refused.get('copy-status').textContent, refused.text('imageDetailNotCopied'));
+});
+
+test('an answer that is not made of numbers and known words is not shown or copied', async () => {
+    const secret = 'https://yt3.ggpht.com/SECRET';
+    for (const more of [{ stamps: secret }, { last: secret }, { state: secret }, { icons: secret }, { bytes: -1 }, { granted: 1.5 }, { faults: { ...faults, BUSY: secret } }, { faults: null }]) {
+        const v = await open({ detail: numbers(more) });
+        await v.unfold(); const text = await v.copy();
+        assert.equal(line(text, 'grants of this page'), 'unknown');
+        assert.ok(!(text + v.detail()).includes('SECRET'));
+    }
+    // More than was asked for is left where it is.
+    const v = await open({ store: { [BUDGET]: { ...kept(1, 1), extra: secret } }, detail: numbers({ extra: secret, faults: { ...faults, [secret]: 3 } }) });
+    await v.unfold();
+    assert.ok(!((await v.copy()) + v.detail()).includes('SECRET'));
+});
+
+test('a late answer does not replace a newer one', async () => {
+    const waiting = [], v = await open({ detail: () => new Promise(resolve => waiting.push(resolve)) });
+    await v.unfold(); await v.refresh();
+    waiting[1](numbers({ stamps: 222 })); await v.settle();
+    waiting[0](numbers({ stamps: 111 })); await v.settle();
+    assert.match(v.detail(), /222/); assert.doesNotMatch(v.detail(), /111/);
 });

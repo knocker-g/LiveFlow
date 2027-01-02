@@ -11,11 +11,11 @@ const density = require('../src/opportunity-aware-density.js');
 // A layout that can be scaled from outside of the player, as the page or another program may do. `own` is what the boxes measure inside the
 // player; getBoundingClientRect gives what is seen on the screen. The renderer, the proof, the lanes and the collision rules are the real ones.
 const PLAYER = { width: 684, height: 384.75 }, VIDEO = { left: 40, top: 12, width: 604, height: 360 };
-function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, textWidth = 120, rulerBox = { width: 1000, height: 1000 } } = {}) {
-    const view = { scale, scaleY, left, top }, animations = [], timers = [];
+function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, textWidth = 120, rulerBox = { width: 1000, height: 1000 }, round = value => value, mode = 'live', rowHeight = 32 } = {}) {
+    const view = { scale, scaleY, left, top, textWidth }, animations = [], timers = [];
     let now = 1000;
     class Node {
-        constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.dataset = {}; this.parentElement = null; this.className = '';
+        constructor(tag) { this.tag = tag; this.textWidth = view.textWidth; this.children = []; this.style = {}; this.dataset = {}; this.parentElement = null; this.className = '';
             this.classList = { contains: name => this.className.split(' ').includes(name), add: name => { this.className += ` ${name}`; } }; }
         get childNodes() { return this.children; }
         get isConnected() { return this === player || Boolean(this.parentElement?.isConnected); }
@@ -24,18 +24,18 @@ function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, t
         querySelector(name) { return name.startsWith('.ytp-') ? null : this.children.find(node => node.classList.contains(name.slice(1))) ||
             this.children.map(node => node.querySelector(name)).find(Boolean) || null; }
         querySelectorAll() { return subtitles; }
-        get scrollWidth() { return textWidth; }
+        get scrollWidth() { return this.textWidth; }
         get own() {
             if (this.box) return this.box;
             if (this.style.cssText?.includes('width:1000px;height:1000px')) return { left: 0, top: 0, ...rulerBox };
             const length = name => Number.parseFloat(this.style[name]) || 0;
             if (this.id === 'liveflow-danmaku-surface') return { left: length('left'), top: length('top'), width: length('width'), height: length('height') };
             const area = this.parentElement.own, run = animations.findLast(item => item.node === this);
-            return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + length('top'), width: textWidth, height: 32 };
+            return { left: area.left + (run ? run.from + (run.to - run.from) * (now - run.at) / run.duration : 0), top: area.top + length('top'), width: this.textWidth, height: rowHeight };
         }
         getBoundingClientRect() {
-            const { left, top, width, height } = this.own, x = view.left + left * view.scale, y = view.top + top * view.scaleY;
-            return { x, y, left: x, top: y, width: width * view.scale, height: height * view.scaleY, right: x + width * view.scale, bottom: y + height * view.scaleY };
+            const own = this.own, x = round(view.left + own.left * view.scale), y = round(view.top + own.top * view.scaleY), width = round(own.width * view.scale), height = round(own.height * view.scaleY);
+            return { x, y, left: x, top: y, width, height, right: x + width, bottom: y + height };
         }
         animate(frames, { duration }) {
             const [from, to] = frames.map(frame => Number.parseFloat(frame.transform.slice(11)));
@@ -47,7 +47,7 @@ function page({ scale = 1, scaleY = scale, left = 0, top = 56, styleOf = null, t
     player.box = { left: 0, top: 0, ...PLAYER }; video.box = { ...VIDEO }; player.appendChild(video);
     Object.assign(video, { paused: false, ended: false, readyState: 4, playbackRate: 1 });
     const state = { overlayRoot: null, overlaySurface: null, laneStates: [], activeDanmaku: new Map(), rendererGeneration: 0, phase3Runtime: null,
-        phase3RuntimeVideo: video, runtimeSettings: Object.freeze({ opacityPercent: 80 }), currentChatMode: 'live',
+        phase3RuntimeVideo: video, runtimeSettings: Object.freeze({ opacityPercent: 80 }), currentChatMode: mode,
         subtitleGeometryAdapter: { markDirty() {}, refresh: () => ({ geometry: { state: 'KNOWN_EMPTY' }, revision: 1 }) } };
     const renderer = createRenderer({ state, document: { createElement: tag => new Node(tag), createTextNode: text => Object.assign(new Node('#text'), { text }) },
         window: { getComputedStyle: node => node === player ? styleOf ? styleOf(player.box) : { width: `${player.box.width}px`, height: `${player.box.height}px` }
@@ -174,4 +174,87 @@ test('an overlay that lost its ruler is built again', () => {
     const root = f.state.overlayRoot; root.children.find(node => node !== f.state.overlaySurface).remove();
     assert.equal(f.launch(), 'CANDIDATE_GEOMETRY_INVALID');
     near(f.launch().from, VIDEO.width); assert.notEqual(f.state.overlayRoot, root);
+});
+
+// The browser keeps a place in parts of 1/64 of a pixel of the screen and gives it back divided by the scale of the screen, in single precision.
+const onScreen = ratio => value => Math.fround(Math.fround(Math.floor(value * ratio * 64) / 64) / Math.fround(ratio));
+// The rest may be above or below.
+const restless = value => value + (value * 997.03 % 1 - 0.5) / 500;
+const RATIOS = [0.5, 1, 1.25, 1.5, 2, 2.608696, 2.625, 2.75, 2.8125, 3, 3.5];
+const covers = (y, height, otherY, otherHeight) => y < otherY + otherHeight && otherY < y + height;
+
+test('a length is taken as the one that was meant below a sixteenth of a pixel, and as it is seen from there on', () => {
+    const limit = 1 / 16, step = 2 ** -45;
+    for (const meant of [0, 28, 61.75, 100]) for (const side of [1, -1]) {
+        assert.equal(overlayCore.settleLength(meant + side * (limit - step), meant), meant);
+        for (const away of [limit, limit + step, 0.1, 1, 14]) assert.equal(overlayCore.settleLength(meant + side * away, meant), meant + side * away);
+    }
+    assert.ok(Number.isNaN(overlayCore.settleLength(NaN, 28)));
+});
+
+test('only the height of whole and half rows is settled, each other height stays', () => {
+    for (const pitch of [28, 32]) for (const rows of [0.5, 1, 1.5, 2]) for (const rest of [0, 0.0000019, -0.0047, 0.0624, -0.0624])
+        assert.equal(overlayCore.settleRowHeight(pitch * rows + rest, pitch), pitch * rows);
+    for (const [height, pitch] of [[38, 28], [38.4, 32], [28.0625, 28], [27.9375, 28], [22.4, 32], [3, 28]]) assert.equal(overlayCore.settleRowHeight(height, pitch), height);
+});
+
+test('rows that touch never lie on each other on any screen, and rows that do are still seen to', () => {
+    let wrong = 0;
+    for (const ratio of RATIOS) for (const scale of SCALES) for (const pitch of [28, 32]) for (let i = 0; i < 60; i++) {
+        const round = onScreen(ratio), top = 17.3 + i * 0.37, at = row => round(top + row * pitch * scale) / scale, seen = round(pitch * scale) / scale;
+        const start = Math.fround(at(0)), height = overlayCore.settleRowHeight(seen, pitch);
+        for (let row = 1; row < 9; row++) {
+            const y = overlayCore.settleLength(at(row), start + row * pitch), below = start + (row + 1) * pitch, above = start + (row - 1) * pitch;
+            assert.equal(covers(below, height, y, height) || covers(above, height, y, height), false);
+            if (covers(at(0) + (row + 1) * pitch, seen, at(row), seen) || covers(at(0) + (row - 1) * pitch, seen, at(row), seen)) wrong++;
+            for (const half of [0.5, -0.5]) assert.equal(covers(start + (row + half) * pitch, height, y, height), true);
+            // Something else moved it by a sixteenth of a pixel or more: it lies on the next row.
+            for (const moved of [1 / 16, 0.1, 1]) {
+                assert.equal(covers(below, height, overlayCore.settleLength(start + row * pitch + moved, start + row * pitch), height), true);
+                assert.equal(covers(above, height, overlayCore.settleLength(start + row * pitch - moved, start + row * pitch), height), true);
+            }
+        }
+    }
+    assert.ok(wrong > 1000, `the rounding of this test is that of a browser: ${wrong}`);
+});
+
+// The scheduler tries the places that the renderer names, one after the other, until one is taken. Half rows are named while much is waiting.
+function place(f, density = 'MAX_READABLE') {
+    const entry = { id: 'entry', footprint: { width: 1, height: 32 }, payload: { message: { id: 'id', messageType: 'text', message: 'fixture', authorRole: 'guest' } } };
+    const proof = f.renderer.getCandidateProof(entry, { exclusionRegions: [] }, schedulerFoundations.getDensityVisualPolicy(density));
+    for (const candidate of proof.candidates ?? [])
+        if (f.renderer.renderDanmaku(entry.payload.message, f.state.rendererGeneration, f.video, { ...candidate, density, geometryRevision: 1 }, f.state.runtimeSettings).status === 'rendered')
+            return candidate.lane;
+    return null;
+}
+const places = (options, density) => { const f = page({ textWidth: 300, rowHeight: 28, ...options });
+    return Array.from({ length: 40 }, (_, i) => { f.view.textWidth = [120, 300, 80, 200, 420][i % 5]; const lane = place(f, density); f.after(150); return lane; }); };
+
+for (const mode of ['live', 'replay']) for (const density of ['NORMAL', 'MAX_READABLE']) test(`${mode}, ${density}: the lanes on a screen that rounds are those of one that does not`, () => {
+    const wanted = places({ mode }, density), used = new Set(wanted);
+    assert.ok(used.has(0) && used.has(1) && used.has(2));
+    assert.equal([...used].some(lane => lane % 1 === 0.5), density === 'MAX_READABLE');
+    for (const ratio of [1, 1.25, 2.608696, 2.625, 3.5]) for (const scale of [1, 0.533]) for (const top of [56.4, 61.714])
+        assert.deepEqual(places({ mode, scale, top, round: onScreen(ratio) }, density), wanted, `${ratio} ${scale} ${top}`);
+    for (const scale of [1, 0.75, 0.533]) for (const top of [56.4, 61.714, 171.33]) assert.deepEqual(places({ mode, scale, top, round: restless }, density), wanted, `restless ${scale} ${top}`);
+});
+
+test('a comment that something else moved onto the next row keeps that row from the next comment', () => {
+    for (const ratio of [1, 2.625]) for (const [moved, free] of [[0, true], [0.03, true], [0.1, false], [2, false]]) {
+        const f = page({ textWidth: 300, rowHeight: 28, top: 61.714, round: onScreen(ratio) });
+        assert.equal(place(f, 'NORMAL'), 0);
+        f.animations[0].node.style.top = `${moved}px`;
+        assert.equal(place(f, 'NORMAL') === 1, free, `${ratio} ${moved}`);
+    }
+});
+
+test('rows that are added to the top of the surface leave no rest, whatever the scale', () => {
+    const rest = top => { let count = 0; for (let row = 0; row < 12; row++) if (top + row * 28 + 28 !== top + (row + 1) * 28) count++; return count; };
+    let before = 0;
+    for (let i = 0; i < 300; i++) {
+        const scale = [0.9, 0.75, 0.533][i % 3], f = page({ scale, top: 5 + i * 0.0737, rowHeight: 28 }), { candidates: [{ surfaceBounds, rectangle }] } = f.propose().proof;
+        assert.equal(rest(surfaceBounds.top), 0); assert.equal(rectangle.y, surfaceBounds.top);
+        before += rest(f.view.top + (f.state.overlaySurface.getBoundingClientRect().top - f.view.top) / scale);
+    }
+    assert.ok(before > 0, 'without it there is one');
 });

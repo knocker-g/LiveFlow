@@ -30,6 +30,81 @@
         normalOverlapPolicy: overlap.C
     });
 
+    // The whole card of a Super Chat with a text. It may be wider than the video: the text goes over it once, as that of any comment.
+    const SUPER_CHAT_MAXIMUM_WIDTH_PX = 5760;
+    // The highest speed of such a card at the normal rate, by the length of its text in sizes of its letters. Up to 40 it is that of any comment.
+    const SUPER_CHAT_MAXIMUM_SPEEDS = Object.freeze([[40, CURRENT.maximumSpeed], [80, 360], [120, 400], [160, 440], [Infinity, 480]].map(Object.freeze));
+
+    function superChatMaximumSpeed(textWidth, fontSize) {
+        if (![textWidth, fontSize].every(Number.isFinite) || textWidth < 0 || fontSize <= 0) return null;
+        // Boxes are measured in steps of 1/64 px and through the scale of the player. That noise does not make a text longer.
+        return SUPER_CHAT_MAXIMUM_SPEEDS.find(([length]) => textWidth / fontSize <= length + 0.001)[1];
+    }
+
+    // The letters and their rows on a small picture, while the user leaves their size to the program.
+    const SMALL_SURFACE_METRICS = Object.freeze({ fontSize: 25, lineHeight: 28, laneGap: 0 });
+
+    // Which size a surface of this height has. The height is that of the picture in lengths of the player, so a scale around the player counts
+    // once. Below 432 it is small, from 464 it is usual, and between them it stays what it was. From 224 to 256 a smaller row would be the
+    // eighth one and give three rows to paid comments, so it stays usual there; it leaves that part only by eight more pixels.
+    // A replay never gives rows to paid comments, so it has no such part. `replay` is true only for a mode that is known.
+    function nextSurfaceSize(height, before = 'USUAL', replay = false) {
+        if (!Number.isFinite(height) || height <= 0) return before;
+        const seen = Math.round(height * 64) / 64;
+        if (seen >= 464) return 'USUAL';
+        if (seen >= 432) return before === 'SMALL' ? 'SMALL' : 'USUAL';
+        if (replay === true) return 'SMALL';
+        if (seen >= 224 && seen < 256) return 'KEPT';
+        return before === 'KEPT' && seen >= 216 && seen < 264 ? 'KEPT' : 'SMALL';
+    }
+
+    // The rows that one Super Chat may have kept free for it: a long one, from this part of the picture on, or one of the first colors.
+    // It has waited for a second then. Nothing is kept for longer than three seconds, and after that nothing is kept for three.
+    // A long one that has waited for `agedMs` comes before the colors. `leftLanes` rows that others may use are left in any case. A picture with cards of one row may have one row less.
+    // One of any color and length may have them when it is `dueMs` or less away from the last moment to start; it comes after the aged long ones.
+    const LONG_CARD_ROOM = Object.freeze({ widthRatio: 1.5, afterMs: 1000, longestMs: 3000, restMs: 3000, leastLanes: 8, leastOneRowLanes: 7,
+        leftLanes: 1, firstColors: 3, agedMs: 3000, dueMs: 3000, surestMs: 2550, lastMs: 7600, liveLastMs: 9600 });
+
+    // One more place, for a long Super Chat, beside the one above: that one is mostly taken by short ones of the first colors while many come.
+    // It may last longer, because the rows for a long card are seldom free at the same time. Three seconds without it follow, and it is only there
+    // while `leftLanes` rows are left that anybody may use, whatever else is kept.
+    // A Super Chat of `middleLetters` or more that is not a long one is nearly as hard to place. After each turn of a long one it goes first, once
+    // it has waited for `middleAfterMs`; at any other time it has the place when no long one can use it.
+    const LONG_CARD_OWN_ROOM = Object.freeze({ afterMs: 1000, longestMs: 6000, restMs: 3000, leastLanes: 8, leftLanes: 4, middleLetters: 20, middleAfterMs: 3000,
+        surestMs: 5500, lastMs: 7600, liveLastMs: 9600 });
+
+    // Another comment may start in kept rows when it is out of the way by so much sooner than what runs there already: then the card that the
+    // rows are kept for starts no later. The time is more than what goes by between a look and the launch.
+    const PASS_KEPT_ROWS_MS = 100;
+
+    // The rows for one comment of the streamer or a moderator that has found no place for so long although it may start. Another such room may
+    // follow at once when the comment has started, for so long in all (`most`); then, and after one that was of no use, nothing is kept for a while.
+    const STREAM_ROOM = Object.freeze({ afterMs: 600, longestMs: 3000, restMs: 3000, leastLanes: 4, most: 6000, pauseMs: 2000 });
+
+    // The turn of a paid comment: only when none has started for so long although one waits, and when so many rows are left for the others.
+    const PAID_TURN_ROOM = Object.freeze({ emptyMs: 15000, afterMs: 2000, longestMs: 4000, restMs: 4000, leftLanes: 2 });
+
+    // The seconds until a running comment is out of the way of one that starts behind it with this speed: the one before is on the picture as a
+    // whole, and the other one does not reach it before it is gone.
+    function clearIn(run, surface, velocity) {
+        const end = run.x + run.width;
+        return Math.max((end - surface.right) / run.velocity, (end - surface.left) / run.velocity - surface.width / velocity);
+    }
+
+    // Where a card could start first if nothing else came: the row that its top is on, and the time until every running comment there is
+    // out of its way. It takes as many rows as it is high. Null without a place that is outside of every exclusion.
+    function soonestRoom(card, surface, lanePitch, active, exclusions) {
+        let best = null;
+        for (let lane = 0; lane * lanePitch + card.height <= surface.height + 0.01; lane += 1) {
+            const y = surface.top + lane * lanePitch, meets = one => y < one.y + one.height && one.y < y + card.height;
+            if (exclusions.some(meets)) continue;
+            let seconds = 0;
+            for (const run of active) if (meets(run)) seconds = Math.max(seconds, clearIn(run, surface, card.velocity));
+            if (!best || seconds * 1000 < best.waitMs) best = { y, height: card.height, waitMs: seconds * 1000 };
+        }
+        return best;
+    }
+
     function applyLengthAwareVelocity(baseVelocity, measuredWidth, surfaceWidth, policy, maximumSpeed) {
         if (![baseVelocity, measuredWidth, surfaceWidth, maximumSpeed].every(Number.isFinite) || baseVelocity <= 0 || measuredWidth <= 0 || surfaceWidth <= 0 || maximumSpeed <= 0 || !policy) return null;
         const ratio = measuredWidth / surfaceWidth;
@@ -129,7 +204,7 @@
                 COLLISION_BLOCKED: high.collisionBlockedCount, NO_SAFE_LANE: high.noSafeLaneCount, OTHER: 0 }) });
     }
 
-    const api = Object.freeze({ BASELINE, CURRENT, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
+    const api = Object.freeze({ BASELINE, CURRENT, SUPER_CHAT_MAXIMUM_WIDTH_PX, superChatMaximumSpeed, SMALL_SURFACE_METRICS, nextSurfaceSize, LONG_CARD_ROOM, LONG_CARD_OWN_ROOM, PASS_KEPT_ROWS_MS, STREAM_ROOM, PAID_TURN_ROOM, clearIn, soonestRoom, applyLengthAwareVelocity, rankLanePlacements, rankDensityRescuePlacements, buildSyntheticTuningMatrix });
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.LiveFlowPhase5Tuning = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { open, message } = require('./fixtures/watch-page.js');
+const { open, message } = require('./fixtures/avoid-page.js');
 
 const list = (target, added = [], removed = []) => ({ type: 'childList', target, addedNodes: added, removedNodes: removed });
 const attribute = target => ({ type: 'attributes', target, attributeName: 'style' });

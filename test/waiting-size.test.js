@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { cardPage, superChat } = require('./fixtures/card-page.js');
-const { open, message } = require('./fixtures/watch-page.js');
+const { open, message } = require('./fixtures/avoid-page.js');
 const foundations = require('../src/scheduler-foundations.js');
 
 const text = (value = '応援してます', more = {}) => ({ id: value, messageType: 'text', message: value, authorRole: 'guest', authorName: 'fixture', messageRuns: [{ type: 'text', text: value }], ...more });
@@ -35,7 +35,7 @@ test('everything that its size comes from has it measured again, and the answer 
         'the size of the player': w => w.size({ width: 1000, height: 600 }),
         'a turn of the device': w => w.size({ width: 720, height: 1280 }),
         'the scale around the player': w => w.size({ scale: 1.25 }),
-        'a smaller picture': w => w.size({ width: 684, height: 385 }),
+        'the smaller letters of a small picture': w => w.size({ width: 684, height: 385 }),
         'the settings': w => { w.state.runtimeSettings = Object.freeze({ ...w.state.runtimeSettings, fontSizeMode: 'manual', fontScalePercent: 150 }); },
         'the names': w => { w.state.runtimeSettings = Object.freeze({ ...w.state.runtimeSettings, showUsernames: false }); },
         'the zoom': w => { w.window.devicePixelRatio = 1.5; },

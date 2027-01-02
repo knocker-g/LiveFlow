@@ -187,6 +187,36 @@ test('a connection the browser closed while it kept the page is lost for the pag
     assert.equal(await v.ledger.claim({ key: v.read(1) }), 'UNKNOWN_DENY');
 });
 
+test('a connection that ended while the page was frozen is found out without a read, and lost like any other', async () => {
+    const w = world(), v = await visit(w, 1, 1), heard = [];
+    v.channel.onWake(kind => heard.push(kind));
+    const open = v.ledger.claim({ key: v.read(1) });
+    // The browser does not tell the page. Only what the page posts next fails.
+    v.pair.closed = true;
+    assert.equal(v.channel.closed, false);
+    v.channel.endedWhileFrozen(); v.channel.endedWhileFrozen();
+    assert.deepEqual(heard, ['DISCONNECTED'], 'said once');
+    assert.equal(v.channel.closed, true);
+    assert.equal(await open, 'UNKNOWN_DENY');
+});
+
+test('on a connection that is there, looking for its end changes nothing: no answer, no script, no read, no record', async () => {
+    const w = world(), v = await visit(w, 1, 1), heard = [], before = structuredClone([...w.db.rows()]), { scripts } = w, back = v.pair.toPage.length, there = v.pair.toWorker.length;
+    v.channel.onWake(kind => heard.push(kind));
+    for (let i = 0; i < 20; i++) v.channel.endedWhileFrozen();
+    await settled(w);
+    assert.deepEqual(heard, []);
+    assert.equal(v.channel.closed, false);
+    assert.equal(v.pair.closed, false);
+    assert.equal(v.pair.toPage.length, back);
+    assert.deepEqual(v.pair.toWorker.slice(there), Array(20).fill({ kind: 'D_DATA_CANCEL', operationId: '0'.repeat(32) }));
+    assert.equal(w.scripts, scripts);
+    assert.equal(w.ports.length, 1);
+    assert.deepEqual([...w.db.rows()], before);
+    // And the reads go on as if nothing had been said.
+    assert.equal(await v.ledger.claim({ key: v.read(1) }), 'COMMITTED');
+});
+
 test('why a start was denied is told in one listed word before the answer, and changes nothing about the answer', async () => {
     const error = code => () => ({ status: 'ERROR', code });
     for (const [answer, word] of [[error('IS_MODE_MISSING'), 'IS_MODE_MISSING'], [error('ACCESSOR_FORBIDDEN'), 'ACCESSOR_FORBIDDEN'], [error('https://www.youtube.com/watch?v=x'), 'RESULT_INVALID'],

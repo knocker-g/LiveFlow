@@ -47,7 +47,7 @@ function fixture({ observed = true, observer: receivers, animationMode, onCommit
             if (animateFailure) throw Error('animate failed');
             let resolve, reject;
             const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-            const animation = { keyframes, options, resolve, reject, promise, reads: 0,
+            const animation = { keyframes, options, resolve, reject, promise, reads: 0, effect: this,
                 get finished() { this.reads++; if (animationMode === 'getter-throw') throw Error('finished failed');
                     if (animationMode === 'thenable') return { then: () => ({ catch() {} }) };
                     return promise; },
@@ -156,6 +156,22 @@ test('cancel returned without native settlement remains unresolved', async () =>
     assert.equal(f.renderer.observationStatus().unresolved, 1);
     f.animations[0].reject(Error('late')); await settle();
     assert.equal(f.events[1][2], 'REJECTED'); assert.equal(f.events[1][3], 'ISSUED_RETURNED');
+});
+
+test('a comment taken away in flight is let go by its animation; one that arrived is not touched', async () => {
+    // The browser keeps a cancelled animation whose end was asked for, and with it all that its effect points to.
+    for (const animationMode of [undefined, 'never']) {
+        const f = fixture({ animationMode }); f.render(); assert.notEqual(f.animations[0].effect, null);
+        f.renderer.cleanupOverlay(); assert.equal(f.animations[0].effect, null);
+        assert.equal(f.counts().cancelCalls, 1); await settle();
+    }
+    const done = fixture(); done.render(); done.animations[0].resolve(); await settle();
+    assert.notEqual(done.animations[0].effect, null); assert.equal(done.counts().cancelCalls, 0);
+    // An animation that does not let its effect go is still cancelled, and the clean-up goes on.
+    const held = fixture(); held.render();
+    Object.defineProperty(held.animations[0], 'effect', { set() { throw Error('kept'); } });
+    held.renderer.cleanupOverlay(); await settle();
+    assert.equal(held.state.activeDanmaku.size, 0); assert.equal(held.faults.length, 0);
 });
 
 test('full teardown cancels actual animation; old settlement cannot release new token', async () => {

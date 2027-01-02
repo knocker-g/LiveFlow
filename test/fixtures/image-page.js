@@ -80,7 +80,7 @@ function page(o={}){
    let node,compact=0;const slots=[];if(built){node=renderer().createDanmakuNode(again,w.settings,slots,plan);node.born=now;doc.root.appendChild(node)}else{
    node=new Node('div');const span=new Node('span');node.born=now;if(plan.avatar){const avatar=new Node('span');node.appendChild(avatar);slots.push({avatar})}node.appendChild(span);doc.root.appendChild(node);
    for(const run of overlay.getRenderableMessageRuns(again,w.settings)){const t=new Node('#text');t.data=run.type==='text'?run.text:run.alt;
-    if(run.type==='image'&&plan.framed(run)){const box=new Node('span'),small=plan.compact(run),hold=small?null:new Node('span');if(small){box.setAttribute('role','img');box.setAttribute('aria-label',t.data)}if(hold){hold.appendChild(t);box.appendChild(hold)}span.appendChild(box);slots.push({run,box,hold,compact:small});if(small)compact++}else{span.appendChild(t);if(run.type==='image')slots.push({run})}}}
+    if(run.type==='image'&&plan.framed(run)){const places=again.emojiPlaces===true,box=new Node('span'),hold=places?null:new Node('span'),small=places||plan.compact(run);if(small){if(hold)hold.style.visibility='hidden';box.setAttribute('role','img');box.setAttribute('aria-label',t.data)}if(hold){hold.appendChild(t);box.appendChild(hold)}span.appendChild(box);slots.push({run,box,hold,compact:small,places});if(small)compact++}else{span.appendChild(t);if(run.type==='image')slots.push({run})}}}
    const x={node,compact,avatar:plan.avatar,text:node.text,scope:w.scope,record:{},association:{pendingOwner:{}},image:null,live:current};
    images.offer(node,again,slots,plan);
    // As the renderer reads a comment: in the lengths of the player, whatever it is scaled to at that moment.

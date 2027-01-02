@@ -34,6 +34,7 @@
         showUsernames: true,
         roleColorsEnabled: true,
         specialPresentationMode: true,
+        showPinnedComments: true,
         fontSizeMode: true,
         fontScalePercent: true,
         opacityPercent: true,

@@ -18,7 +18,7 @@ The fixtures are synthetic examples of this schema, not new real-service capture
 - Exact `icon.iconType === 'MODERATOR'` -> moderator.
 - An author badge without an icon and with a valid HTTP(S) `customThumbnail.thumbnails` image -> member. The custom-thumbnail field is the discriminator; the URL is validated for structural safety, not interpreted to infer identity.
 - Tooltip-only, malformed, missing, and unrecognized evidence -> guest. An unknown icon does not become Member merely because it also has a custom thumbnail.
-- Repeated evidence for the same role is idempotent. Multiple distinct recognized roles across badges -> guest because the existing single-role field has no approved precedence contract. No visual/retention precedence is guessed.
+- Repeated evidence for the same role is idempotent. The badge of a member beside the one of the owner or of a moderator -> owner or moderator: this precedence was approved, for the order, the color and the retention of what is shown. Every other combination, such as owner and moderator, -> guest. The role is never used for a request, an authorization or a permission.
 - Unrelated VERIFIED badges alone do not elevate; they do not erase an independently recognized role.
 
 This is a bounded supported-schema contract, not a claim that every future YouTube schema variant can be recognized. Unrecognized variants keep the body and fail unprivileged.
@@ -37,4 +37,4 @@ Retention and styling consume normalized `authorRole`; they must not reinterpret
 
 ## Validation
 
-Before the Production change, the new role tests had five expected failures and one fallback PASS: all three positive role fixtures still returned guest. After the Adapter change, the six new tests pass, including three roles across NORMAL/SPECIAL, false-elevation negative fixtures, conflicting roles, duplicate evidence, Live/Replay order and offsets, and Member milestone body retention. Existing tooltip-only milestone and ordinary-comment fixtures remain guest.
+Before the Production change, the new role tests had five expected failures and one fallback PASS: all three positive role fixtures still returned guest. After the Adapter change, the six new tests pass, including three roles across NORMAL/SPECIAL, false-elevation negative fixtures, conflicting roles (later limited to the ones without a precedence), duplicate evidence, Live/Replay order and offsets, and Member milestone body retention. Existing tooltip-only milestone and ordinary-comment fixtures remain guest.

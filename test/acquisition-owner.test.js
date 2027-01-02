@@ -13,12 +13,14 @@ async function acquire(w, tab, n, reply, page) {
     Object.assign(v, { requests: [], batches: [], ticket: A.mint(candidate) });
     const connected = () => !channel.closed;
     const accounting = createAccounting({ store: v.ledger, now: () => w.now, responsePolicy, requestPolicy: READ_REQUEST_POLICY });
-    const transport = accounting.transport({ epoch: op(n), mode: 'live', captureOperation: () => ({ store: v.ledger, portCurrent: connected, current: connected,
+    const transport = accounting.transport({ epoch: op(n), mode: 'live', captureOperation: () => ({ store: v.store ?? v.ledger, portCurrent: connected, current: connected,
         eligible: () => connected() && A.observation(candidate, channel, true) === 'READY',
         send(url, init, enter) { enter?.(); v.requests.push({ url, ...init, body: JSON.parse(init.body), at: w.now }); return reply(v.requests.length); } }) });
     v.config = { sourceObservation: () => A.observation(candidate, channel), document, route: channel.route, readFacts: () => A.ownerFacts(candidate, () => 0), readPendingCount: () => 0,
         clock: realm.performance, timers: realm, entropy: bytes => crypto.getRandomValues(bytes), AbortController, transport, core, control,
         provenance: { connect(port) { v.port = port; }, onParserAudit() {} }, onBatch: messages => v.batches.push(messages.map(m => m.message)) };
+    Object.assign(v, { accounting, told: [] });
+    v.config.onPins = one => v.told.push(one.late);
     v.owner = createSuccessorOwner(v.config, v.ticket);
     A.bindOwner(candidate, v.port.readLifetime().owner);
     v.admit = async () => {
@@ -257,6 +259,35 @@ test('no read starts during an ad, and reading goes on after it', async () => {
     v.page.state.ad = false; v.owner.synchronize();
     await v.run(0);
     assert.equal(v.requests.length, 2);
+});
+
+for (const [name, rest, late] of [['a short rest', 1500, false], ['a long rest', 9000, true]])
+    test(`a read that ${name} holds back between its turn and its sending is ${late ? '' : 'not '}told as late`, async () => {
+        const { w, v } = await running(), { told } = v, { state } = v.page;
+        await v.run(0); await v.run(1000);
+        assert.deepEqual(told, [false, false]);
+        // The video stops while the Worker answers the claim.
+        v.store = { ...v.ledger, async claim(ask) { const answer = await v.ledger.claim(ask); state.paused = true; v.owner.synchronize(); return answer; } };
+        await w.go(1000); await turn();
+        assert.equal(v.requests.length, 2, 'nothing goes out while it stands');
+        await w.go(rest);
+        assert.equal(v.requests.length, 2);
+        state.paused = false; v.owner.synchronize(); v.accounting.wake(); await v.run(0);
+        assert.equal(v.requests.length, 3, 'the same read goes out once');
+        assert.deepEqual(told, [false, false, late]);
+    });
+
+test('an owner that waited for a new connection and is given up tells that the connection was lost, so that the page goes on', async () => {
+    for (const state of ['ad', 'hidden']) {
+        const { w, v } = await running();
+        await v.run(0);
+        v.page.state[state] = true; v.owner.synchronize();
+        v.pair.lose();
+        assert.ok(v.port.fenceClosedReplayTransport(v.channel), 'it waits');
+        // The cleanup comes first, and ends the owner.
+        v.port.abandonLiveFence({ begin() { v.owner.cancel(); } });
+        await stopped(w, v, 'CURRENTNESS_INVALID');
+    }
 });
 
 test('a cancelled owner stays cancelled', async () => {

@@ -70,7 +70,7 @@ function createProductionBridge({ realm, successor, session }) {
             ownerPort.localReadActivities.completeCallback(record.token);
         }
     }
-    const originalItems = new WeakMap(), attemptBindings = new WeakMap();
+    const originalItems = new WeakMap(), attemptBindings = new WeakMap(), keptPayloads = new WeakSet();
     const noQueue = Object.freeze([]);
     const fault = () => { evidenceActive = false; registry?.disable(); };
     function requestDrain() {
@@ -105,6 +105,8 @@ function createProductionBridge({ realm, successor, session }) {
                 owner?.isProductPresentationCurrent(lease) === true &&
                 view.resolveProductLease(lease) === association && view.presentationWorkAllowed(lease));
         },
+        // A comment from the memory of the page. It has no origin in an answer that is read now, and never gets one.
+        markKept(payload) { keptPayloads.add(payload); },
         withProductReceiver: (lease, operation) => view?.withProductReceiver(lease, operation),
         withPresentationCleanup: (lease, operation) => view?.withPresentationCleanup(lease, operation) ||
             Object.freeze({ status: 'NOT_APPLIED_UNKNOWN' }),
@@ -137,7 +139,7 @@ function createProductionBridge({ realm, successor, session }) {
     }
     function connectOwner(portValue) {
         ownerPort = portValue;
-        registry = createRuntimeSourceRegistry({ owner: portValue.readLifetime().owner,
+        registry = createRuntimeSourceRegistry({ owner: portValue.readLifetime().owner, kept: payload => keptPayloads.has(payload),
             onProof(kind, value) {
                 if (kind === 'item') {
                     const event = registry.itemSource.recognize(value)?.event;
@@ -208,6 +210,7 @@ function createProductionBridge({ realm, successor, session }) {
                 } },
                 provenance: { connect: connectOwner, onParserAudit: (_event,value) => proof('audit',value),
                     onTemporalTransition: (_event,value) => proof('transition',value), onDisposition: (_event,value) => proof('temporal',value) },
+                onPins(told) { if (!retired) hooks.onPins?.(told); },
                 onBatch(messages, scope, handle, lease) {
                     productLease = lease;
                     retirementCoordinator?.bindLease(lease);
@@ -306,13 +309,14 @@ function createProductionBridge({ realm, successor, session }) {
         return retirementCoordinator.endFencedPresentation(token, () => !drainQueued && !readCallbacks.size &&
             registry.pendingRuntime.fencedCallbacksQuiescent()) ? token : null;
     }
-    function mediaChanged(liveHold) {
+    // A play and the end of a seek are not asked about, so the next pause or seek looks like the last one: `held` is for these two, each of which counts.
+    function mediaChanged(held) {
         synchronize();
         const sample = nativeAdapter?.readFacts();
         const value = sampleMedia(sample);
         if (!value) return false;
         const changed = lastMedia && value.some((field,i) => field !== lastMedia[i]); lastMedia = value;
-        return Boolean(changed || (liveHold && sample.facts.mode.value === 'live' &&
+        return Boolean(changed || (held && ['live', 'replay'].includes(sample.facts.mode.value) &&
             (sample.facts.seeking.value === true || sample.facts.paused.value === true)));
     }
     function geometryChanged() {
@@ -336,6 +340,8 @@ function createProductionBridge({ realm, successor, session }) {
     }
     function prepareLaunch(entry, geometry) {
         if (!privateEntry.isProductCurrent(entry.productLease)) return null;
+        if (keptPayloads.has(entry)) return hooks.renderer.prepareDanmaku(entry.message, entry.generation, entry.video, geometry,
+            entry.settingsSnapshot, hooks.renderer.keptLease, entry.productLease);
         const event = request, original = event && attemptBindings.get(event.attempt);
         let evidenceLease = null;
         try {

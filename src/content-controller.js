@@ -258,6 +258,8 @@ function startLiveFlow({api,realm,startContent,createManagementUI,createBridge})
   kept=false;
   for(const lost of new Set([current?.readChannel,channel]))lost?.closedWhileKept();
  };
+ // Said before the page goes on, so that a connection that ended while it was frozen is lost like any other, and not found out by a read.
+ listen(document,'resume',()=>{back();for(const lost of new Set([current?.readChannel,channel]))lost?.endedWhileFrozen();sourceWake('resume');});
  listen(realm,'online',sourceWakeOnline);
  listen(realm,'visibilitychange',()=>{if(!document.hidden)back();sourceWake('visibilitychange');});
  listen(realm,'pageshow',event=>{if(event?.persisted!==true)return;back();sourceWake('pageshow');});

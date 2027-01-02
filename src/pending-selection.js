@@ -4,6 +4,30 @@
         : global.LiveFlowSchedulerFoundations;
 
     const SEMANTIC_CLASSES = Object.freeze({ SPECIAL: 'SPECIAL', NORMAL: 'NORMAL' });
+    // The streamer and the moderators, equal to each other. For what waits and what starts only, never for a right to ask or read anything.
+    const isStreamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
+    // The known colors of a Super Chat, body and header, from the first to go to the last. Only these exact pairs count, and no amount is derived from them.
+    const PAID_COLORS = Object.freeze([
+        [0xFFE62117, 0xFFD00000], // red
+        [0xFFE91E63, 0xFFC2185B], // pink
+        [0xFFF57C00, 0xFFE65100], // orange
+        [0xFFFFCA28, 0xFFFFB300], // yellow
+        [0xFF1DE9B6, 0xFF00BFA5], // green
+        [0xFF00E5FF, 0xFF00B8D4], // light blue
+        [0xFF1E88E5, 0xFF1565C0] // blue
+    ]);
+    const paidColorPlace = item => {
+        const colors = item?.rendererType === 'liveChatPaidMessageRenderer' ? item.payload?.message?.colors : null;
+        return PAID_COLORS.findIndex(([body, header]) => colors?.bodyBackgroundColor === body && colors?.headerBackgroundColor === header);
+    };
+    // One look at the queue asks for at most so many comments.
+    const MOST_LOOKED_AT = 10;
+    // The stream side is looked at first: its oldest ones, and one more place that goes around the rest, so that long ones that find no
+    // place do not hide the others. After so many launches of it in a row, another comment goes if one can.
+    const STREAM_SIDE = Object.freeze({ oldest: 2, inARow: 3 });
+    // Then so many paid ones: the first by color and the oldest, one after the other in turn, and one more place that goes around the rest.
+    // After so many launches of them in a row the usual scan alone decides, if anything else waits.
+    const PAID_SIDE = Object.freeze({ seats: 3, inARow: 3 });
     const privateQueues = new WeakMap();
 
     function clonePendingOwner(value) {
@@ -44,9 +68,17 @@
 
     function createSpecialPreferencePolicy() {
         return Object.freeze({
-            select(candidates) {
+            // While `roleTurn` is true, the second candidate may pass the first one, and only that one, if its author alone is on the stream side.
+            // While `colorTurn` is true, the same holds for the first two paid ones, if both have known colors and those of the second go first.
+            select(candidates, roleTurn = false, colorTurn = false) {
                 if (!Array.isArray(candidates) || candidates.length === 0) return null;
-                return candidates.find((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL) || candidates[0];
+                const [paid, nextPaid] = candidates.filter((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL);
+                if (paid) {
+                    const place = colorTurn === true && nextPaid ? paidColorPlace(nextPaid.item) : -1;
+                    return place >= 0 && place < paidColorPlace(paid.item) ? nextPaid : paid;
+                }
+                const [first, second] = candidates;
+                return roleTurn === true && second && !isStreamSide(first.item) && isStreamSide(second.item) ? second : first;
             }
         });
     }
@@ -66,6 +98,13 @@
         let successfulLaunchSequence = 0;
         let scanRotationCursor = 0;
         let selectionNonce = 0;
+        // Confirmed launches of the stream side since the last one of another author.
+        let streamRun = 0;
+        // Confirmed paid launches since the last ordinary one. Those of the stream side do not count.
+        let paidRun = 0;
+        // After a paid comment went ahead for its color, the next paid launch takes the usual order.
+        let colorTurn = true;
+        let colorAheadNonce = null;
 
         function enqueue(item) {
             if (itemObserver) itemObserver.assertMutable();
@@ -89,8 +128,11 @@
             if (itemObserver) itemObserver.assertMutable();
             if (!Number.isInteger(maxPendingCount) || maxPendingCount < 0) return Object.freeze([]);
             const dropped = [];
+            // Nothing is chosen when all of them go.
+            const goesFirst = maxPendingCount === 0 ? [] : [item => item.semanticClass === SEMANTIC_CLASSES.NORMAL && !isStreamSide(item), item => !isStreamSide(item)];
             while (items.length > maxPendingCount) {
-                dropped.push(items.shift());
+                const index = goesFirst.reduce((found, goes) => found < 0 ? items.findIndex(goes) : found, -1);
+                dropped.push(items.splice(Math.max(0, index), 1)[0]);
                 if (itemObserver) itemObserver.deliverItem(dropped[dropped.length - 1], 'ITEM_REMOVED', 'HARD_COUNT');
             }
             return Object.freeze(dropped);
@@ -101,10 +143,8 @@
             if (!Number.isInteger(maxDrops) || maxDrops <= 0) return Object.freeze([]);
             const dropped = [];
             while (dropped.length < maxDrops) {
-                // Retention is separate from launch selection: ordinary NORMAL is relieved first.
-                let index = items.findIndex((item) => item.semanticClass === SEMANTIC_CLASSES.NORMAL &&
-                    !['owner', 'moderator'].includes(item.payload?.message?.authorRole));
-                if (index < 0) index = items.findIndex((item) => item.semanticClass === SEMANTIC_CLASSES.NORMAL);
+                // Neither a paid comment nor the stream side is given up for a full picture. Their age still ends them.
+                const index = items.findIndex((item) => item.semanticClass === SEMANTIC_CLASSES.NORMAL && !isStreamSide(item));
                 if (index < 0) break;
                 dropped.push(items.splice(index, 1)[0]);
                 if (itemObserver) itemObserver.deliverItem(dropped[dropped.length - 1], 'ITEM_REMOVED', 'SATURATION');
@@ -120,36 +160,38 @@
                 !Number.isFinite(cohortMaximumSpan) || cohortMaximumSpan < 0 ||
                 typeof isSafe !== 'function' || !policy || typeof policy.select !== 'function' || due.length === 0) return null;
 
-            const traversed = foundations.rotatingModularStride(due.length, Math.min(scanDepth, 5), successfulLaunchSequence + scanRotationCursor);
-            const cohortIndexes = new Set(foundations.temporalCohort(due, {
-                maximumItems: cohortMaximumItems,
-                maximumSpan: cohortMaximumSpan
-            }).map(({ index }) => index));
-            const safeCandidates = [];
             const structurallyDiscarded = [];
-            const inspected = new Set();
-            function examine(index) {
-                inspected.add(index);
-                const item = due[index];
+            let looked = 0;
+            const startable = item => {
+                looked += 1;
                 const verdict = isSafe(item);
-                if (verdict === true) safeCandidates.push(Object.freeze({ index, item, inTemporalCohort: cohortIndexes.has(index) }));
-                else if (verdict?.discard === true) structurallyDiscarded.push({ item,
+                if (verdict?.discard === true) structurallyDiscarded.push({ item,
                     reason: verdict.reason === 'UNREPRESENTABLE_SPECIAL' ? verdict.reason : 'UNKNOWN' });
+                return verdict === true;
+            };
+            const stream = due.filter(isStreamSide), others = stream.length ? due.filter(item => !isStreamSide(item)) : due;
+            const streamTurn = stream.length > 0 && (others.length === 0 || streamRun < STREAM_SIDE.inARow);
+            const seats = stream.slice(0, STREAM_SIDE.oldest);
+            if (streamTurn && stream.length > seats.length) {
+                seats.push(stream[seats.length + (successfulLaunchSequence + scanRotationCursor) % (stream.length - seats.length)]);
             }
-            for (const index of traversed) examine(index);
-            if (!safeCandidates.some(({ item, inTemporalCohort }) =>
-                inTemporalCohort && item.semanticClass === SEMANTIC_CLASSES.SPECIAL)) {
-                let supplementaryCount = 0;
-                // Complete only the existing cohort's SPECIAL candidates, in enqueue order.
-                // Queue removals remain deferred until both passes have finished.
-                for (const index of cohortIndexes) {
-                    if (supplementaryCount >= 5 || inspected.size >= 10) break;
-                    if (inspected.has(index) || due[index].semanticClass !== SEMANTIC_CLASSES.SPECIAL) continue;
-                    supplementaryCount += 1;
-                    examine(index);
-                    if (safeCandidates.some((candidate) => candidate.index === index)) break;
-                }
+            let item = streamTurn ? seats.find(startable) : undefined, colorAhead = false, refused = false;
+            // None is looked at twice: who found no place here is not offered to the usual scan.
+            const paidSeats = item ? [] : seatsOfPaid(others);
+            if (paidSeats.length) {
+                item = paidSeats.find(startable);
+                colorAhead = item !== undefined && item !== firstPaid(others) && item === firstByColor(others);
             }
+            const unseen = paidSeats.length ? others.filter(one => !paidSeats.includes(one)) : others;
+            if (!item && unseen.length) {
+                const found = selectAmong(unseen, { scanDepth: streamTurn ? Math.max(1, scanDepth - seats.length) : scanDepth, most: MOST_LOOKED_AT - seats.length - paidSeats.length,
+                    cohortMaximumItems, cohortMaximumSpan, startable, policy });
+                if (found) ({ item, colorAhead } = found); else refused = true;
+            }
+            // It was the turn of the others and none of them can start: the stream side does not wait for them.
+            if (!item && !streamTurn && !refused) item = seats.find(startable);
+            const index = due.indexOf(item);
+
             if (structurallyDiscarded.length > 0) {
                 const reasons = new Map();
                 for (const { item, reason } of structurallyDiscarded) {
@@ -164,20 +206,72 @@
                     try { onDiscard(Object.freeze({ reason, count, pendingCount: items.length })); } catch {}
                 }
             }
-            if (safeCandidates.length === 0) {
+            if (refused) return null;
+            if (!item) {
                 scanRotationCursor += 1;
                 return null;
             }
-            const cohortSafe = safeCandidates.filter((candidate) => candidate.inTemporalCohort);
-            const selected = cohortSafe.length ? policy.select(cohortSafe) : createFifoPolicy().select(safeCandidates);
-            if (!selected || !safeCandidates.includes(selected)) return null;
             selectionNonce += 1;
+            if (colorAhead) colorAheadNonce = selectionNonce;
             return Object.freeze({
-                token: Object.freeze({ nonce: selectionNonce, sequence: successfulLaunchSequence, item: selected.item }),
-                item: selected.item,
-                index: selected.index,
-                inspectedCount: inspected.size
+                token: Object.freeze({ nonce: selectionNonce, sequence: successfulLaunchSequence, item }),
+                item,
+                index,
+                inspectedCount: looked
             });
+        }
+
+        const isPaid = one => one.semanticClass === SEMANTIC_CLASSES.SPECIAL;
+        const firstPaid = list => list.find(isPaid);
+        // The oldest paid one gives way only to a known color that goes first, and only if its own color is known too.
+        function firstByColor(list) {
+            const first = firstPaid(list);
+            if (paidColorPlace(first) < 0) return first;
+            return list.filter(one => paidColorPlace(one) >= 0).reduce((best, one) => paidColorPlace(one) < paidColorPlace(best) ? one : best, first);
+        }
+        function seatsOfPaid(list) {
+            const paid = list.filter(isPaid);
+            if (!paid.length || (paidRun >= PAID_SIDE.inARow && paid.length < list.length)) return [];
+            const best = firstByColor(paid), chosen = [...new Set(colorTurn ? [best, paid[0]] : [paid[0], best])];
+            const rest = paid.filter(one => !chosen.includes(one));
+            if (rest.length && chosen.length < PAID_SIDE.seats) chosen.push(rest[(successfulLaunchSequence + scanRotationCursor) % rest.length]);
+            return chosen;
+        }
+
+        // The usual scan. An answer without an item when none can start, and null when the policy names one that was not offered.
+        function selectAmong(due, { scanDepth, most, cohortMaximumItems, cohortMaximumSpan, startable, policy }) {
+            const traversed = foundations.rotatingModularStride(due.length, Math.min(scanDepth, 5), successfulLaunchSequence + scanRotationCursor);
+            const cohortIndexes = new Set(foundations.temporalCohort(due, {
+                maximumItems: cohortMaximumItems,
+                maximumSpan: cohortMaximumSpan
+            }).map(({ index }) => index));
+            const safeCandidates = [];
+            const inspected = new Set();
+            function examine(index) {
+                inspected.add(index);
+                if (startable(due[index])) safeCandidates.push(Object.freeze({ index, item: due[index], inTemporalCohort: cohortIndexes.has(index) }));
+            }
+            for (const index of traversed) examine(index);
+            if (!safeCandidates.some(({ item, inTemporalCohort }) =>
+                inTemporalCohort && item.semanticClass === SEMANTIC_CLASSES.SPECIAL)) {
+                let supplementaryCount = 0;
+                // Complete only the existing cohort's SPECIAL candidates, in enqueue order.
+                // Queue removals remain deferred until both passes have finished.
+                for (const index of cohortIndexes) {
+                    if (supplementaryCount >= 5 || inspected.size >= most) break;
+                    if (inspected.has(index) || due[index].semanticClass !== SEMANTIC_CLASSES.SPECIAL) continue;
+                    supplementaryCount += 1;
+                    examine(index);
+                    if (safeCandidates.some((candidate) => candidate.index === index)) break;
+                }
+            }
+            if (safeCandidates.length === 0) return { item: undefined, colorAhead: false };
+            const cohortSafe = safeCandidates.filter((candidate) => candidate.inTemporalCohort);
+            // No streamer or moderator is among them, so there is no turn of the authors here.
+            const selected = cohortSafe.length ? policy.select(cohortSafe, false, colorTurn) : createFifoPolicy().select(safeCandidates);
+            if (!selected || !safeCandidates.includes(selected)) return null;
+            const paid = cohortSafe.find((candidate) => candidate.item.semanticClass === SEMANTIC_CLASSES.SPECIAL);
+            return { item: selected.item, colorAhead: colorTurn && Boolean(paid) && selected !== paid && selected.item.semanticClass === SEMANTIC_CLASSES.SPECIAL };
         }
 
         function confirmSuccessfulLaunch(token) {
@@ -188,6 +282,10 @@
             const removed = items.splice(index, 1);
             successfulLaunchSequence += 1;
             scanRotationCursor = 0;
+            streamRun = isStreamSide(removed[0]) ? streamRun + 1 : 0;
+            if (!isStreamSide(removed[0])) paidRun = isPaid(removed[0]) ? paidRun + 1 : 0;
+            // Only a confirmed launch of a paid comment changes the turn of the colors. An ordinary one in between does not.
+            if (removed[0].semanticClass === SEMANTIC_CLASSES.SPECIAL) colorTurn = token.nonce !== colorAheadNonce;
             if (itemObserver) itemObserver.deliverItem(removed[0], 'ITEM_REMOVED', 'CONFIRMED_LAUNCH', token);
             return true;
         }
@@ -211,8 +309,24 @@
                 removed: Object.freeze(removed) });
         }
 
+        // Comments that the stream took back while they waited. The order of the others and the turns of the launches stay as they were.
+        function retract(test) {
+            if (itemObserver) itemObserver.assertMutable();
+            const removed = items.filter(item => test(item.payload?.message) === true);
+            if (removed.length) {
+                const gone = new Set(removed);
+                let kept = 0;
+                for (const item of items) if (!gone.has(item)) items[kept++] = item;
+                items.length = kept;
+                selectionNonce += 1;
+            }
+            if (itemObserver) for (const item of removed) itemObserver.deliverItem(item, 'ITEM_REMOVED', 'RETRACTED');
+            return Object.freeze(removed);
+        }
+
         return Object.freeze({
             enqueue,
+            retract,
             pruneStale,
             enforceHardCount,
             relieveSaturation,
@@ -229,6 +343,7 @@
         clonePendingOwner,
         samePendingOwner,
         classifySemanticClass,
+        paidColorPlace,
         createPendingItem,
         createSpecialPreferencePolicy,
         createFifoPolicy,

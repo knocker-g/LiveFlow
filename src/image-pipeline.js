@@ -2,6 +2,7 @@
 
 const { classifyImageUrl } = require('./image-url-gate.js');
 const { getImageCandidate } = require('./image-candidate.js');
+const { createMissingSign } = require('./missing-image.js');
 const { createImageHelper, limits } = require('./image-helper.js');
 const { createImagePermits } = require('./image-permit.js');
 const { STORAGE_KEY, normalizeSettings } = require('./settings-core.js');
@@ -34,6 +35,8 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     const offers = new WeakMap();
     // How a message is laid out is chosen while it is measured, and drawing repeats that choice.
     const plans = new WeakMap();
+    // Comments that are shown from the memory of the page: only pictures that are here already, and nothing is asked for.
+    const still = new WeakSet();
     // Images that failed: how often, why, and from when one may be asked for again. A file that is refused for what it is stays refused;
     // a network fault is tried three times at most. An image that came and left the store may be asked for again like a new one.
     const failed = new Map();
@@ -55,6 +58,20 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     let head = null, headTimer = null;
     let scope = null, place = null, waiting = 0;
     let pumpTimer = null, listening = false;
+    // What the viewer may ask for in the popup: how many requests of this page began and how they ended, the bytes that came, and the last
+    // failure. Numbers and fixed words only. Nothing is decided by them, nothing is stored or sent, and they end with the page.
+    const told = { started: 0, ready: 0, stopped: 0, bytes: 0, unsized: 0, faults: { TIMEOUT: 0, NETWORK: 0, BUSY: 0, REFUSED: 0, ANSWER: 0, FORMAT: 0, OTHER: 0 }, last: '', at: 0 };
+    function note(image, code, busy, weak) {
+        if (image.sentAt === undefined) return;
+        if (Number.isSafeInteger(image.bytes)) told.bytes += image.bytes; else told.unsized++;
+        if (code === 'READY') { told.ready++; return; }
+        // Ended by this page: another video, an ad, a comment that is gone.
+        if (code === 'STALE' || code === 'LIMIT') { told.stopped++; return; }
+        told.last = busy ? 'BUSY' : code === 'DEADLINE' ? 'TIMEOUT' : code === 'FETCH_FAILED' ? 'NETWORK' : weak ? 'REFUSED' :
+            /^(RESPONSE|BODY|EMPTY|NO_STREAM)/.test(code) ? 'ANSWER' : code === 'FORMAT' || code === 'DECODE' ? 'FORMAT' : 'OTHER';
+        told.at = now();
+        told.faults[told.last]++;
+    }
 
     const now = () => Math.floor(realm.performance.now());
     const later = (callback, delay) => realm.setTimeout(callback, delay);
@@ -96,14 +113,21 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         if (word) status(word);
     }
     const onHidden = () => { if (document.hidden === true) rest(); };
-    // The popup of this extension may ask one thing: whether images are held back by failures that go on. One fixed word is the answer.
+    // The popup of this extension may ask whether images are held back by failures that go on, one fixed word is the answer, and, while the
+    // viewer has the details open, for the numbers of this page.
     // Chrome does not tell a page the address of a sender that is not a tab, only its extension and origin. An address that is told must be the popup.
     const POPUP = 'popup/popup.html';
     const fromPopup = sender => !!sender && sender.id === api.runtime.id && !sender.tab &&
         (sender.url === undefined ? sender.origin + '/' + POPUP : sender.url) === api.runtime.getURL(POPUP);
     function onAsk(message, sender, answer) {
-        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || message.kind !== 'liveflow-image-state-v1' || !fromPopup(sender)) return;
-        answer({ state: live() && permits.failing() ? 'FAILING' : 'OK' });
+        if (!message || typeof message !== 'object' || Reflect.ownKeys(message).join() !== 'kind' || !['liveflow-image-state-v1', 'liveflow-image-detail-v1'].includes(message.kind) ||
+            !fromPopup(sender)) return;
+        const state = live() && permits.failing() ? 'FAILING' : 'OK';
+        if (message.kind === 'liveflow-image-state-v1') { answer({ state }); return; }
+        const { code, wait } = permits.wait(EMOJI), { granted, unused } = permits.counts(), kept = { AVATAR: 0, CUSTOM_EMOJI: 0 };
+        for (const image of store.values()) if (image.state === 'READY') kept[image.kind]++;
+        answer({ state: state === 'OK' && code ? code : state, wait, icons: iconsKnown ? icons ? 'ON' : 'OFF' : 'UNKNOWN', stamps: kept[EMOJI], photos: kept[AVATAR], granted, unused,
+            started: told.started, ready: told.ready, stopped: told.stopped, bytes: told.bytes, unsized: told.unsized, faults: { ...told.faults }, last: told.last, ago: told.last ? now() - told.at : 0 });
     }
     arm();
     read();
@@ -178,6 +202,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
                 image.lease = permits.take(kind);
                 if (image.lease === null) return false;
                 image.sentAt = now();
+                told.started++;
                 return true;
             },
             observe(image, step, value) {
@@ -200,7 +225,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         return !found.code && crowded(kind) ? { code: 'RETENTION', wait: 0 } : found;
     }
     // Why an image can not be asked for now, also not within the short wait, or an empty string. It changes nothing.
-    function refusal(kind, key) {
+    function refusal(kind, key, places = false) {
         const fault = failed.get(key);
         if (fault && (fault.n >= bounds.tries || now() < fault.until)) return 'REPEAT';
         const shared = permits.wait(kind);
@@ -209,7 +234,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         if (code === 'CLOCK') return 'OTHER';
         if (code === 'BUDGET' || code === 'RATE' && wait > patience(kind)) return code;
         if (code === 'RETENTION' && !oldest(kind)) return code;
-        return queue.length >= bounds.queue ? 'WAITING' : '';
+        return queue.length >= bounds.queue && (places || !queue.some(extra)) ? 'WAITING' : '';
     }
     // The end of a request: what the Worker learns, and whether this image may be asked for again.
     function finished(image, code) {
@@ -217,6 +242,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         const busy = code === 'RESPONSE_STATUS' && (status === 429 || status === 503);
         const weak = code === 'FETCH_FAILED' || code === 'DEADLINE' || code === 'RESPONSE_STATUS' && (status === 403 || status >= 500);
         if (image.lease !== undefined && image.lease !== null) permits.done(image.lease, busy ? 'REFUSED' : weak ? 'FAILED' : came && image.bytes ? 'OK' : 'GONE', image.bytes ?? 0);
+        note(image, code, busy, weak);
         if (code === 'READY') { failed.delete(image.key); return; }
         // Ended from here, or never sent: that says nothing about the image.
         if (image.sentAt === undefined || code === 'STALE' || code === 'LIMIT') return;
@@ -272,20 +298,20 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     }
     // Images for the comments at the head of Pending, at most `ahead`. Only an order seen now is used, nothing about later.
     function prefetch({ message, normalized, settings }, rank) {
-        if (!message || !normalized || !hasEmoji(normalized)) return;
+        if (!message || !normalized || !hasEmoji(normalized) || still.has(message)) return;
         const wants = [];
-        if (allowed(EMOJI, settings)) for (const run of normalized.messageRuns ?? []) if (run?.isCustomEmoji === true) wants.push([EMOJI, run]);
-        if (hasIcon(normalized) && allowed(AVATAR, settings)) wants.push([AVATAR, normalized]);
+        if (allowed(EMOJI, settings)) for (const run of normalized.messageRuns ?? []) if (run?.isCustomEmoji === true) wants.push([EMOJI, run, normalized.emojiPlaces === true]);
+        if (hasIcon(normalized) && allowed(AVATAR, settings)) wants.push([AVATAR, normalized, false]);
         let mine = ahead.get(message);
         const seen = new Set();
-        for (const [kind, source] of wants) {
+        for (const [kind, source, places] of wants) {
             const url = getImageCandidate(source, kind);
             if (url === null || !qualified(kind, url)) continue;
             const key = keyOf(kind, url), image = store.get(key), held = mine?.get(key);
             seen.add(key);
             if (held) { held.rank = rank; held.settings = settings; if (held.image?.state === 'QUEUED') held.until = now() + bounds.hold; continue; }
-            if ((image && image.state !== 'QUEUED') || waiting >= bounds.waiting || (!image && refusal(kind, key))) continue;
-            const slot = { kind, source, prefetch: true, message, settings, rank, key, image: null, until: 0 };
+            if ((image && image.state !== 'QUEUED') || (!image && refusal(kind, key, places)) || !room(places, image)) continue;
+            const slot = { kind, source, places, prefetch: true, message, settings, rank, key, image: null, until: 0 };
             if (!mine) ahead.set(message, mine = new Map());
             mine.set(key, slot);
             if (image) wait(image, slot);
@@ -297,23 +323,18 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
     // A place of letter size whose image failed for sure shows a small sign of a missing picture instead of a cut text. Nothing moves.
     // While the image may still come the place stays blank. An ad, the background, the end of the store, a retired owner or a comment
     // that is no longer current leave it blank too: nothing failed there. The box keeps its accessible name (the emoji text) in all cases.
+    // A comment that is only short enough because its emoji are places (`places`) has the sign for every reason: it may consist of nothing else.
     const quietReasons = new Set(['LOST', 'NOT_CURRENT', 'ENDED']);
     let quiet = 0;
     function mark(slot, reason = 'OTHER') {
         plain(slot);
         if (slot.kind !== EMOJI || slot.marked || leaving(slot)) return;
-        if (quiet || quietReasons.has(reason)) return;
+        if (!slot.places && (quiet || quietReasons.has(reason))) return;
         // A place of text width shows its text.
         if (!slot.compact || !slot.box) return;
         slot.marked = true;
         try {
-            // A frame with a slash: drawn by CSS in the colour of the text, no glyph, no font and no image.
-            const sign = document.createElement('span');
-            sign.setAttribute?.('aria-hidden', 'true');
-            sign.style.cssText = 'position:absolute;left:50%;top:50%;width:.72em;height:.6em;box-sizing:border-box;transform:translate(-50%,-50%);' +
-                'border:.09em solid currentColor;border-radius:.12em;opacity:.5;pointer-events:none;' +
-                'background:linear-gradient(to top right,transparent calc(50% - .05em),currentColor calc(50% - .05em),currentColor calc(50% + .05em),transparent calc(50% + .05em));';
-            slot.box.appendChild(sign);
+            slot.box.appendChild(createMissingSign(document));
         } catch { /* The place stays empty. */ }
     }
     // A comment that has ended is taken away in the same step: nothing is built for it any more.
@@ -326,18 +347,38 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         slot.box = box;
         slot.whole = null;
     }
+    function markPlaces(slots) { for (const slot of slots) plain(slot); for (const slot of slots) if (slot.places) mark({ ...slot, kind: EMOJI }); }
     // Emoji first, as before: those on screen, oldest first, then candidates. Icons: the next comments to start, so that they start with
     // their picture, then comments on screen, the last one to start first, then the other candidates, nearest the head of Pending first.
-    function pick() {
+    // Last come the emoji that only comments with places wait for: one such comment may want 100 of them. An emoji that any other comment
+    // waits for too keeps its turn. All waits end as before, so none of them stays in the queue.
+    const extra = image => image.kind === EMOJI && [...image.waiting].every(slot => slot.places);
+    function turn(one) {
+        const shown = [...one.waiting].some(slot => !slot.prefetch);
+        const near = Math.min(...[...one.waiting].map(slot => slot.prefetch ? slot.rank : Infinity));
+        return one.kind === EMOJI ? [extra(one) ? 2 : 0, shown ? 0 : 1, shown ? one.since : near] : near < bounds.next ? [1, 0, near] :
+            shown ? [1, 1, -Math.max(...[...one.waiting].map(slot => slot.prefetch ? 0 : slot.comment.launchedAt))] : [1, 2, near];
+    }
+    const sooner = (a, b) => a[0] - b[0] < 0 || a[0] === b[0] && (a[1] - b[1] < 0 || a[1] === b[1] && a[2] < b[2]);
+    function pick(kind = null) {
         let best = null, rank = null;
         for (const one of queue) {
-            const shown = [...one.waiting].some(slot => !slot.prefetch);
-            const near = Math.min(...[...one.waiting].map(slot => slot.prefetch ? slot.rank : Infinity));
-            const r = one.kind === EMOJI ? [0, shown ? 0 : 1, shown ? one.since : near] : near < bounds.next ? [1, 0, near] :
-                shown ? [1, 1, -Math.max(...[...one.waiting].map(slot => slot.prefetch ? 0 : slot.comment.launchedAt))] : [1, 2, near];
-            if (!best || r[0] - rank[0] < 0 || r[0] === rank[0] && (r[1] - rank[1] < 0 || r[1] === rank[1] && r[2] < rank[2])) { best = one; rank = r; }
+            if (kind !== null && one.kind !== kind) continue;
+            const r = turn(one);
+            if (!best || sooner(r, rank)) { best = one; rank = r; }
         }
         return best;
+    }
+    // The numbers of images and of places that may wait stay. When they are full, the images that come last give way to one that does not.
+    function room(places, image) {
+        const full = () => waiting >= bounds.waiting || !image && queue.length >= bounds.queue;
+        while (full() && !places) {
+            let last = null, rank = null;
+            for (const one of queue) if (one !== image && extra(one)) { const r = turn(one); if (!last || !sooner(r, rank)) { last = one; rank = r; } }
+            if (!last) break;
+            unqueue(last, 'WAITED');
+        }
+        return !full();
     }
     // Nothing was requested for this image. A later comment may ask again.
     function unqueue(image, reason) {
@@ -345,10 +386,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         for (const slot of [...image.waiting]) giveUp(slot, reason);
         drop(image);
     }
-    // One ask for each of the next images, as many as may be on their way.
+    // One ask for each of the next images, in the order of `pick`, as many as may be on their way.
     function askNext() {
-        const stamps = queue.reduce((n, image) => n + (image.kind === EMOJI ? 1 : 0), 0), wanted = [Math.min(approved.flying, stamps), Math.max(0, Math.min(approved.flying - stamps, queue.length - stamps))];
-        for (const [i, kind] of [EMOJI, AVATAR].entries()) while (permits.count(kind) < wanted[i] && permits.ask(kind));
+        const count = test => queue.reduce((n, image) => n + (test(image) ? 1 : 0), 0), last = count(extra), photos = count(image => image.kind === AVATAR);
+        const stamps = Math.min(approved.flying, queue.length - last - photos), icons = Math.min(approved.flying - stamps, photos);
+        for (const [kind, wanted] of [[EMOJI, stamps], [AVATAR, icons], [EMOJI, stamps + Math.min(approved.flying - stamps - icons, last)]])
+            while (permits.count(kind) < wanted && permits.ask(kind));
     }
     // Begins what may begin now, in order. Called by a new comment, a finished request or the one timer below.
     function pump() {
@@ -361,7 +404,7 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         }
         let next = Infinity;
         while (queue.length) {
-            const image = pick();
+            let image = pick();
             let { code, wait: rest } = capacity(image.kind), old;
             // Only an image that no comment shows may make room, the oldest of its kind first.
             while (code === 'RETENTION' && (old = oldest(image.kind))) {
@@ -373,9 +416,15 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             if (code) { unqueue(image, code === 'BUDGET' || code === 'RETENTION' ? code : code === 'ADMISSION' ? 'NOT_CURRENT' : 'OTHER'); continue; }
             if (!permits.ready(image.kind)) {
                 askNext();
-                const { wait: shared } = permits.wait(image.kind);
-                if (shared) next = at + shared;
-                break;
+                // The turn went to an image that the grant already here is not for. The first image it is for uses it, once and in its time,
+                // or it would end unused with its charge spent.
+                const kind = image.kind === EMOJI ? AVATAR : EMOJI, other = permits.ready(kind) ? pick(kind) : null;
+                if (!other || capacity(kind).code || helper.refusal(other, kind)) {
+                    const { wait: shared } = permits.wait(image.kind);
+                    if (shared) next = at + shared;
+                    break;
+                }
+                image = other;
             }
             queue.splice(queue.indexOf(image), 1);
             image.state = 'LOADING';
@@ -568,12 +617,12 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
                 // Ready, on its way, or one that may be asked for now. An image that can not come keeps the width of its text.
                 const one = store.get(keyOf(EMOJI, url)), known = one?.state;
                 if (known === 'READY' && one.width === one.height) ready.add(url);
-                if (known === 'READY' || known === 'QUEUED' || known === 'LOADING' || !known && refusal(EMOJI, keyOf(EMOJI, url)) === '') fit.add(url);
+                if (known === 'READY' || !still.has(message) && (known === 'QUEUED' || known === 'LOADING' || !known && refusal(EMOJI, keyOf(EMOJI, url), normalized.emojiPlaces === true) === '')) fit.add(url);
             }
             let reason = here ? 'DENIED' : 'NOT_CURRENT';
             const photo = here && hasIcon(normalized) && allowed(AVATAR, settings) ? getImageCandidate(normalized, AVATAR) : null;
-            if (photo !== null && qualified(AVATAR, photo)) reason = store.has(keyOf(AVATAR, photo)) ? '' : refusal(AVATAR, keyOf(AVATAR, photo));
-            chosen = Object.freeze({ avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, ready: run => run.isCustomEmoji === true && ready.has(run.url), compact: run => run.isCustomEmoji === true && fit.has(run.url),
+            if (photo !== null && qualified(AVATAR, photo)) reason = still.has(message) ? store.get(keyOf(AVATAR, photo))?.state === 'READY' ? '' : 'DENIED' : store.has(keyOf(AVATAR, photo)) ? '' : refusal(AVATAR, keyOf(AVATAR, photo));
+            chosen = Object.freeze({ still: still.has(message), avatar: photo !== null && (reason === '' || reason === 'RATE'), reason, ready: run => run.isCustomEmoji === true && ready.has(run.url), compact: run => run.isCustomEmoji === true && fit.has(run.url),
                 framed: run => run.isCustomEmoji === true && framed.has(run.url) });
         }
         plans.set(message, chosen);
@@ -583,9 +632,9 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         const { message, slots, plan } = offer;
         if (!hasEmoji(message)) return;
         const settings = facts().settings, comment = { attempt, record: attempt.record, facts, slots: [], ended: false, size: offer.size ?? null, read: offer.read ?? null, launchedAt: now() };
-        for (const { run, box, hold, compact, avatar, whole } of slots) {
+        for (const { run, box, hold, compact, places, avatar, whole } of slots) {
             if (avatar) comment.avatar = { kind: AVATAR, comment, source: message, box: avatar };
-            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact, whole: whole ?? null });
+            else if (run?.isCustomEmoji === true) comment.slots.push({ kind: EMOJI, comment, source: run, box: box ?? null, hold, compact, places, whole: whole ?? null });
         }
         const list = [...comment.slots];
         if (hasIcon(message) && message.authorPhoto && allowed(AVATAR, settings)) list.push(comment.avatar ?? { kind: AVATAR, comment, source: message, box: null });
@@ -609,10 +658,11 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             let refused = '';
             if (kind === AVATAR && !slot.box) refused = plan?.reason || 'NOT_CURRENT';
             else if (!slot.box) refused = 'NOT_CURRENT';
-            else if (image?.state === 'READY') { if (wake(image)) pairs.push({ slot, image }); else refused = 'OTHER'; } else if (waiting >= bounds.waiting) refused = 'WAITING';
+            else if (image?.state === 'READY') { if (wake(image)) pairs.push({ slot, image }); else refused = 'OTHER'; }
+            else if (plan?.still === true) refused = 'NOT_CURRENT';
             else {
-                refused = image ? '' : refusal(kind, key);
-                if (refused) stand(slot); else if (image) wait(image, slot); else enqueue(slot, url, key);
+                refused = image ? '' : refusal(kind, key, slot.places === true);
+                if (refused) stand(slot); else if (!room(slot.places === true, image)) refused = 'WAITING'; else if (image) wait(image, slot); else enqueue(slot, url, key);
             }
             if (refused) mark(slot, refused);
         }
@@ -631,7 +681,17 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
             return choose(message, normalized, settings);
         },
         offer(node, message, slots, plan) {
-            if (state === 'ARMED' && node) offers.set(node, { message, slots, plan });
+            if (state === 'ARMED' && node) offers.set(node, { message, slots, plan }); else markPlaces(slots);
+        },
+        // These are shown from the memory of the page.
+        still(messages) { for (const message of messages) still.add(message); },
+        // A picture that is here already, for the pinned message. It is never asked for: no request, no grant and no place in the store.
+        // The address belongs to the one who takes it. It points to the same checked bytes and is given back with `release`.
+        borrow(run) {
+            const url = live() && run?.isCustomEmoji === true ? getImageCandidate(run, EMOJI) : null, image = url && store.get(keyOf(EMOJI, url));
+            if (!image || image.state !== 'READY' || !image.data || image.width !== image.height) return null;
+            const src = makeUrl(image);
+            return { src, release() { realm.URL.revokeObjectURL(src); } };
         },
         // The size the renderer read for this node before its launch, and how it reads it. Only a size of the node offered here is kept.
         measured(node, rect, read) {
@@ -653,7 +713,8 @@ function createImagePipeline({ realm, document, api, status = () => {}, target =
         // Called after the queue confirmed this exact launch. The animation already runs.
         launched(attempt, facts) {
             const offer = offers.get(attempt.node);
-            if (!offer || !live()) return;
+            if (!offer) return;
+            if (!live()) { markPlaces(offer.slots); return; }
             show(attempt, facts, offer);
         },
         // Ads, navigation, a hidden display and a retired owner end the images. The comments end on their own path.

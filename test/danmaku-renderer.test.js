@@ -300,19 +300,16 @@ test('special card color alpha is bounded and invalid colors fail closed', () =>
 });
 
 test('rich text uses sharp strokes and special cards keep opaque white flexible headers', () => {
-    assert.doesNotMatch(runtimeSource, /text-shadow\s*:/);
-    assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="guest"\][^}]*-webkit-text-stroke:\s*1\.4px #101010;[^}]*paint-order:\s*stroke fill/);
+    for (const [role, width, color] of [['guest', '2\\.4', '#404040'], ['member', '1\\.1', '#0b2011'], ['moderator', '1\\.1', '#0e2338'], ['owner', '1\\.1', '#302709']])
+        assert.match(runtimeSource, new RegExp(`liveflow-danmaku\\[data-author-role="${role}"\\] \\{ color: #\\w+; text-shadow: \\$\\{core\\.createOutlineShadow\\(${width}, '${color}'\\)\\}; \\}`), role);
     assert.match(runtimeSource, /liveflow-danmaku\.liveflow-danmaku-special[^}]*-webkit-text-stroke:\s*\.8px rgba\(0,0,0,\.85\);[^}]*paint-order:\s*stroke fill/);
-    assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="member"\][^}]*-webkit-text-stroke:\s*1\.1px #0b2011/);
-    assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="moderator"\][^}]*-webkit-text-stroke:\s*1\.1px #0e2338/);
-    assert.match(runtimeSource, /liveflow-danmaku\[data-author-role="owner"\][^}]*-webkit-text-stroke:\s*1\.1px #302709/);
     assert.match(runtimeSource, /\.liveflow-danmaku img \{ -webkit-text-stroke: 0/);
     assert.match(runtimeSource, /withCssColorAlpha\(backgroundColor, 0\.8\)/);
     assert.match(runtimeSource, /node\.style\.color = '#FFFFFF'/);
     assert.match(runtimeSource, /liveflow-danmaku-amount \{ flex: 0 0 auto; white-space: nowrap/);
     assert.doesNotMatch(runtimeSource, /liveflow-danmaku-amount[^}]*text-overflow:\s*ellipsis/);
     assert.match(runtimeSource, /liveflow-danmaku-special \.liveflow-danmaku-author[^}]*overflow: visible[^}]*text-overflow: clip[^}]*white-space: nowrap/);
-    assert.match(runtimeSource, /const renderedRect = space\.toLocal\(node\.getBoundingClientRect\(\)\)[^]*?createRenderedTextMetrics\(normalized\.text, renderedRect\.width\)[^]*?const commentWidth = metrics\?\.renderedWidth[^]*?calculateCompensatedDanmakuDuration\(surfaceRect\.width, commentWidth\)/);
+    assert.match(runtimeSource, /const reported = space\.toLocal\(node\.getBoundingClientRect\(\)\), renderedRect = \{ width: reported\.width, height: settledHeight\(reported\.height, rows\) \}[^]*?createRenderedTextMetrics\(normalized\.text, renderedRect\.width\)[^]*?const commentWidth = metrics\?\.renderedWidth[^]*?calculateCompensatedDanmakuDuration\(surfaceRect\.width, commentWidth\)/);
 });
 
 test('runtime smoothing uses one-shot Phase 3 pacing without response-boundary reset or burst credit', () => {

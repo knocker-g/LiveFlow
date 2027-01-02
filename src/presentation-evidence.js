@@ -33,7 +33,7 @@ function createPresentationEvidence({ core, ownerPort, retirement }) {
     }
     const required = ['audit', 'transition', 'temporal', 'content', 'item', 'evaluation', 'renderer'];
     const terminalContent = new Set(['EXACT_ID_DUPLICATE', 'DISPLAY_SUPPRESSED', 'MEDIA_SUPPRESSED',
-        'VISIBILITY_FILTERED', 'ADMISSION_REJECTED']);
+        'VISIBILITY_FILTERED', 'RETRACTED', 'ADMISSION_REJECTED']);
     const fixedFaults = new Set(['COUNTER_OVERFLOW', 'SOURCE_INVALID', 'REENTRANT', 'PROOF_INVALID', 'DUPLICATE_PROOF',
         'PROOF_BUFFER_OVERFLOW', 'OCCURRENCE_OVERFLOW', 'ORIGIN_MISSING', 'AUDIT_INCOMPLETE', 'AUDIT_IDENTITY',
         'RETIREMENT_AUDIT', 'TRANSITION_KIND', 'TRANSITION_IDENTITY', 'TRANSITION_UNKNOWN', 'FILTER_REASON_UNKNOWN',

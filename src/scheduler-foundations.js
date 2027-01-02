@@ -4,7 +4,7 @@
     const PROMOTION_PROVENANCE = Object.freeze(['SOURCE_ACTIVITY', 'PRESSURE_RESCUE', 'BOTH']);
     const LANE_BAND_CLASSES = Object.freeze(['UPPER', 'UPPER_TO_MID', 'BROAD', 'FULL_SAFE']);
     const COLLISION_ALLOWANCE_CLASSES = Object.freeze(['CONSERVATIVE', 'LIMITED_CATCH_UP', 'BOUNDED_OVERLAP', 'MAXIMUM_READABLE_RESCUE']);
-    const SPECIAL_FIT_RESULTS = Object.freeze({ FIT: 'FIT', SCALED: 'SCALED', UNREPRESENTABLE: 'UNREPRESENTABLE_SPECIAL' });
+    const SPECIAL_FIT_RESULTS = Object.freeze({ FIT: 'FIT', SCALED: 'SCALED', WIDE: 'WIDE', UNREPRESENTABLE: 'UNREPRESENTABLE_SPECIAL' });
 
     function clamp(value, minimum, maximum) {
         return Math.min(maximum, Math.max(minimum, value));
@@ -382,6 +382,13 @@
             bodyFontSize: baseBodyFontSize * requestedScale, scale: requestedScale });
     }
 
+    // Whether a Super Chat with a text may go over the video as one card, however long. The sizes are read from the card as it is drawn.
+    function acceptWideCard({ headerNaturalWidth, bodyNaturalWidth, maximumWidth, cardWidth, cardHeight, maximumCardWidth } = {}) {
+        return [headerNaturalWidth, bodyNaturalWidth, maximumWidth, cardWidth, cardHeight, maximumCardWidth].every(Number.isFinite) &&
+            headerNaturalWidth >= 0 && headerNaturalWidth <= maximumWidth && bodyNaturalWidth > 0 && cardHeight > 0 &&
+            cardWidth >= Math.max(headerNaturalWidth, bodyNaturalWidth) && cardWidth <= maximumCardWidth;
+    }
+
     function temporalCohort(items, { maximumItems, maximumSpan, timestamp = (item) => item?.enqueuedAt } = {}) {
         if (!Array.isArray(items) || !Number.isInteger(maximumItems) || maximumItems <= 0 ||
             !Number.isFinite(maximumSpan) || maximumSpan < 0 || typeof timestamp !== 'function') return Object.freeze([]);
@@ -502,6 +509,7 @@
         proveBoundedCollisionSafe,
         isOutsideHardExclusions,
         computeSpecialSingleLineFit,
+        acceptWideCard,
         temporalCohort,
         simulateClosedLoop
     };

@@ -34,7 +34,7 @@ function createOwnerRetirement({ owner, ownerPort, scopeView, scopeBinding, docu
      closeBridge();
      // Cancel requests do not certify completion. Actual renderer finished
      // handlers must remove their original records before final visual disposal.
-     for(const value of rendererState.activeDanmaku.values()){value.animation?.cancel();}
+     for(const {animation} of rendererState.activeDanmaku.values())if(animation){animation.cancel();try{animation.effect=null;}catch{/* It only stays in memory. */}}
      return true;}
    catch{return fail('TEARDOWN_FAILED');}finally{busy=false;}
  }

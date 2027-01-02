@@ -12,6 +12,7 @@
     const MAX_IMAGE_ALT_LENGTH = 160;
     const { classifyImageUrl } = require('./image-url-gate.js');
     const { markImageCandidate, markAuthorPhoto } = require('./image-candidate.js');
+    const { readPinAction, versionOf } = require('./pinned-message.js');
 
     function normalizeDisplayText(value, maxLength) {
         return typeof value === 'string' ? value.slice(0, maxLength) : '';
@@ -29,7 +30,8 @@
             // A custom author badge thumbnail is the membership discriminator, not its URL or tooltip.
             else if (badge.icon === undefined && normalizeThumbnailImage(badge.customThumbnail)) roles.add('member');
         }
-        // The existing single-role schema cannot express conflicting role evidence safely.
+        // The streamer and a moderator may be members too. Any other conflict stays without a role. This is for what is shown, never for a right.
+        if (roles.size === 2) roles.delete('member');
         return roles.size === 1 ? roles.values().next().value : 'guest';
     }
 
@@ -172,7 +174,27 @@
         return [];
     }
 
-    function extractChatMessages(response, trace) {
+    // Takes what the same walk over the actions tells about a pinned message. It is no comment: no output, no count and no failure of the parser.
+    // The actions come in their order. So a deletion of all that an author wrote holds up to the newest comment before it, and when none
+    // came before, up to just before the next one: what the author writes later in the same answer is a new comment.
+    function collectPins(list) {
+        let newest = 0, open = [];
+        return (action, at) => {
+            try {
+                const added = action?.addChatItemAction?.item, stamp = added ? Number(Object.values(added)[0]?.timestampUsec) || 0 : 0;
+                if (stamp > 0) { newest = Math.max(newest, stamp); for (const event of open) event.stamp = stamp - 1; open = []; return; }
+                const read = readPinAction(action, renderer => ChatMessage.fromRenderer(renderer, 'text'));
+                if (!read) return;
+                const event = at === undefined ? read : { ...read, at };
+                if (event.type === 'DELETE_AUTHOR') { if (newest) event.stamp = newest; else open.push(event); }
+                const other = action.replaceChatItemAction?.replacementItem;
+                if (other) { event.version = null; try { event.version = versionOf(parseChatAction({ addChatItemAction: { item: other } })[0]); } catch { /* None that is known. */ } }
+                list.push(event);
+            } catch { /* What is not understood is left out. */ }
+        };
+    }
+
+    function extractChatMessages(response, trace, pins = null, at) {
         const liveChat = response?.continuationContents?.liveChatContinuation;
         const source = liveChat?.actions;
         const actions = source || [];
@@ -195,6 +217,7 @@
             }
             const slot = trace?.slots ? beginParserSlot(trace, index) : null;
             const result = parseChatAction(action);
+            pins?.(action, at);
             if (trace) {
                 incrementTrace(trace, 'completedLeafActions');
                 if (result.length) incrementTrace(trace, 'normalizedOutputs', result.length);
@@ -211,8 +234,8 @@
         return messages;
     }
 
-    function extractChatMessagesFromResponse(response) {
-        return extractChatMessages(response, null);
+    function extractChatMessagesFromResponse(response, pins = null) {
+        return extractChatMessages(response, null, pins);
     }
 
     function extractContinuationFromResponse(response) {
@@ -795,7 +818,7 @@
         return Number.isSafeInteger(number) && number >= 0 ? number : null;
     }
 
-    function extractReplayMessages(response, trace) {
+    function extractReplayMessages(response, trace, pins = null) {
         const actions = response?.continuationContents?.liveChatContinuation?.actions;
         if (trace) {
             if (!Array.isArray(actions)) failTrace(trace, 'MISSING_ACTIONS');
@@ -812,11 +835,14 @@
             const offsetMsec = parseReplayOffsetMsec(replay?.videoOffsetTimeMsec);
             if (offsetMsec === null || !Array.isArray(replay.actions)) {
                 if (trace) incrementTrace(trace, 'rejectedEnvelopes');
+                // A comment of before the start is not shown. A message pinned before the start may still be pinned.
+                const early = Number(replay?.videoOffsetTimeMsec);
+                if (pins && early < 0 && Array.isArray(replay.actions)) for (const action of replay.actions) pins(action, early);
                 return [];
             }
             if (trace) incrementTrace(trace, 'expandedEnvelopes');
             const nested = { continuationContents: { liveChatContinuation: { actions: replay.actions } } };
-            return extractChatMessages(nested, trace).map((message) => ({ ...message, replayOffsetMsec: offsetMsec }));
+            return extractChatMessages(nested, trace, pins, offsetMsec).map((message) => ({ ...message, replayOffsetMsec: offsetMsec }));
         });
         if (trace && (trace.visitedOuterActions !== trace.outerActionCount || observeTraceLength(trace, messages) !== trace.normalizedOutputs)) {
             failTrace(trace, 'INCOMPLETE_TRAVERSAL');
@@ -824,8 +850,52 @@
         return messages;
     }
 
-    function extractReplayChatMessagesFromResponse(response) {
-        return extractReplayMessages(response, null);
+    // The comments to leave out when so many have to go: the oldest, those of the streamer and of moderators last.
+    function oldestToLeave(actions, count) {
+        const staff = action => Object.values(action.addChatItemAction.item ?? {})[0]?.authorBadges?.some?.(badge =>
+            ['OWNER', 'MODERATOR'].includes(badge?.liveChatAuthorBadgeRenderer?.icon?.iconType)) === true;
+        return [...actions.filter(action => !staff(action)), ...actions.filter(staff)].slice(0, Math.max(0, count));
+    }
+    // The same for a live answer as for the one of a replay below. All its comments are due at once.
+    function fitLiveAnswer(response, room, { least = 512 } = {}) {
+        const chat = response?.continuationContents?.liveChatContinuation, actions = chat?.actions;
+        if (!Array.isArray(actions) || !Number.isSafeInteger(room) || room < least || actions.length <= room) return response;
+        const comments = actions.filter(action => action?.addChatItemAction), over = actions.length - room;
+        if (comments.length < over) return response;
+        const out = new Set(oldestToLeave(comments, over));
+        return { ...response, continuationContents: { ...response.continuationContents, liveChatContinuation: { ...chat, actions: actions.filter(action => !out.has(action)) } } };
+    }
+    // An answer with more actions than can still be followed would end the accounting of the page. It loses comments that would be dropped
+    // after the parser anyway: first those beyond the nearest `ahead` that are still to come, then the oldest. Everything else of the answer
+    // stays, and an answer that fits is handed back as it is. So is every answer while less than half of the places are free: then something
+    // else holds them, and the accounting has to end as ever instead of leaving out more and more without a word. left: how many were left out. gap: the last offset before those to come.
+    function fitReplayAnswer(response, room, currentTimeSeconds, { ahead = 100, least = 512 } = {}) {
+        const whole = { response, left: 0, gap: null, end: null };
+        const chat = response?.continuationContents?.liveChatContinuation, actions = chat?.actions;
+        if (!Array.isArray(actions) || !Number.isSafeInteger(room) || room < least || !Number.isFinite(currentTimeSeconds)) return whole;
+        const offsets = actions.map(entry => Array.isArray(entry?.replayChatItemAction?.actions)
+            ? parseReplayOffsetMsec(entry.replayChatItemAction.videoOffsetTimeMsec) : null);
+        const count = offsets.reduce((sum, at, index) => at === null ? sum : sum + actions[index].replayChatItemAction.actions.length, 0);
+        if (count <= room) return whole;
+        const comments = offsets.flatMap((at, index) => at === null ? []
+            : actions[index].replayChatItemAction.actions.filter(action => action?.addChatItemAction).map(action => ({ at, index, action })));
+        const keep = room - (count - comments.length);
+        if (keep < 0) return whole;
+        comments.sort((a, b) => a.at - b.at);
+        const due = comments.filter(comment => comment.at <= currentTimeSeconds * 1000 + 250).length;
+        const end = Math.min(comments.length, Math.max(keep, due + ahead));
+        const out = new Set([...oldestToLeave(comments.slice(0, end).map(comment => comment.action), end - keep), ...comments.slice(end).map(comment => comment.action)]);
+        const fitted = actions.flatMap((entry, index) => {
+            if (offsets[index] === null) return [entry];
+            const rest = entry.replayChatItemAction.actions.filter(action => !out.has(action));
+            return rest.length ? [{ ...entry, replayChatItemAction: { ...entry.replayChatItemAction, actions: rest } }] : [];
+        });
+        return { response: { ...response, continuationContents: { ...response.continuationContents, liveChatContinuation: { ...chat, actions: fitted } } },
+            left: out.size, gap: end < comments.length ? comments[end - 1]?.at ?? 0 : null, end: comments.at(-1)?.at ?? null };
+    }
+
+    function extractReplayChatMessagesFromResponse(response, pins = null) {
+        return extractReplayMessages(response, null, pins);
     }
 
     // CommonJS-only private observation. No raw data or trace setters are exported
@@ -875,7 +945,7 @@
         if (options.countOmittedLiveActions === true) trace.countOmittedLiveActions = true;
         return handle;
     }
-    function extractLiveChatMessagesWithTrace(response, handle) {
+    function extractLiveChatMessagesWithTrace(response, handle, pins = null) {
         const trace = replayParserTraces.get(handle);
         if (!trace || trace.mode !== 'live') throw new TypeError('INVALID_PARSER_TRACE');
         if (trace.state !== 'READY') {
@@ -884,7 +954,7 @@
         }
         trace.state = 'RUNNING';
         try {
-            const messages = extractChatMessages(response, trace);
+            const messages = extractChatMessages(response, trace, pins);
             if (trace.visitedLeafActions !== trace.completedLeafActions ||
                 trace.completedLeafActions !== trace.normalizedOutputs + trace.noMessageActions) failTrace(trace, 'INCOMPLETE_TRAVERSAL');
             trace.state = trace.reason ? 'UNKNOWN' : 'COMPLETE';
@@ -893,7 +963,7 @@
             failTrace(trace, 'PARSER_THROWN'); trace.state = 'UNKNOWN'; throw error;
         }
     }
-    function extractReplayChatMessagesWithTrace(response, handle) {
+    function extractReplayChatMessagesWithTrace(response, handle, pins = null) {
         const trace = replayParserTraces.get(handle);
         if (!trace) throw new TypeError('INVALID_PARSER_TRACE');
         if (trace.state !== 'READY') {
@@ -902,7 +972,7 @@
         }
         trace.state = 'RUNNING';
         try {
-            const messages = extractReplayMessages(response, trace);
+            const messages = extractReplayMessages(response, trace, pins);
             if (trace.visitedLeafActions !== trace.completedLeafActions ||
                 trace.completedLeafActions !== trace.normalizedOutputs + trace.noMessageActions ||
                 trace.visitedOuterActions !== trace.expandedEnvelopes + trace.rejectedEnvelopes) {
@@ -1146,6 +1216,34 @@
         const earliest = Math.min(...offsets);
         const latest = Math.max(...offsets);
         return earliest <= targetOffsetMsec && targetOffsetMsec <= latest ? 'ALIGNED' : 'OUTSIDE';
+    }
+
+    // Whether the first answer of a replay that begins in the first five seconds is used as it is, although no comment of it proves the position.
+    // Every time in the answer must be known. Then either something written by a viewer stands at or before the start, or the first comment
+    // comes no later than the wait that the server stated, before which no other answer could be asked for. In doubt the answer is no.
+    const FIRST_ANSWER_START_MSEC = 5000, FIRST_ANSWER_GAP_MSEC = 20000;
+    // What a viewer wrote, in the list and at its own time. Nothing pinned, no ticker, notice, poll, placeholder, deletion or replacement.
+    const WRITTEN_BY_VIEWERS = ['liveChatTextMessageRenderer', 'liveChatMembershipItemRenderer', 'liveChatPaidMessageRenderer', 'liveChatPaidStickerRenderer',
+        'liveChatSponsorshipsGiftPurchaseAnnouncementRenderer', 'liveChatSponsorshipsGiftRedemptionAnnouncementRenderer'];
+    function canUseFirstReplayAnswer(response, messages, startMsec, statedWaitMsec) {
+        const actions = response?.continuationContents?.liveChatContinuation?.actions;
+        if (!Number.isSafeInteger(startMsec) || startMsec < 0 || startMsec >= FIRST_ANSWER_START_MSEC || !Array.isArray(actions) ||
+            !Array.isArray(messages) || !messages.length || !messages.every(message => Number.isSafeInteger(message?.replayOffsetMsec) && message.replayOffsetMsec >= startMsec)) return false;
+        let written = false;
+        for (const entry of actions) {
+            const replay = entry?.replayChatItemAction;
+            if (!replay) { if (entry?.addChatItemAction) return false; continue; }
+            const at = parseReplayOffsetMsec(replay.videoOffsetTimeMsec);
+            // Before the start of the stream: known, but no evidence.
+            if (at === null && /^-[1-9]\d*$/.test(replay.videoOffsetTimeMsec)) continue;
+            if (at === null || !Array.isArray(replay.actions)) return false;
+            if (at <= startMsec) written ||= replay.actions.some(action => WRITTEN_BY_VIEWERS.some(kind => {
+                const stamp = action?.addChatItemAction?.item?.[kind]?.timestampUsec;
+                return typeof stamp === 'string' && /^[1-9]\d*$/.test(stamp);
+            }));
+        }
+        return written || Number.isFinite(statedWaitMsec) &&
+            Math.min(...messages.map(message => message.replayOffsetMsec)) - startMsec <= Math.min(statedWaitMsec, FIRST_ANSWER_GAP_MSEC);
     }
 
     function countReplayTimestampedActions(response) {
@@ -1864,6 +1962,7 @@
         summarizeReplayDisplayableTargetHole,
         summarizeReplayDisplayableAccounting,
         classifyReplayInitialStartupCoverage,
+        canUseFirstReplayAnswer,
         countReplayTimestampedActions,
         classifySequentialContinuationProgress,
         classifyReplayTemporalProgress,
@@ -1945,7 +2044,7 @@
     };
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { ...api, createReplayParserTrace, extractReplayChatMessagesWithTrace, createLiveParserTrace, extractLiveChatMessagesWithTrace, createReplayTemporalTrace, selectReplayTemporalWithTrace };
+        module.exports = { ...api, collectPins, fitLiveAnswer, fitReplayAnswer, createReplayParserTrace, extractReplayChatMessagesWithTrace, createLiveParserTrace, extractLiveChatMessagesWithTrace, createReplayTemporalTrace, selectReplayTemporalWithTrace };
     }
     global.LiveFlowChatReadCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,10 +1,13 @@
 (function () {
+    // For each Document: its clock for live videos, and the place that the display of before had learned.
+    const livePages = new WeakMap();
     // Private ownership namespaces. These objects are never page acquisition grants.
     const rendererStates = new WeakMap(), rendererEpochs = new WeakMap(), rendererResources = new WeakMap();
     const rendererScopes = new WeakMap(), rendererCleanupDepth = new WeakMap();
     // Import-only private seam. The browser path below composes this same renderer
     // over its original lexical state, without a lifecycle observer.
     function createRenderer(dependencies) {
+        const { createMissingSign } = require('./missing-image.js');
         const { state: inputState, document, window, performance, overlayCore, schedulerFoundations,
             geometryCore, phase5Tuning, PHASE3_UNTUNED_RUNTIME, isEffectiveDisplayActive,
             getCurrentMainMedia, ensureSubtitleGeometryObservers, disconnectSubtitleGeometryObservers,
@@ -61,10 +64,18 @@
                 (!record.node || rendererResources.get(record.node) === instance) &&
                 (!record.animation || rendererResources.get(record.animation) === instance);
         }
+        // A cancelled animation gets a new promise that never settles. The browser would keep it, with the comment it
+        // moved, for as long as the page is open.
+        function cancelAnimation(animation) {
+            if (!animation) return;
+            animation.cancel();
+            try { animation.effect = null; } catch { /* It only stays in memory. */ }
+        }
         const productRecordOwner = Symbol('original-renderer-product-record');
         const faults = new Set();
         const nativeThen = Promise.prototype.then;
         let currentAttempt = null;
+        const keptLease = Object.freeze({});
         const lifecycleProofs = observed ? new WeakMap() : null;
         const resultProofs = observed ? new WeakMap() : null;
         let proofDelivering = false;
@@ -134,7 +145,7 @@
                     try {
                         if (attempt.record?.animation && !attempt.cancelIssued) {
                             attempt.cancelIssued = true;
-                            attempt.record.animation.cancel();
+                            cancelAnimation(attempt.record.animation);
                         }
                     } catch (error) { primary = error; threw = true; }
                     try { attempt.clean(); } catch (error) { if (!threw) { primary = error; threw = true; } }
@@ -310,6 +321,11 @@
             if (proofDelivering) latchFault('PROOF_REENTRANT');
             const previous = currentAttempt;
             const lease = args[5];
+            // Shown from the memory of the page: no evidence is owed. The product attempt around it still follows its node and its Animation to the end.
+            if (lease === keptLease) {
+                currentAttempt = null;
+                try { return renderDanmakuImpl(...args); } finally { currentAttempt = previous; }
+            }
             const registered = lease && leases.get(lease);
             let binding = null;
             if (!registered || registered.used) fault(null, 'IDENTITY_INVALID');
@@ -345,6 +361,7 @@
             if (proofDelivering) latchFault('PROOF_REENTRANT');
             try {
                 state.rendererGeneration += 1;
+                forgetRooms();
                 state.activeDanmaku.forEach(({ animation, node }, token) => {
                     const value = state.activeDanmaku.get(token);
                     if (!entryOwned(value)) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); return; }
@@ -356,7 +373,7 @@
                     const record = records?.get(token);
                     try {
                         if (record) record.cancel = 'THREW';
-                        animation?.cancel();
+                        cancelAnimation(animation);
                         if (record) record.cancel = animation ? 'ISSUED_RETURNED' : 'NONE';
                         node?.remove();
                     } catch (error) {
@@ -409,6 +426,7 @@
                 return Object.freeze({ status: 'NOT_APPLIED_UNKNOWN' });
             return withPresentationCleanup(productLease, () => cleanupTransaction(() => {
                 state.rendererGeneration += 1;
+                forgetRooms();
                 state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
                 state.activeDanmaku.forEach(({ animation, node }, token) => {
                     const value = state.activeDanmaku.get(token), product = originalProductAttempt(token, value);
@@ -421,7 +439,7 @@
                     if (value.productAttempt || value[productRecordOwner]) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); return; }
                     const record = records?.get(token);
                     if (record) record.cancel = 'THREW';
-                    animation?.cancel();
+                    cancelAnimation(animation);
                     if (record) record.cancel = animation ? 'ISSUED_RETURNED' : 'NONE';
                     node?.remove();
                 });
@@ -474,16 +492,30 @@
         // A layout unit. Smaller differences are arithmetic noise, not a resize.
         const surfaceTolerance = 1 / 64;
         const appliedSurfaces = new WeakMap();
+        // The size of the letters and rows belongs to the surface as it was placed, and is never changed under running comments.
+        let surfaceSize = 'USUAL';
+        // One source for the candidate and for the launch. A size chosen by hand is what the user chose, on every surface.
+        const metricsOf = settings => surfaceSize === 'SMALL' && settings?.fontSizeMode !== 'manual' ? window.LiveFlowPhase5Tuning.SMALL_SURFACE_METRICS : phase5Tuning;
+        // A small picture, with letters that the program chose. In a live chat the size at which the usual rows are kept counts too. A mode that is not known is none.
+        const hasOneRowCards = settings => settings?.fontSizeMode !== 'manual' &&
+            (state.currentChatMode === 'replay' ? surfaceSize === 'SMALL' : state.currentChatMode === 'live' && surfaceSize !== 'USUAL');
 
         // The player as the boxes around it show it now, measured with the ruler that lies in the overlay itself.
         function readPlayerSpace(player) {
             const root = state.overlayRoot, ruler = rulers.get(root);
             if (!root?.isConnected || root.parentElement !== player || ruler?.parentElement !== root) return null;
             const rect = player.getBoundingClientRect(), space = overlayCore.createPlayerSpace(rect, ruler.getBoundingClientRect(), rulerLength);
-            return space && { rect, toLocal: space.toLocal };
+            return space && { rect, x: space.x, y: space.y, toLocal: space.toLocal };
         }
         function readVideoSurface(media, space = readPlayerSpace(media.player)) {
             return space && overlayCore.calculateVideoSurfaceRect(space.toLocal(space.rect), space.toLocal(media.video.getBoundingClientRect()));
+        }
+
+        // The layer of the comments at the place it really has, for what is laid over the drawing alone.
+        function surfaceFrame() {
+            const player = state.overlayRoot?.parentElement, applied = appliedSurfaces.get(state.overlaySurface);
+            const space = player && applied && state.overlaySurface.parentElement === state.overlayRoot ? readPlayerSpace(player) : null;
+            return space && { surface: state.overlaySurface, player, space, left: applied.rect.left, top: applied.rect.top };
         }
 
         // The browser may round a length when it serializes it. The numbers decide
@@ -532,6 +564,7 @@
             cleanupTransaction(() => {
                 const before = state.rendererGeneration, video = getCurrentMainMedia()?.video;
                 state.rendererGeneration += 1;
+                forgetRooms();
                 state.subtitleGeometryAdapter?.markDirty(geometryCore.DIRTY_SIGNALS.VIDEO_GEOMETRY);
                 for (const [token, value] of [...state.activeDanmaku]) {
                     const product = originalProductAttempt(token, value);
@@ -540,7 +573,7 @@
                     if (value.productAttempt || value[productRecordOwner]) { fault(null, 'PRODUCT_OWNERSHIP_UNKNOWN'); continue; }
                     const record = records?.get(token);
                     if (record) record.cancel = 'THREW';
-                    value.animation?.cancel();
+                    cancelAnimation(value.animation);
                     if (record) record.cancel = value.animation ? 'ISSUED_RETURNED' : 'NONE';
                     value.node?.remove();
                     state.activeDanmaku.delete(token);
@@ -558,6 +591,7 @@
                 surfaceRect.width <= 0 || surfaceRect.height <= 0) return false;
             // Never move the surface under active danmaku.
             if (state.activeDanmaku.size > 0) return isAppliedSurfaceCurrent(surfaceRect);
+            surfaceSize = window.LiveFlowPhase5Tuning?.nextSurfaceSize(surfaceRect.height, surfaceSize, state.currentChatMode === 'replay') ?? 'USUAL';
             const rect = {}, style = {};
             for (const key of surfaceKeys) {
                 rect[key] = surfaceRect[key];
@@ -566,6 +600,13 @@
             for (const key of surfaceKeys) style[key] = state.overlaySurface.style[key];
             appliedSurfaces.set(state.overlaySurface, { rect, style });
             return true;
+        }
+
+        const settledHeight = (height, { lineHeight, laneGap }) => overlayCore.settleRowHeight(height, lineHeight + laneGap);
+        // The top with the precision that the browser itself has. Whole and half rows can be added to it without a rest.
+        function readSurfaceBounds(space) {
+            const { left, width, height, right, top } = space.toLocal(state.overlaySurface.getBoundingClientRect()), y = Math.fround(top);
+            return { left, top: y, width, height, right, bottom: y + height };
         }
 
         function snapshotActiveGeometry(surfaceBounds, space) {
@@ -577,7 +618,8 @@
                 const rect = space.toLocal(node.getBoundingClientRect());
                 if (![rect.left, rect.top, rect.width, rect.height, trajectory.velocity].every(Number.isFinite) ||
                     rect.width <= 0 || rect.height <= 0 || trajectory.velocity <= 0) return null;
-                result.push(Object.freeze({ x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+                result.push(Object.freeze({ x: rect.left, y: overlayCore.settleLength(rect.top, surfaceBounds.top + trajectory.offset), width: rect.width,
+                    height: overlayCore.settleLength(rect.height, trajectory.height),
                     velocity: trajectory.velocity, anchorIndex: trajectory.anchorIndex,
                     exitX: surfaceBounds.left, surfaceRight: surfaceBounds.right,
                     semanticClass: trajectory.semanticClass,
@@ -624,12 +666,30 @@
             });
         }
 
+        // The lines of the captions as they are on the screen, for what is laid over the picture beside the comments.
+        function readCaptionBoxes() {
+            const player = getCurrentMainMedia()?.player;
+            return player ? Array.from(player.querySelectorAll('.ytp-caption-segment, .ytp-caption-window-container .captions-text')).filter(element => {
+                const style = window.getComputedStyle(element);
+                return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+            }).map(element => element.getBoundingClientRect()) : [];
+        }
+
         function isCaptionTrackEnabled(player) {
             return player?.querySelector?.('.ytp-subtitles-button[aria-pressed="true"]') !== null;
         }
 
         function planImages(message, normalized, settings, measuring) {
             try { return dependencies.images?.plan(message, normalized, settings, measuring) ?? null; } catch { return null; }
+        }
+
+        // What an emoji of a comment stands in: 'LETTER' is a place with the size of a letter, 'NAME' one as wide as its name, '' no place, only the name.
+        // An image that is ready, on its way or may be asked for has the size of a letter, and so has every one of a comment that is
+        // only short enough with such places.
+        function placeOf(run, normalized, plan) {
+            if (run.type !== 'image') return '';
+            if (normalized.emojiPlaces === true && overlayCore.isMemberEmoji(run)) return 'LETTER';
+            return plan?.framed(run) ? plan.compact(run) ? 'LETTER' : 'NAME' : '';
         }
 
         // The place of a stamp: 1.2 letters wide and as high as the row. As a picture, its square of 1.1 letters is in the middle.
@@ -652,8 +712,9 @@
             node.className = 'liveflow-danmaku';
             node.dataset.authorRole = normalized.authorRole;
             const fontScale = settingsSnapshot.fontSizeMode === 'manual' ? settingsSnapshot.fontScalePercent / 100 : 1;
-            const fontSize = phase5Tuning.fontSize * fontScale;
-            const lineHeight = phase5Tuning.lineHeight * fontScale;
+            const { fontSize: usualFontSize, lineHeight: usualLineHeight } = metricsOf(settingsSnapshot);
+            const fontSize = usualFontSize * fontScale;
+            const lineHeight = usualLineHeight * fontScale;
             node.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap;font:' +
                 fontSize + 'px/' + lineHeight + 'px sans-serif;font-weight:600;will-change:transform;pointer-events:none;';
             if (card) {
@@ -664,8 +725,9 @@
                 node.style.color = '#FFFFFF';
             } else if (special || settingsSnapshot.roleColorsEnabled === false) {
                 node.style.color = '#FFFFFF';
-                node.style.webkitTextStroke = '1.4px #101010';
-                node.style.paintOrder = 'stroke fill';
+                // The outline of an ordinary comment is the wider and lighter one, as in the style sheet.
+                const ordinary = !special && normalized.authorRole === 'guest';
+                node.style.textShadow = overlayCore.createOutlineShadow(ordinary ? 2.4 : 1.4, ordinary ? '#404040' : '#101010');
             }
 
             const header = card ? document.createElement('div') : node;
@@ -706,24 +768,29 @@
             for (const run of overlayCore.getRenderableMessageRuns(normalized, settingsSnapshot)) {
                 const displayText = run.type === 'text' ? run.text : run.alt;
                 if (typeof displayText === 'string' && displayText) {
-                    if (run.type === 'image' && imagePlan?.framed(run)) {
-                        // An image that is ready, on its way or may be asked for has the size of a letter. Otherwise the place keeps the width of its text.
-                        const compact = imagePlan.compact(run);
-                        if (compact && imageSlots && imagePlan.ready?.(run)) {
+                    const place = placeOf(run, normalized, imagePlan);
+                    if (place) {
+                        const places = normalized.emojiPlaces === true, compact = place === 'LETTER';
+                        if (compact && imageSlots && imagePlan?.ready?.(run)) {
                             // The picture is here: one element for the place and the picture. Its address comes with the confirmed launch.
                             const make = tag => (letterPlaces[tag] ??= letterPlace(document, tag, lineHeight)).cloneNode(false);
                             const picture = make('img');
                             content.appendChild(picture);
-                            imageSlots.push({ run, box: picture, hold: null, compact, whole: () => { const box = make('span'); box.setAttribute('aria-label', displayText); return box; } });
+                            imageSlots.push({ run, box: picture, hold: null, compact, places, whole: () => { const box = make('span'); box.setAttribute('aria-label', displayText); return box; } });
                             hasBody = true;
                             continue;
                         }
-                        // A name that is never drawn is not built either.
+                        // A name that is never drawn is not built either: a comment may have 100 such places.
                         const box = compact ? letterPlace(document, 'span', lineHeight) : document.createElement('span'), hold = compact ? null : document.createElement('span');
                         if (compact) box.setAttribute?.('aria-label', displayText); else box.style.cssText = 'position:relative;';
                         if (hold) { hold.appendChild(document.createTextNode(displayText)); box.appendChild(hold); }
                         content.appendChild(box);
-                        imageSlots?.push({ run, box, hold, compact });
+                        if (imagePlan?.framed(run)) imageSlots?.push({ run, box, hold, compact, places });
+                        else if (imageSlots) {
+                            // Nobody will bring a picture here.
+                            box.appendChild(createMissingSign(document));
+                            imageSlots.push({ run });
+                        }
                     } else {
                         content.appendChild(document.createTextNode(displayText));
                         if (run.type === 'image') imageSlots?.push({ run });
@@ -732,16 +799,21 @@
                 }
             }
             if (hasBody) body.appendChild(content);
+            // Beside a text the amount is the smaller one.
+            if (card && hasBody && normalized.messageType === 'superChat') for (const node of header.childNodes)
+                if (node.className === 'liveflow-danmaku-amount') node.style.fontSize = '0.8em';
             if (!hasBody && (!card || !normalized.purchaseAmountText?.trim())) return null;
             if (card) {
                 if (header.childNodes.length) node.appendChild(header);
                 if (body.childNodes.length) node.appendChild(body);
                 if (!header.childNodes.length || !body.childNodes.length) node.style.minHeight = '0';
+                // Who, how much and the text beside each other: two rows of a small picture and not three.
+                else if (normalized.messageType === 'superChat' && hasOneRowCards(settingsSnapshot)) node.classList.add('liveflow-danmaku-one-row');
             }
             return node;
         }
 
-        function applySpecialFit(node, surfaceWidth) {
+        function applySpecialFit(node, surfaceWidth, measure) {
             if (!node?.classList?.contains('liveflow-danmaku-special')) return { result: 'FIT' };
             const header = node.querySelector('.liveflow-danmaku-special-header');
             const body = node.querySelector('.liveflow-danmaku-special-body');
@@ -749,30 +821,55 @@
             if ((!header && !body) || !Number.isFinite(surfaceWidth) || surfaceWidth <= 0) return null;
             const maximumWidth = Math.min(surfaceWidth * phase5Tuning.specialMaximumWidthFraction, phase5Tuning.specialMaximumWidthPx);
             node.style.maxWidth = 'none';
+            if (node.dataset.messageType === 'superChat' && message) return fitSuperChatText({ node, header, body, message, maximumWidth, measure });
             if (message) message.style.fontSize = '';
             const baseBodyFontSize = Number.parseFloat(window.getComputedStyle(message || body || header).fontSize);
-            const computeFit = () => schedulerFoundations.computeSpecialSingleLineFit({
-                headerNaturalWidth: header?.scrollWidth ?? 0,
+            // A name and an amount that are wider than the video go over it as a whole, up to the width of the longest text. What stands below them does not.
+            const headerWidth = header?.scrollWidth ?? 0;
+            const longHeader = headerWidth > maximumWidth && measure(node)?.width <= window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX;
+            const fit = schedulerFoundations.computeSpecialSingleLineFit({
+                headerNaturalWidth: longHeader ? maximumWidth : headerWidth,
                 bodyNaturalWidth: body?.scrollWidth ?? 0,
                 maximumWidth,
                 baseBodyFontSize,
                 minimumBodyFontSize: Math.min(baseBodyFontSize, phase5Tuning.specialMinimumBodyFontSize)
             });
-            let fit = computeFit();
-            if (fit?.result === 'UNREPRESENTABLE_SPECIAL' && node.dataset.messageType === 'superChat' && header && message) {
-                // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
-                header.style.alignSelf = 'flex-start';
-                fit = computeFit();
-                if (fit?.result === 'SCALED') {
-                    // The box holds the whole text and its own edges.
-                    message.style.fontSize = `${fit.bodyFontSize}px`;
-                    return fit;
-                }
-            }
             if (!fit || fit.result === 'UNREPRESENTABLE_SPECIAL') return fit;
-            node.style.maxWidth = `${maximumWidth}px`;
+            if (!longHeader) node.style.maxWidth = `${maximumWidth}px`;
             if (fit.result === 'SCALED' && message) message.style.fontSize = `${fit.bodyFontSize}px`;
             return fit;
+        }
+
+        // A Super Chat with a text has the letters of any other comment and goes over the video in one card, which may be longer than the video.
+        // So may its header: a long name is shown as a whole. Its box has no other limit, so the box that is measured holds the whole text. The length of the text gives its highest speed.
+        function fitSuperChatText({ node, header, body, message, maximumWidth, measure }) {
+            const widest = window.LiveFlowPhase5Tuning.SUPER_CHAT_MAXIMUM_WIDTH_PX, inOneRow = () => node.classList.contains('liveflow-danmaku-one-row');
+            // A text that is only too long beside its header stands below it, as in every other card.
+            if (inOneRow() && measure(node)?.width > widest) node.classList.remove('liveflow-danmaku-one-row');
+            // The header is stretched to the card and reads as wide as a long text. Here its own width counts.
+            if (header && !inOneRow()) header.style.alignSelf = 'flex-start';
+            const bodyFontSize = Number.parseFloat(window.getComputedStyle(message).fontSize), card = measure(node), bodyNaturalWidth = body.scrollWidth;
+            // The box of the words alone: without the edges of the card and never as wide as a longer header.
+            const maximumSpeed = window.LiveFlowPhase5Tuning.superChatMaximumSpeed(measure(message)?.width, bodyFontSize);
+            const accepted = maximumSpeed !== null && schedulerFoundations.acceptWideCard({ headerNaturalWidth: header?.scrollWidth ?? 0, bodyNaturalWidth, maximumWidth: widest,
+                cardWidth: card?.width, cardHeight: card?.height, maximumCardWidth: widest });
+            return Object.freeze(accepted ? { result: bodyNaturalWidth <= maximumWidth ? 'FIT' : 'WIDE', bodyFontSize, scale: 1, maximumSpeed }
+                : { result: 'UNREPRESENTABLE_SPECIAL', bodyFontSize, scale: 1 });
+        }
+
+        // The speed for the place that is looked for and for the launch. A card may have its own highest speed; the rate of a replay counts once.
+        function speedOf(width, surfaceWidth, duration, video, specialFit) {
+            const replay = state.currentChatMode === 'replay', playbackRate = replay ? video.playbackRate : 1;
+            const factor = replay ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
+            const maximumSpeed = (specialFit.maximumSpeed ?? phase5Tuning.maximumSpeed) * playbackRate;
+            const baseSpeed = overlayCore.calculateDanmakuSpeed({
+                overlayWidth: surfaceWidth,
+                commentWidth: width,
+                targetDurationMs: duration && factor ? duration * factor : null,
+                minSpeed: phase5Tuning.minimumSpeed * playbackRate,
+                maxSpeed: maximumSpeed
+            });
+            return window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseSpeed, width, surfaceWidth, phase5Tuning.lengthVelocity, maximumSpeed);
         }
 
         // Comments that hold a place on the surface, as the launch counts them.
@@ -792,9 +889,9 @@
             return kept;
         }
         function sizeComesFrom(normalized, plan, surface, space, settings) {
-            const { rect } = space, from = [settings, window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
+            const { rect } = space, from = [settings, metricsOf(settings), hasOneRowCards(settings), window.devicePixelRatio, space.x, space.y, rect.left, rect.top, rect.width, rect.height,
                 surface.left, surface.top, surface.width, surface.height, plan?.avatar === true];
-            for (const run of normalized.messageRuns) if (run.type === 'image') from.push(plan?.framed(run) ? plan.compact(run) ? 2 : 1 : 0);
+            for (const run of normalized.messageRuns) if (run.type === 'image') from.push(placeOf(run, normalized, plan));
             return from;
         }
         const sameSource = (a, b) => a !== null && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
@@ -806,6 +903,164 @@
             let known = steps.get(step);
             if (!known) steps.set(step, known = new Map());
             return (name, read) => { if (!known.has(name)) known.set(name, read()); return known.get(name); };
+        }
+
+        // The rows that are kept free for one Super Chat: they only stop others from starting there. Nothing that runs is touched, and the
+        // Super Chat itself starts by the same rules as ever. Never without a comment that waits, and never more than one,
+        // apart from the one for a long Super Chat or one of a middle length: that is another comment, in other rows.
+        let room = null, roomRestsUntil = 0, roomSurface = '';
+        let longRoom = null, longSince = null, longRestsUntil = 0, longSurface = '', middleTurn = false;
+        let streamRoom = null, streamRestsUntil = 0, streamSince = null, streamLast = 0;
+        let paidRoom = null, paidRestsUntil = 0, lastPaidAt = null;
+        function forgetRooms() {
+            room = longRoom = streamRoom = paidRoom = null; roomRestsUntil = longRestsUntil = streamRestsUntil = paidRestsUntil = streamLast = 0;
+            longSince = streamSince = lastPaidAt = null; middleTurn = false;
+        }
+        const streamSide = item => ['owner', 'moderator'].includes(item?.payload?.message?.authorRole);
+        // From the size that a look at the comment has left. Null for one that was not looked at yet.
+        const speedFor = (size, surface, video) => speedOf(size.width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, size.width), video, size.specialFit);
+        function soonestFor(item, { surface, lanePitch, active, exclusions, video }) {
+            const { size } = waiting.get(item) ?? {};
+            if (!size) return null;
+            const velocity = speedFor(size, surface, video);
+            return velocity > 0 ? window.LiveFlowPhase5Tuning.soonestRoom({ ...size, velocity }, surface, lanePitch, active, exclusions) : null;
+        }
+        const isShut = (one, exclusions) => exclusions.some(area => one.y < area.y + area.height && area.y < one.y + one.height);
+        // The same for one comment of the streamer or a moderator, in every mode and size.
+        function streamRoomOnSurface(place) {
+            const rule = window.LiveFlowPhase5Tuning.STREAM_ROOM, { now, laneCount, exclusions } = place, items = state.phase3Runtime?.queue?.snapshot() ?? [];
+            if (laneCount < rule.leastLanes) { streamRoom = null; return null; }
+            const waits = streamRoom && items.includes(streamRoom.item);
+            if (streamRoom && (!waits || now - streamRoom.at >= rule.longestMs || isShut(streamRoom, exclusions))) {
+                streamRestsUntil = waits ? now + rule.restMs : now - streamSince >= rule.most ? now + rule.pauseMs : now;
+                if (streamRestsUntil > now) streamSince = null;
+                streamRoom = null;
+            }
+            if (!streamRoom && now >= streamRestsUntil) for (const item of items) {
+                if (!streamSide(item) || now - Math.max(item.enqueuedAt, item.releaseAt ?? 0) < rule.afterMs) continue;
+                const soonest = soonestFor(item, place);
+                if (!soonest || soonest.waitMs > rule.longestMs) continue;
+                streamRoom = { item, at: now, y: soonest.y, height: soonest.height };
+                // Rooms that follow each other closely are one time.
+                if (streamSince === null || now - streamLast > 1500) streamSince = now;
+                break;
+            }
+            if (streamRoom) streamLast = now;
+            return streamRoom;
+        }
+        // And for a paid comment that the others would keep out for too long.
+        function paidRoomOnSurface(place) {
+            const rule = window.LiveFlowPhase5Tuning.PAID_TURN_ROOM, { now, surface, laneCount, lanePitch, exclusions } = place, items = state.phase3Runtime?.queue?.snapshot() ?? [];
+            lastPaidAt ??= now;
+            if (paidRoom && (now - paidRoom.at >= rule.longestMs || !items.includes(paidRoom.item) || isShut(paidRoom, exclusions))) {
+                paidRoom = null; paidRestsUntil = now + rule.restMs;
+            }
+            if (!paidRoom && now >= paidRestsUntil && now - lastPaidAt >= rule.emptyMs) for (const item of items) {
+                if (item.semanticClass !== 'SPECIAL' || now - item.enqueuedAt < rule.afterMs) continue;
+                const soonest = soonestFor(item, place);
+                if (!soonest || soonest.waitMs > rule.longestMs) continue;
+                const usable = overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch, rowHeight: lanePitch, exclusions });
+                if (usable < Math.ceil(soonest.height / lanePitch) + rule.leftLanes) continue;
+                const oldest = state.currentChatMode === 'live' ? overlayCore.DANMAKU_LIVE_MAX_WAIT_MS : overlayCore.DANMAKU_TARGET_DURATION_MS;
+                if (now - item.enqueuedAt + soonest.waitMs > oldest - 300) continue;
+                paidRoom = { item, at: now, y: soonest.y, height: soonest.height };
+                break;
+            }
+            return paidRoom;
+        }
+        // The first color first, then the oldest one. A color that is not known comes last.
+        const colorPlace = item => { const at = window.LiveFlowPendingSelection?.paidColorPlace?.(item) ?? -1; return at < 0 ? Infinity : at; };
+        const byColor = items => items.sort((a, b) => colorPlace(a) === colorPlace(b) ? a.enqueuedAt - b.enqueuedAt : colorPlace(a) - colorPlace(b));
+        // From the moment it may start, not from the one it is known.
+        const waitedFor = (item, now) => now - Math.max(item.enqueuedAt, item.releaseAt ?? item.enqueuedAt);
+        const isLongCard = (item, width) => item.semanticClass === 'SPECIAL' && item.payload.message.messageType === 'superChat' &&
+            waiting.get(item)?.size?.width >= window.LiveFlowPhase5Tuning.LONG_CARD_ROOM.widthRatio * width;
+        // The letters of the text, a picture in it as one. Counted once for a waiting comment.
+        const lettersOf = item => { const kept = normalOf(item); return kept.letters ??= (kept.normalized?.messageRuns ?? []).reduce((sum, run) => sum + (run.type === 'text' ? overlayCore.segmentGraphemes(run.text).length : 1), 0); };
+        const isMiddleCard = (item, width) => item.semanticClass === 'SPECIAL' && item.payload.message.messageType === 'superChat' && !isLongCard(item, width) &&
+            lettersOf(item) >= window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM.middleLetters;
+        const sameRows = (one, other) => one.y < other.y + other.height - 0.01 && other.y + 0.01 < one.y + one.height;
+        // In a live chat the top rows are left to paid comments while one waits, so they are none that the others may use.
+        const rowsLeft = ({ surface, laneCount, lanePitch, exclusions }, kept) => overlayCore.countUsableLanes({ top: surface.top, laneCount, lanePitch,
+            exclusions: [...exclusions, ...state.currentChatMode === 'live' && laneCount >= 8 ? [{ y: surface.top, height: 3 * lanePitch }] : [], ...kept] });
+        // A Super Chat that has little time left to start.
+        const isDue = (item, now) => { const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM; return item.payload.message.messageType === 'superChat' &&
+            waitedFor(item, now) >= (state.currentChatMode === 'live' ? rule.liveLastMs : rule.lastMs) - rule.dueMs; };
+        // The long ones that have waited for so long, then the ones with little time left, each the oldest first, and then the others by their color.
+        const agedFirst = (items, now, width) => {
+            const aged = items.filter(item => isLongCard(item, width) && waitedFor(item, now) >= window.LiveFlowPhase5Tuning.LONG_CARD_ROOM.agedMs);
+            const due = items.filter(item => !aged.includes(item) && isDue(item, now));
+            return [...aged, ...due, ...byColor(items.filter(item => !aged.includes(item) && !due.includes(item)))];
+        };
+        function roomOnSurface({ now, surface, laneCount, lanePitch, active, exclusions, video, settings }) {
+            const rule = window.LiveFlowPhase5Tuning.LONG_CARD_ROOM, live = state.currentChatMode === 'live';
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < (hasOneRowCards(settings) ? rule.leastOneRowLanes : rule.leastLanes)) { room = null; roomRestsUntil = 0; return null; }
+            const items = state.phase3Runtime?.queue?.snapshot() ?? [], size = `${surface.width} ${surface.height}`;
+            // Another size of the picture has other rows.
+            if (size !== roomSurface) { room = null; roomRestsUntil = 0; roomSurface = size; }
+            // The other place, as long as its comment waits: never the same comment, never the same rows, and the rows that it leaves stay.
+            const other = longRoom && items.includes(longRoom.item) && now - longSince < window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM.longestMs ? longRoom : null;
+            const leavesRows = one => rowsLeft({ surface, laneCount, lanePitch, exclusions }, other ? [one, other] : [one]) >=
+                (other ? window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM : rule).leftLanes;
+            if (room) {
+                const over = now - room.at >= rule.longestMs;
+                if (over || !items.includes(room.item)) { roomRestsUntil = Math.min(now, room.at + rule.longestMs) + rule.restMs; room = null; }
+                else if (isShut(room, exclusions) || !leavesRows(room) || other && (room.item === other.item || sameRows(room, other))) room = null;
+            }
+            if (!room && now >= roomRestsUntil) for (const item of agedFirst(items.filter(one => one.semanticClass === 'SPECIAL'), now, surface.width)) {
+                const waited = waitedFor(item, now);
+                if (item === other?.item || item.payload.message.messageType !== 'superChat' || waited < rule.afterMs) continue;
+                const { size } = waiting.get(item) ?? {};
+                if (!size || !(size.width >= rule.widthRatio * surface.width || colorPlace(item) < rule.firstColors || isDue(item, now))) continue;
+                const place = soonestFor(item, { surface, lanePitch, active, exclusions: other ? [...exclusions, other] : exclusions, video });
+                // Not begun when it would most likely be over, or the comment too old, before the rows are free.
+                if (!place || place.waitMs > rule.surestMs || waited + place.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
+                if (!leavesRows(place)) continue;
+                room = { item, at: now, y: place.y, height: place.height };
+                break;
+            }
+            return room;
+        }
+
+        // Whether a comment that started now would leave the kept rows before the card could start there anyway.
+        function isOutInTime({ x, y, width, height, velocity }, kept, { surface, active, video }) {
+            const { size } = waiting.get(kept.item) ?? {}, card = size && speedFor(size, surface, video);
+            if (!(card > 0)) return false;
+            const { clearIn, PASS_KEPT_ROWS_MS } = window.LiveFlowPhase5Tuning, until = active.filter(run => sameRows(run, kept)).map(run => clearIn(run, surface, card));
+            return clearIn({ x, width, velocity }, surface, card) + PASS_KEPT_ROWS_MS / 1000 <= Math.max(0, ...until);
+        }
+
+        // The place for a long Super Chat, or in turn for one of a middle length, beside `held`, the rows that are kept at this moment by the
+        // rules above. Those go first: when they need the same comment or rows, or too few would be left, this one ends. It may be made anew
+        // elsewhere, within the same six seconds.
+        function longRoomOnSurface(place, held) {
+            const rule = window.LiveFlowPhase5Tuning.LONG_CARD_OWN_ROOM, { now, surface, laneCount, lanePitch, active, exclusions, video } = place;
+            const live = state.currentChatMode === 'live', items = state.phase3Runtime?.queue?.snapshot() ?? [], size = `${surface.width} ${surface.height}`;
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes || size !== longSurface) { longRoom = longSince = null; longRestsUntil = 0; longSurface = size; middleTurn = false; }
+            if ((!live && state.currentChatMode !== 'replay') || laneCount < rule.leastLanes) return null;
+            if (longSince !== null && (now - longSince >= rule.longestMs || longRoom && !items.includes(longRoom.item))) {
+                longRestsUntil = Math.min(now, longSince + rule.longestMs) + rule.restMs; longRoom = longSince = null;
+            }
+            const beside = held ? [held] : [];
+            const fits = one => one.item !== held?.item && !isShut(one, exclusions) && !beside.some(other => sameRows(one, other)) && rowsLeft(place, [...beside, one]) >= rule.leftLanes;
+            if (longRoom && !fits(longRoom)) longRoom = null;
+            if (!longRoom && now >= longRestsUntil) {
+                const long = items.filter(item => isLongCard(item, surface.width) && waitedFor(item, now) >= rule.afterMs);
+                const middle = items.filter(item => waitedFor(item, now) >= rule.middleAfterMs && isMiddleCard(item, surface.width));
+                // A place that had to move is still in the turn in which it was made.
+                const first = longSince === null ? middleTurn : !middleTurn;
+                for (const item of first ? [...middle, ...long] : [...long, ...middle]) {
+                    const waited = waitedFor(item, now);
+                    const soonest = soonestFor(item, { surface, lanePitch, active, exclusions: [...exclusions, ...beside], video });
+                    if (!soonest || soonest.waitMs > Math.min(rule.surestMs, rule.longestMs - (now - (longSince ?? now))) || waited + soonest.waitMs > (live ? rule.liveLastMs : rule.lastMs)) continue;
+                    const next = { item, y: soonest.y, height: soonest.height };
+                    if (!fits(next)) continue;
+                    longRoom = next;
+                    if (longSince === null) { longSince = now; middleTurn = isLongCard(item, surface.width); }
+                    break;
+                }
+            }
+            return longRoom;
         }
 
         function getCandidateProof(entry, geometryState, densityPolicy, step) {
@@ -823,7 +1078,7 @@
                 return { blockedReason: state.activeDanmaku.size > 0 ? 'SURFACE_RECT_MISMATCH' : 'CANDIDATE_GEOMETRY_INVALID' };
             }
             // Before the probe, which would have the positions worked out again.
-            const surfaceBounds = once('bounds', () => space.toLocal(state.overlaySurface.getBoundingClientRect()));
+            const surfaceBounds = once('bounds', () => readSurfaceBounds(space));
             const readActive = () => once('active', () => snapshotActiveGeometry(surfaceBounds, space));
             if (step) readActive();
             const plan = planImages(entry.payload.message, normalized, entry.payload.settingsSnapshot, true);
@@ -833,7 +1088,7 @@
                 const probe = createDanmakuNode(normalized, entry.payload.settingsSnapshot, null, plan);
                 if (!probe) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
                 state.overlaySurface.appendChild(probe);
-                const specialFit = applySpecialFit(probe, surface.width);
+                const specialFit = applySpecialFit(probe, surface.width, node => space.toLocal(node.getBoundingClientRect()));
                 if (specialFit?.result === 'UNREPRESENTABLE_SPECIAL') {
                     probe.remove();
                     return { unrepresentableSpecial: true };
@@ -847,28 +1102,18 @@
                 kept.size = { specialFit, width, height };
                 if (!fontsLoad && width > 0 && height > 0) kept.from = from;
             }
-            const { specialFit, width, height } = kept.size;
+            const { specialFit, width } = kept.size, height = settledHeight(kept.size.height, metricsOf(entry.payload.settingsSnapshot));
             if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
-            const laneCount = overlayCore.calculateLaneCount(surface.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
-            const playbackRate = state.currentChatMode === 'replay' ? media.video.playbackRate : 1;
-            const baseDuration = overlayCore.calculateCompensatedDanmakuDuration(surface.width, width);
-            const factor = state.currentChatMode === 'replay' ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
-            const baseVelocity = overlayCore.calculateDanmakuSpeed({
-                overlayWidth: surface.width,
-                commentWidth: width,
-                targetDurationMs: baseDuration && factor ? baseDuration * factor : null,
-                minSpeed: phase5Tuning.minimumSpeed * playbackRate,
-                maxSpeed: phase5Tuning.maximumSpeed * playbackRate
-            });
-            const velocity = window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseVelocity, width, surface.width,
-                phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
+            const rows = metricsOf(entry.payload.settingsSnapshot);
+            const laneCount = overlayCore.calculateLaneCount(surface.height, rows.lineHeight, rows.laneGap);
+            const velocity = speedOf(width, surface.width, overlayCore.calculateCompensatedDanmakuDuration(surface.width, width), media.video, specialFit);
             if (!Number.isFinite(velocity)) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const now = performance.now();
             const activeComments = readActive();
             if (!activeComments) return { blockedReason: 'CANDIDATE_GEOMETRY_INVALID' };
             const captionsEnabled = once('captions', () => isCaptionTrackEnabled(media.player));
             const reservedBottomLaneStart = captionsEnabled ? Math.max(0, laneCount - 2) : laneCount;
-            const lanePitch = phase5Tuning.lineHeight + phase5Tuning.laneGap;
+            const lanePitch = rows.lineHeight + rows.laneGap;
             const hardExclusions = geometryState.exclusionRegions.slice();
             if (reservedBottomLaneStart < laneCount) hardExclusions.push({
                 x: surfaceBounds.left,
@@ -887,8 +1132,8 @@
                 renderedHeight: height,
                 actualVelocity: velocity,
                 footprint: entry.footprint,
-                lineHeight: phase5Tuning.lineHeight,
-                laneGap: phase5Tuning.laneGap,
+                lineHeight: rows.lineHeight,
+                laneGap: rows.laneGap,
                 densityPolicy,
                 laneBandFractions: phase5Tuning.laneBandFractions,
                 interleavedAnchorStride: phase5Tuning.interleavedAnchorStride,
@@ -900,10 +1145,20 @@
             // The Renderer has lanes 0 to laneCount - 1. A lane below them would be refused after the selection.
             const inside = candidate => candidate.lane + candidate.laneSpan <= laneCount;
             if (!generated.candidates.some(inside)) return { blockedReason: 'NO_USABLE_LANE' };
-            // A paid comment is taller and never placed between lanes. While one has waited for a second, the top rows are left to it.
-            const paidRows = live && !special && laneCount >= 8 && state.phase3Runtime?.queue.snapshot().some(item =>
+            // A paid comment is taller and never placed between lanes. While one has waited for a second, the top rows are left to it,
+            // and to the streamer and the moderators.
+            const stream = streamSide(entry), paidRows = live && !special && !stream && laneCount >= 8 && state.phase3Runtime?.queue.snapshot().some(item =>
                 item.semanticClass === 'SPECIAL' && now - item.enqueuedAt >= 1000) ? 3 : 0;
-            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows;
+            const place = { now, surface: surfaceBounds, laneCount, lanePitch, active: activeComments, exclusions: hardExclusions, video: media.video };
+            const held = once('room', () => paidRoomOnSurface(place) ?? streamRoomOnSurface(place) ?? roomOnSurface({ ...place, settings: entry.payload.settingsSnapshot }));
+            // Rows for one of the stream side are for it alone. In the others, another paid comment may still start if it came before, and
+            // the stream side too, apart from those of the turn of a paid comment.
+            const mayPass = held && (held === streamRoom ? false : stream ? held !== paidRoom : special && entry.enqueuedAt < held.item.enqueuedAt);
+            const roomShut = held && held.item !== entry && !mayPass ? held : null;
+            // The rows for a long card, or one of a middle length, are for it and for the stream side alone.
+            const own = once('longRoom', () => longRoomOnSurface(place, held)), ownShut = own && own.item !== entry && !stream ? own : null;
+            const reachable = candidate => inside(candidate) && candidate.lane >= paidRows && ![roomShut, ownShut].some(one => one && sameRows(candidate.rectangle, one) &&
+                !((one === room || one === longRoom) && isOutInTime(candidate.rectangle, one, place)));
             if (!generated.candidates.some(reachable)) return { blockedReason: 'ACTIVE_DANMAKU_HORIZONTAL' };
             const decorate = (candidates) => candidates.filter(reachable).map((candidate) => Object.freeze({ ...candidate, specialFit, settingsSnapshot: entry.payload.settingsSnapshot,
                 rectangle: Object.freeze({ ...candidate.rectangle, snapshotAt: now / 1000, occlusionHistoryKnown: true }),
@@ -926,6 +1181,8 @@
             settingsSnapshot = state.runtimeSettings, evidenceLease = null, productLease = null, productAttempt = null) {
             if (rendererCleanupDepth.get(document)) return { status: 'drop' };
             if (!isEffectiveDisplayActive()) return { status: 'drop' };
+            // Taken back since it was chosen. It does not start, and it leaves the queue with its own reason.
+            if (dependencies.wasTaken?.(message) === true) return { status: 'drop' };
             const media = getCurrentMainMedia();
             if (!media || !overlayCore?.isRendererTargetCurrent?.({
                 scheduledGeneration,
@@ -957,11 +1214,14 @@
             }
 
             const space = readPlayerSpace(player);
-            const surfaceRect = surfaceInUse(readVideoSurface(media, space));
+            const seenRect = readVideoSurface(media, space), surfaceRect = surfaceInUse(seenRect);
             if (!surfaceRect) return { status: 'drop' };
             if (!applyOverlaySurfaceRect(surfaceRect)) return { status: 'drop' };
+            // Drawing only. It has no answer, and no effect on this launch.
+            try { dependencies.surfaceReady?.(state.overlaySurface, space, seenRect); } catch { /* The comment is drawn without a mask. */ }
 
-            const laneCount = overlayCore.calculateLaneCount(surfaceRect.height, phase5Tuning.lineHeight, phase5Tuning.laneGap);
+            const rows = metricsOf(settingsSnapshot), lanePitch = rows.lineHeight + rows.laneGap;
+            const laneCount = overlayCore.calculateLaneCount(surfaceRect.height, rows.lineHeight, rows.laneGap);
             if (laneCount <= 0) return { status: 'drop' };
             const anchorCount = Math.max(1, laneCount * 2 - 1);
             if (state.laneStates.length !== anchorCount) {
@@ -994,32 +1254,20 @@
             }
             const special = normalized.messageType === 'superChat' || normalized.messageType === 'superSticker';
             state.overlaySurface.appendChild(node);
-            const specialFit = applySpecialFit(node, surfaceRect.width);
+            const specialFit = applySpecialFit(node, surfaceRect.width, node => space.toLocal(node.getBoundingClientRect()));
             if (!specialFit || specialFit.result === 'UNREPRESENTABLE_SPECIAL') {
                 forgetSizes();
                 node.remove();
                 return { status: 'drop' };
             }
-            const renderedRect = space.toLocal(node.getBoundingClientRect());
+            const reported = space.toLocal(node.getBoundingClientRect()), renderedRect = { width: reported.width, height: settledHeight(reported.height, rows) };
             // An image may come while the player is shown at another size than now. The comment is then read in the same way again.
-            if (productAttempt) try { dependencies.images?.measured(node, renderedRect, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
+            if (productAttempt) try { dependencies.images?.measured(node, reported, () => readPlayerSpace(player)?.toLocal(node.getBoundingClientRect()) ?? { width: 0, height: 0 }); } catch { /* Text only. */ }
             const metrics = overlayCore.createRenderedTextMetrics(normalized.text, renderedRect.width);
             const commentWidth = metrics?.renderedWidth;
-            const baseDurationMs = overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth);
-            const playbackRate = state.currentChatMode === 'replay' ? video.playbackRate : 1;
-            const replayFactor = state.currentChatMode === 'replay' ? overlayCore.calculateReplayPlaybackRateFactor(playbackRate) : 1;
-            const targetDurationMs = baseDurationMs && replayFactor ? baseDurationMs * replayFactor : null;
-            const baseSpeed = overlayCore.calculateDanmakuSpeed({
-                overlayWidth: surfaceRect.width,
-                commentWidth,
-                targetDurationMs,
-                minSpeed: phase5Tuning.minimumSpeed * playbackRate,
-                maxSpeed: phase5Tuning.maximumSpeed * playbackRate
-            });
-            const speed = window.LiveFlowPhase5Tuning.applyLengthAwareVelocity(baseSpeed, commentWidth, surfaceRect.width,
-                phase5Tuning.lengthVelocity, phase5Tuning.maximumSpeed * playbackRate);
+            const speed = speedOf(commentWidth, surfaceRect.width, overlayCore.calculateCompensatedDanmakuDuration(surfaceRect.width, commentWidth), video, specialFit);
             const commitAt = performance.now();
-            const currentBounds = space.toLocal(state.overlaySurface.getBoundingClientRect());
+            const currentBounds = readSurfaceBounds(space);
             const commitRectangle = { ...launchProof?.rectangle, snapshotAt: commitAt / 1000, occlusionHistoryKnown: true };
             const refreshedGeometry = state.subtitleGeometryAdapter?.refresh();
             const activeGeometry = snapshotActiveGeometry(currentBounds, space);
@@ -1042,6 +1290,7 @@
                 node.remove();
                 return { status: 'drop' };
             }
+            if (special) lastPaidAt = now;
             const laneSpan = 1;
             const anchorIndex = Number.isInteger(launchProof?.anchorIndex) && launchProof.anchorIndex >= 0 && launchProof.anchorIndex < anchorCount ? launchProof.anchorIndex : -1;
             if (anchorIndex < 0 || !Number.isFinite(launchProof?.lane)) {
@@ -1076,7 +1325,7 @@
                 node.remove();
                 return { status: 'drop' };
             }
-            node.style.top = `${launchProof.lane * (phase5Tuning.lineHeight + phase5Tuning.laneGap)}px`;
+            node.style.top = `${launchProof.lane * lanePitch}px`;
             if (productAttempt) {
                 if (!productAttempt.current()) return { status: 'drop' };
                 productAttempt.started = true;
@@ -1117,7 +1366,7 @@
                 node,
                 visualFootprint: Object.freeze({ width: commentWidth, height: renderedRect.height, anchorLane: launchProof.lane, logicalLaneSpan: 1 }),
                 trajectory: Object.freeze({ startTimeMs: now, startX: currentBounds.right,
-                    y: currentBounds.top + launchProof.lane * (phase5Tuning.lineHeight + phase5Tuning.laneGap),
+                    y: currentBounds.top + launchProof.lane * lanePitch, offset: launchProof.lane * lanePitch,
                     width: commentWidth, height: renderedRect.height, velocity: speed, anchorIndex,
                     semanticClass: special ? 'SPECIAL' : 'NORMAL' })
             };
@@ -1163,9 +1412,9 @@
                 if (signal === geometryCore.DIRTY_SIGNALS.RESIZE) noteSurface();
                 return marked;
             },
-            noteSurface, forgetSizes,
-            snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, isCaptionTrackEnabled,
-            createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt,
+            noteSurface, surfaceFrame, forgetSizes,
+            snapshotActiveGeometry, isOwnDrawing, readSubtitleGeometry, readCaptionBoxes, isCaptionTrackEnabled,
+            createDanmakuNode, applySpecialFit, getCandidateProof, renderDanmaku, registerAttempt, keptLease,
             prepareDanmaku,
             recognizeProof(proof) { const receipt = lifecycleProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
             recognizeRuntimeProof(proof) { const receipt = runtimeProofs?.get(proof); return receipt ? Object.freeze({ ...receipt }) : null; },
@@ -1188,17 +1437,18 @@
         const faults = privateEntry ? new Set() : null;
         const dispositionProofs = privateEntry ? new WeakMap() : null;
         let dispositionProofCount = 0;
-        let active = null, delivering = false, processing = false;
+        let active = null, delivering = false, processing = false, keptCount = 0;
         const pacer = overlayCore?.createArrivalPacer?.() ?? null;
         const isSpecial = message => message.messageType === 'superChat' || message.messageType === 'superSticker';
-        // One release time for each comment, in their order. A paid comment is not held.
+        // One release time for each comment, in their order. A paid comment and one of the streamer or a moderator is not held.
+        const isHeld = message => !isSpecial(message) && !['owner', 'moderator'].includes(message.authorRole);
         function planReleases(runtime, messages) {
             if (state.currentChatMode !== 'live' || !pacer) return null;
             const waiting = runtime.queue.snapshot(), now = performance.now();
-            const times = pacer.plan({ now, count: messages.filter(message => !isSpecial(message)).length, waiting: waiting.length,
+            const times = pacer.plan({ now, count: messages.filter(isHeld).length, waiting: waiting.length,
                 heldUntil: waiting.reduce((latest, item) => Math.max(latest, item.releaseAt ?? now), now) });
             let index = 0;
-            return messages.map(message => isSpecial(message) ? undefined : times[index++]);
+            return messages.map(message => isHeld(message) ? times[index++] : undefined);
         }
         function productInvalidated(lease) {
             return (typeof privateEntry?.isProductInvalidated === 'function' &&
@@ -1251,7 +1501,8 @@
         }
         function enqueue(runtime, payload, options, index, productLease) {
             if (productInvalidated(productLease)) return false;
-            if (state.currentChatMode === 'live') runtime?.makeRoom?.();
+            // A comment that is pushed out at once by the one that comes looks like one that was never taken in, and ends the accounting.
+            runtime?.makeRoom?.();
             return active ? observeAdmission(runtime, active.visible[index], payload, options, productLease)
                 : runtime.enqueue(payload, options);
         }
@@ -1391,7 +1642,8 @@
             windowStartMs, windowEndMs, facts }) || null;
     }
 
-    function scheduleDanmakuBatch(messages, pendingOwner = null, productLease) {
+    // `kept`: comments of an older place, from the memory of the page, for a live picture behind its head. They are no batch of an answer.
+    function scheduleDanmakuBatch(messages, pendingOwner = null, productLease, kept = false) {
         if (productInvalidated(productLease)) return;
         if (!isEffectiveDisplayActive()) {
             if (active) markScheduled('DISPLAY_SUPPRESSED');
@@ -1403,6 +1655,11 @@
             (state.currentChatMode === 'live' && media.video.seeking === true)) {
             if (active) markScheduled('MEDIA_SUPPRESSED');
             state.phase3Runtime?.clear();
+            return;
+        }
+        // The picture is behind the head of the live: what comes now is not of its time. What waits for the picture stays.
+        if (!kept && state.currentChatMode === 'live' && dependencies.behind?.() === true) {
+            if (active) markScheduled('MEDIA_SUPPRESSED');
             return;
         }
         if (productInvalidated(productLease)) return;
@@ -1420,13 +1677,14 @@
         if (productInvalidated(productLease)) return;
         const scheduledGeneration = state.rendererGeneration;
         const scheduledVideo = media.video;
-        const launchSettingsSnapshot = state.runtimeSettings;
+        const launchSettingsSnapshot = state.runtimeSettings, taken = dependencies.takenBack?.(kept);
         const visibleMessages = Array.isArray(messages)
             ? messages.filter((message, index) => {
-                const visible = overlayCore.isMessageVisibleForSettings(message, launchSettingsSnapshot);
+                const gone = taken?.(message) === true;
+                const visible = !gone && overlayCore.isMessageVisibleForSettings(message, launchSettingsSnapshot);
                 if (active) {
                     const original = active.scheduled[index];
-                    if (visible) active.visible.push(original); else record(original, 'VISIBILITY_FILTERED');
+                    if (visible) active.visible.push(original); else record(original, gone ? 'RETRACTED' : 'VISIBILITY_FILTERED');
                 }
                 return visible;
             })
@@ -1434,10 +1692,10 @@
         if (productInvalidated(productLease)) return;
         observeCurrentWindowSourceActivity(runtime, visibleMessages, media, productLease);
         if (productInvalidated(productLease)) return;
-        const releases = planReleases(runtime, visibleMessages);
+        const releases = kept ? null : planReleases(runtime, visibleMessages);
         visibleMessages.forEach((message, index) => {
             if (productInvalidated(productLease)) return;
-            if (enqueue(runtime, {
+            const payload = {
             message,
             ...(typeof privateEntry?.isProductCurrent === 'function' ? { productLease } : {}),
             pendingOwner,
@@ -1445,8 +1703,10 @@
             pageLifecycleGeneration: state.currentPageLifecycleGeneration,
             video: scheduledVideo,
             settingsSnapshot: launchSettingsSnapshot
-        }, {
-            id: message.id || `${scheduledGeneration}:${performance.now()}:${index}`,
+            };
+            if (kept) privateEntry?.markKept?.(payload);
+            if (enqueue(runtime, payload, {
+            id: (kept ? `kept:${++keptCount}:` : '') + (message.id || `${scheduledGeneration}:${performance.now()}:${index}`),
             enqueuedAt: performance.now(),
             ...(releases?.[index] === undefined ? {} : { releaseAt: releases[index] }),
             rendererType: message.messageType === 'superChat'
@@ -1456,7 +1716,7 @@
                 ? { width: 520, height: 68, kind: 'SPECIAL' }
                 : { width: 720, height: phase5Tuning.lineHeight, kind: 'NORMAL' }
             }, index, productLease)) {
-                dependencies.admitted?.(message, launchSettingsSnapshot);
+                dependencies.admitted?.(message, launchSettingsSnapshot, kept);
             }
         });
         if (productInvalidated(productLease)) return;
@@ -1473,6 +1733,13 @@
             isProofDelivering: () => delivering || processing,
             proofCoverage: () => dispositionProofCount,
             scheduleDanmakuBatch(messages, owner, productLease) { guard(); return scheduleDanmakuBatch(messages, owner, productLease); },
+            // Null while an answer is on its way through: whoever asks then has to ask again after it.
+            showKept(messages, owner, productLease) {
+                if (processing || delivering) return null;
+                const run = () => scheduleDanmakuBatch(messages, (getPending ? getPending() : pending).clonePendingOwner(owner), productLease, true);
+                if (typeof privateEntry?.withProductReceiver === 'function') privateEntry.withProductReceiver(productLease, run); else run();
+                return true;
+            },
             currentSourceActivityBinding, registerBatch, processRegisteredBatch,
             observationStatus: () => Object.freeze({ state: !faults ? 'DORMANT' : faults.size ? 'UNKNOWN' : 'OBSERVING',
                 faults: Object.freeze(faults ? [...faults] : []), scopeClosure: 'NOT_IMPLEMENTED' })
@@ -1528,11 +1795,13 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         off:['',''],flow:['›››››','','movingFlow'],wait:['⋯','shortWait','movingWait'],
         prepare:['⋯','shortPrepare','movingPrepare'],pause:['Ⅱ','','movingPause'],
         ad:['AD','','movingAd'],reset:['⋯','shortPrepare','movingReset'],auto:['⋯','shortAuto','movingAuto'],
-        unknown:['―','','movingUnknown'],none:['―','movingNone','movingNone'],stop:['⚠','shortStop','movingStop']
+        unknown:['―','','movingUnknown'],none:['―','movingNone','movingNone'],stop:['⚠','shortStop','movingStop'],
+        // The picture of a live is behind its head: with the comments of that place, or without any.
+        past:['‹‹','shortPast','movingPast'],behind:['―','shortBehind','movingBehind']
     });
     // What is read out, and what has words to open. A restart is over at once, so there is nothing to open.
-    const NOTIFY=new Set(['ad','reset','auto','unknown','none','stop']);
-    const OPENS=new Set(['ad','auto','unknown','none','stop']);
+    const NOTIFY=new Set(['ad','reset','auto','unknown','none','stop','past','behind']);
+    const OPENS=new Set(['ad','auto','unknown','none','stop','past','behind']);
     function displayState(){
         if(busy&&!flowing)return 'reset';
         if(message==='movingStop')return 'stop';
@@ -1544,6 +1813,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(media==='ended')return 'wait';
         if(media==='pause')return 'pause';
         if(!owner||owner.admitted?.()!==true)return 'prepare';
+        const place=owner.place?.();
+        if(place==='SYNC')return 'past';
+        if(place==='HOLD')return 'behind';
         return flowing?'flow':'wait';
     }
     // Both are the end for this page. A new page is a new start, and only the viewer can ask for it.
@@ -1581,6 +1853,57 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         paint();
         try{reloadPage();}catch{/* The notice stays; there is no second try. */}
     }
+    // The area without comments. The bar holds only which row is open; the area itself belongs to the owner.
+    let areaRow='', areaNote='', areaWasEditing=false;
+    function areaOf(){return owner&&isCurrent(owner)&&!navigating&&!recovering()?owner.area??null:null;}
+    function areaReady(event,name){
+        const next=placement();
+        return event.isTrusted===true&&!disposed&&loaded&&!!next&&!!mounted?.bar.isConnected&&mounted[name]===event.currentTarget&&
+            mounted.bar.parentNode===next.parent&&mounted.bar.nextSibling===next.before;
+    }
+    function openArea(event){
+        const area=areaOf();
+        if(!area||!areaReady(event,'area'))return;
+        if(areaRow){closeArea(area);return;}
+        const answer=area.begin();
+        areaRow=answer==='ok'?'edit':'info';
+        areaNote=answer==='ok'?'':answer==='size'?'areaTooSmall':'areaBusy';
+        paint();
+    }
+    function closeArea(area){areaRow='';areaNote='';area.cancel();paint();mounted?.area.focus?.({preventScroll:true});}
+    function runArea(name,run){return event=>{const area=areaOf();if(area&&areaRow&&areaReady(event,name))run(area);};}
+    function areaKey(event){
+        const area=areaOf();
+        if(event.isTrusted!==true||event.key!=='Escape'||!area||!areaRow)return;
+        event.preventDefault();event.stopPropagation();closeArea(area);
+    }
+    function paintArea(set){
+        const {bar,area:button,panel,note,modes,areaApply,areaClear}=mounted, area=areaOf(), state=area?.state()??null;
+        // An editing whose row cannot be shown ends.
+        if(!area&&owner?.area?.state().editing)owner.area.interrupt();
+        if(!state||areaRow==='edit'&&!state.editing||areaRow==='info'&&areaNote===''){areaRow='';areaNote='';}
+        const [mark,name]=!state?.area?['none','avoidArea']:state.paused?['rest','avoidAreaPaused']:['on','avoidAreaActive'], shown=getUiMessage(name);
+        if(bar.dataset.areaState!==mark)bar.dataset.areaState=mark;
+        set(button,'aria-label',shown);set(button,'title',shown);
+        const off=!state||!state.area&&!state.editing&&(!enabled||media==='ad');
+        if(button.disabled!==off)button.disabled=off;
+        set(button,'aria-expanded',String(!!areaRow));
+        // The row closes by itself when the editing ends. A focus that would be lost goes back to the button.
+        if(areaWasEditing&&!state?.editing&&!off&&!document.hidden&&!document.fullscreenElement&&
+            (!document.activeElement||document.activeElement===document.body||panel.contains(document.activeElement)))button.focus?.({preventScroll:true});
+        areaWasEditing=!!state?.editing;
+        if(bar.dataset.area!==areaRow)bar.dataset.area=areaRow;
+        const text=!areaRow?'':getUiMessage(areaRow==='info'?areaNote:state.judge==='small'?'areaSmall':state.judge==='large'?'areaLarge':'areaGuide');
+        if(note.data!==text)note.data=text;
+        const tone=areaRow==='edit'&&state.judge!=='ok'?'reason':'';
+        if(bar.dataset.areaNote!==tone)bar.dataset.areaNote=tone;
+        const invalid=areaRow!=='edit'||state.judge!=='ok';
+        if(areaApply.disabled!==invalid)areaApply.disabled=invalid;
+        if(areaClear.disabled===!!state?.area)areaClear.disabled=!state?.area;
+        const choose=areaRow==='edit'&&state.modes;
+        if(bar.dataset.areaModes!==String(choose))bar.dataset.areaModes=String(choose);
+        for(const [name,node] of modes)set(node,'aria-pressed',String(state?.mode===name));
+    }
     const {document, LiveFlowOverlayCore: core, LiveFlowSettingsCore: settings} = realm;
     const storage = api.storage;
     let mounted = null, styleNode = null, owner = null;
@@ -1605,9 +1928,27 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         shortWait:"Waiting",
         shortAuto:"Resuming",
         shortStop:"Reload",
+        shortPast:"Earlier scene",
+        shortBehind:"No comments",
+        movingPast:"The video is behind the live. Comments of this scene are shown.",
+        movingBehind:"The video is behind the live, and the comments of this scene are not available. Press LIVE in the player to go back to the newest ones.",
         reloadPage:"Reload page",
         cancel:"Cancel",
+        avoidArea:"Avoid area",
+        avoidAreaActive:"Area active",
+        avoidAreaPaused:"Area paused",
+        areaGuide:"Drag to choose an area. Drag inside to move it, or a corner to resize it.",
+        areaSmall:"Too small. Make each side at least 5% of the video.",
+        areaLarge:"Too large. Use up to half of the video.",
+        areaTooSmall:"The video is too small to choose an area (480 × 270 or more).",
+        areaBusy:"Not available now (for example, during an ad or in full screen).",
+        areaApply:"Apply",
+        areaClear:"Remove",
+        areaMove:"Move",
+        areaTopLeft:"Top left",
+        areaBottomRight:"Bottom right",
         managementBarLabel: 'LiveFlow controls',
+        areaFrame:"Area without danmaku. Arrow keys move it, Shift and arrow keys resize it, Enter applies, Escape cancels.",
         liveFlowOn: 'LiveFlow ON',
         liveFlowOff: 'LiveFlow OFF'
     });
@@ -1685,7 +2026,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 font: inherit;
                 cursor: pointer;
             }
-            #${MANAGEMENT_BAR_ID} .liveflow-restart { margin-left: auto; font-size: 22px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-restart { margin-left: auto; }
             #${MANAGEMENT_BAR_ID} .liveflow-restart:disabled { opacity:.5; cursor:default; }
             #${MANAGEMENT_BAR_ID} .liveflow-detail {
                 position: absolute;
@@ -1746,7 +2087,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             }
             #${MANAGEMENT_BAR_ID} .liveflow-state-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
             #${MANAGEMENT_BAR_ID} .liveflow-state:disabled { cursor: default; }
-            #${MANAGEMENT_BAR_ID} button:hover:enabled { background: color-mix(in srgb, currentColor 9%, transparent); }
+            #${MANAGEMENT_BAR_ID} button:hover:enabled { background-color: color-mix(in srgb, currentColor 9%, transparent); }
             #${MANAGEMENT_BAR_ID}[data-detail="true"] .liveflow-state { background: color-mix(in srgb, currentColor 14%, transparent); }
             #${MANAGEMENT_BAR_ID} .liveflow-info { display: none; }
             #${MANAGEMENT_BAR_ID}[data-opens="true"] .liveflow-info {
@@ -1770,13 +2111,75 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
                 gap: 8px;
                 padding-bottom: 6px;
             }
-            #${MANAGEMENT_BAR_ID} .liveflow-reload button { border: 1px solid currentColor; padding: 0 12px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-detail, #${MANAGEMENT_BAR_ID} .liveflow-reload { order: 1; }
+            /* One accent for the bar and for the frame over the video, in each theme. */
+            #${MANAGEMENT_BAR_ID}, #liveflow-avoid-layer { --liveflow-accent: #3ea6ff; --liveflow-on-accent: #0f0f0f; --liveflow-invalid: #ff8983; }
+            :root:not([dark]) #${MANAGEMENT_BAR_ID}, :root:not([dark]) #liveflow-avoid-layer { --liveflow-accent: #065fd4; --liveflow-on-accent: #fff; --liveflow-invalid: #c00; }
+            #${MANAGEMENT_BAR_ID} .liveflow-restart, #${MANAGEMENT_BAR_ID} .liveflow-area { border-radius: 22px; }
+            #${MANAGEMENT_BAR_ID} .liveflow-icon {
+                display: block;
+                width: 22px;
+                height: 22px;
+                margin: auto;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                pointer-events: none;
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-area:disabled { opacity: .5; cursor: default; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area[aria-expanded="true"] { background-color: color-mix(in srgb, currentColor 14%, transparent); }
+            /* The sign inside the frame tells the state without its colour. */
+            #${MANAGEMENT_BAR_ID} .liveflow-area-on, #${MANAGEMENT_BAR_ID} .liveflow-area-rest { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area-on, #${MANAGEMENT_BAR_ID}[data-area-state="rest"] .liveflow-area-rest { display: inline; }
+            #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area {
+                color: var(--liveflow-accent);
+                background-color: color-mix(in srgb, var(--liveflow-accent) 14%, transparent);
+            }
+            #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area:hover:enabled, #${MANAGEMENT_BAR_ID}[data-area-state="on"] .liveflow-area[aria-expanded="true"] {
+                background-color: color-mix(in srgb, var(--liveflow-accent) 24%, transparent);
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-row { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-area="edit"] .liveflow-area-row, #${MANAGEMENT_BAR_ID}[data-area="info"] .liveflow-area-row {
+                display: flex;
+                order: 2;
+                flex: 1 0 100%;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 4px;
+                box-sizing: border-box;
+                max-width: 100%;
+                padding-bottom: 4px;
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-note { flex: 1 1 16em; min-width: 0; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; color: color-mix(in srgb, currentColor 75%, transparent); }
+            #${MANAGEMENT_BAR_ID}[data-area-note="reason"] .liveflow-area-note { color: var(--liveflow-invalid); }
+            /* A pill of 36 pixels inside a button of 44: the rest is a border that nobody sees but every finger finds. */
+            #${MANAGEMENT_BAR_ID} .liveflow-primary, #${MANAGEMENT_BAR_ID} .liveflow-secondary, #${MANAGEMENT_BAR_ID} .liveflow-area-mode {
+                border: solid transparent;
+                border-width: 4px 0;
+                border-radius: 22px;
+                padding: 0 16px;
+                background-clip: padding-box;
+            }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary { color: var(--liveflow-on-accent); background-color: var(--liveflow-accent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:hover:enabled { background-color: color-mix(in srgb, var(--liveflow-accent) 86%, var(--liveflow-on-accent)); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:active:enabled { background-color: color-mix(in srgb, var(--liveflow-accent) 74%, var(--liveflow-on-accent)); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:focus-visible { outline-color: var(--liveflow-accent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-primary:disabled { color: inherit; background-color: color-mix(in srgb, currentColor 14%, transparent); opacity: .5; cursor: default; }
+            #${MANAGEMENT_BAR_ID} .liveflow-secondary:active:enabled, #${MANAGEMENT_BAR_ID} .liveflow-area-mode:active:enabled { background-color: color-mix(in srgb, currentColor 18%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-mode[aria-pressed="true"] { color: var(--liveflow-accent); background-color: color-mix(in srgb, var(--liveflow-accent) 14%, transparent); }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-modes { display: none; }
+            #${MANAGEMENT_BAR_ID}[data-area-modes="true"] .liveflow-area-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+            #${MANAGEMENT_BAR_ID}[data-area="info"] .liveflow-area-apply { display: none; }
+            #${MANAGEMENT_BAR_ID} .liveflow-area-clear:disabled { display: none; }
             #${MANAGEMENT_BAR_ID}[data-state="flow"] .liveflow-state {
                 color: var(--yt-spec-call-to-action, #3ea6ff);
                 letter-spacing: 3px;
                 animation: liveflow-read-indicator 1.2s ease-in-out infinite alternate;
             }
-            .liveflow-danmaku { display: inline-flex; align-items: center; gap: 6px; max-width: none; white-space: nowrap; }
+            /* One outline and never two: a comment has the shadow of its role, a card the stroke below. */
+            .liveflow-danmaku { display: inline-flex; align-items: center; gap: 6px; max-width: none; white-space: nowrap; -webkit-text-stroke: 0; }
             .liveflow-danmaku-avatar { flex: 0 0 22px; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
             .liveflow-danmaku-author { flex: 0 0 auto; font-weight: 700; }
             .liveflow-danmaku-message { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; }
@@ -1785,15 +2188,17 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             .liveflow-danmaku-special-header, .liveflow-danmaku-special-body { display: flex; min-width: 0; align-items: center; gap: 6px; }
             .liveflow-danmaku-special-header { flex: 0 0 28px; white-space: nowrap; }
             .liveflow-danmaku-special-body { flex: 1 1 28px; overflow: visible; white-space: nowrap; }
+            .liveflow-danmaku-special.liveflow-danmaku-one-row { flex-direction: row; align-items: center; gap: 8px; min-width: 0; min-height: 36px; }
+            .liveflow-danmaku-one-row > .liveflow-danmaku-special-header, .liveflow-danmaku-one-row > .liveflow-danmaku-special-body { flex: 0 0 auto; }
             .liveflow-danmaku-special .liveflow-danmaku-message { flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; overflow-wrap: normal; }
             .liveflow-danmaku-special .liveflow-danmaku-author { flex: 0 0 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; color: #fff; }
             .liveflow-danmaku-amount { flex: 0 0 auto; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.25); color: #fff; font-weight: 700; }
             .liveflow-danmaku-sticker { flex: 0 0 32px; width: 32px; height: 32px; object-fit: contain; }
-            .liveflow-danmaku[data-author-role="guest"] { color: #fff; -webkit-text-stroke: 1.4px #101010; paint-order: stroke fill; }
-            .liveflow-danmaku[data-author-role="member"] { color: #66e08a; -webkit-text-stroke: 1.1px #0b2011; paint-order: stroke fill; }
-            .liveflow-danmaku[data-author-role="moderator"] { color: #70b7ff; -webkit-text-stroke: 1.1px #0e2338; paint-order: stroke fill; }
-            .liveflow-danmaku[data-author-role="owner"] { color: #ffd75e; -webkit-text-stroke: 1.1px #302709; paint-order: stroke fill; }
-            .liveflow-danmaku.liveflow-danmaku-special { -webkit-text-stroke: .8px rgba(0,0,0,.85); paint-order: stroke fill; }
+            .liveflow-danmaku[data-author-role="guest"] { color: #fff; text-shadow: ${core.createOutlineShadow(2.4, '#404040')}; }
+            .liveflow-danmaku[data-author-role="member"] { color: #99ffaa; text-shadow: ${core.createOutlineShadow(1.1, '#0b2011')}; }
+            .liveflow-danmaku[data-author-role="moderator"] { color: #70b7ff; text-shadow: ${core.createOutlineShadow(1.1, '#0e2338')}; }
+            .liveflow-danmaku[data-author-role="owner"] { color: #ffd75e; text-shadow: ${core.createOutlineShadow(1.1, '#302709')}; }
+            .liveflow-danmaku.liveflow-danmaku-special { text-shadow: none; -webkit-text-stroke: .8px rgba(0,0,0,.85); paint-order: stroke fill; }
             .liveflow-danmaku img { -webkit-text-stroke: 0; }
             @keyframes liveflow-read-indicator { from { opacity: .35; } to { opacity: 1; } }
             @media (prefers-reduced-motion: reduce) {
@@ -1805,6 +2210,18 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         write(parent, style, true, () => parent.appendChild(style));
     }
 
+    // A picture on a button, made of our own lines. The name and the state of the button are told by its label.
+    function icon(...lines) {
+        const space='http://www.w3.org/2000/svg', picture=document.createElementNS(space,'svg');
+        for(const [key,value] of [['class','liveflow-icon'],['viewBox','0 0 24 24'],['aria-hidden','true'],['focusable','false']])picture.setAttribute(key,value);
+        for(const [name,shape] of lines){
+            const path=document.createElementNS(space,'path');
+            if(name)path.setAttribute('class',name);
+            path.setAttribute('d',shape);
+            picture.appendChild(path);
+        }
+        return picture;
+    }
     function createBar() {
         const bar = document.createElement('div');
         bar.id = MANAGEMENT_BAR_ID;
@@ -1839,7 +2256,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const reset=document.createElement('button');
         reset.type='button';
         reset.className='liveflow-restart';
-        reset.textContent='↻';
+        reset.append(icon(['','M18.58 14.39A7 7 0 1 1 16.95 7.05L19.5 9.6M19.5 5v4.6h-4.6']));
         reset.title=getUiMessage('restartMoving');
         reset.setAttribute('aria-label',reset.title);
         reset.addEventListener('click',restart);
@@ -1855,12 +2272,41 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         actions.className='liveflow-reload';
         for(const [button,key,run] of [[confirm,'reloadPage',confirmReload],[cancel,'cancel',cancelReload]]){
             button.type='button';
+            button.className=run===confirmReload?'liveflow-primary':'liveflow-secondary';
             button.textContent=getUiMessage(key);
             button.addEventListener('click',run);
         }
         actions.append(confirm,cancel);
-        bar.append(toggle,state,reset,status,actions);
-        return {bar,toggle,label,state,stateText,reset,status,text,actions,confirm,cancel};
+        const press=(name,key,run)=>{
+            const button=document.createElement('button');
+            button.type='button';
+            button.className=name;
+            if(key)button.textContent=getUiMessage(key);
+            button.addEventListener('click',run);
+            return button;
+        };
+        const area=press('liveflow-area','',openArea);
+        area.append(icon(['','M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3'],
+            ['liveflow-area-on','M8.5 12.2l2.5 2.5 4.6-5.2'],['liveflow-area-rest','M10 9.5v5M14 9.5v5']));
+        const panel=document.createElement('span'), noteLine=document.createElement('span'), note=document.createTextNode(''), choice=document.createElement('span');
+        panel.className='liveflow-area-row';
+        panel.id=MANAGEMENT_BAR_ID+'-area';
+        panel.addEventListener('keydown',areaKey);
+        area.setAttribute('aria-controls',panel.id);
+        noteLine.className='liveflow-area-note';
+        noteLine.setAttribute('role','status');
+        noteLine.append(note);
+        choice.className='liveflow-area-modes';
+        const modes=[['move','areaMove'],['tl','areaTopLeft'],['br','areaBottomRight']].map(([name,key])=>
+            [name,press('liveflow-area-mode',key,runArea('mode-'+name,area=>area.mode(name)))]);
+        choice.append(...modes.map(([,button])=>button));
+        const areaApply=press('liveflow-area-apply liveflow-primary','areaApply',runArea('areaApply',area=>area.confirm()));
+        const areaCancel=press('liveflow-area-cancel liveflow-secondary','cancel',runArea('areaCancel',area=>closeArea(area)));
+        const areaClear=press('liveflow-area-clear liveflow-secondary','areaClear',runArea('areaClear',area=>{area.clear();closeArea(area);}));
+        panel.append(noteLine,choice,areaApply,areaCancel,areaClear);
+        bar.append(toggle,state,reset,status,actions,area,panel);
+        return {bar,toggle,label,state,stateText,reset,status,text,actions,confirm,cancel,area,panel,note,modes,areaApply,areaCancel,areaClear,
+            ...Object.fromEntries(modes.map(([name,button])=>['mode-'+name,button]))};
     }
     function paint() {
         if (!mounted) return;
@@ -1883,6 +2329,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if(mounted.text.data!==(important?described:''))mounted.text.data=important?described:'';
         mounted.reset.disabled=navigating||busy||!loaded||!enabled||!owner||!!recovering();
         if(mounted.reset.getAttribute('aria-busy')!==String(busy))mounted.reset.setAttribute('aria-busy',String(busy));
+        paintArea(set);
         const view = core.getManagementBarViewModel({userEnabled:enabled,readState,
             enabledLabel:getUiMessage('liveFlowOn'),disabledLabel:getUiMessage('liveFlowOff')});
         for (const key of ['enabled','readState','statusShape']) {
@@ -1895,13 +2342,17 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         if (toggle.disabled === loaded) toggle.disabled = !loaded;
     }
     function remove(node) {
+        // Without its bar an editing could not be ended.
+        if (node && node === mounted?.bar) owner?.area?.interrupt();
         const parent = node?.parentNode;
         if (parent && node.ownerDocument === document)
             write(parent, node, false, () => parent.removeChild(node));
     }
     function invalidate() {
+        const last = owner;
         flowing = false;
         owner = null;
+        last?.area?.interrupt();
         readState = 'idle';
         paint();
     }
@@ -1934,7 +2385,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         paint();
     }
     return Object.freeze({
-        notice,navigation(type){navigating=type==="yt-navigate-start";if(navigating)clearNotice();schedule();},enabled: () => enabled,
+        notice,navigation(type){navigating=type==="yt-navigate-start";if(navigating){clearNotice();owner?.area?.interrupt();}schedule();},enabled: () => enabled,
         ready: () => ready,
         schedule,
         bind(candidate) {
@@ -1950,6 +2401,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             });
         },
         invalidate,
+        message: getUiMessage,
         dispose() {
             if (disposed) return;
             disposed = true;
@@ -1975,8 +2427,24 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     function soon(fn){window.queueMicrotask(guarded(fn));}
     function guardedObserver(Ctor){if(!Ctor)return Ctor;return class{constructor(fn){const x=new Ctor(guarded(fn));observers.push(x);return x;}};}
     const MutationObserver=guardedObserver(window.MutationObserver),ResizeObserver=guardedObserver(window.ResizeObserver);
-    function dispose(){if(!live)return true;live=false;sharedBar?.detach();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
+    function dispose(){if(!live)return true;live=false;sharedBar?.detach();avoidArea?.dispose();pinned?.dispose();leavePlace();liveView?.end();for(const f of listeners)f();for(const o of observers)o.disconnect();for(const t of timers)window.clearTimeout(t);timers.clear();clearNativeChatOpenAttempt();disconnectNativeChatObserver();disconnectSubtitleGeometryObservers();playbackContextObserver?.disconnect();return true;}
 
+    let avoidArea = null, pinned = null, liveView = null;
+    // When the connection is made anew, the display is too. Where the head of the live is stays known, as long as the player plays on the same thing.
+    function livePage() {
+        let page = livePages.get(document);
+        if (!page) livePages.set(document, page = { left: null, wall: require('./live-sync.js').createWall({ steady: () => performance.now(), day: () => Date.now() }) });
+        return page;
+    }
+    function leavePlace() {
+        const known = liveView?.known(), video = known ? getCurrentMainMedia()?.video : null;
+        livePage().left = video ? { known, video: new WeakRef(video), source: video.currentSrc, key: videoKey(window.location.href) } : null;
+    }
+    function takePlace() {
+        const page = livePage(), left = page.left, video = left ? getCurrentMainMedia()?.video : null;
+        page.left = null;
+        return video && left.video.deref() === video && left.source === video.currentSrc && left.key === videoKey(window.location.href) ? left.known : null;
+    }
     const privateBridge = session.createBridge();
     const PHASE3_UNTUNED_RUNTIME = Object.freeze({
         geometryEpsilon: 1,
@@ -2106,6 +2574,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             tryOpenNativeChat();
         }
         sharedBar?.setEnabled(userEnabled);
+        avoidArea?.refresh();
+        liveView?.refresh();
+        pinned?.refresh();
         if (action?.type !== "set-user-enabled") privateBridge.synchronize();
         return transition;
     }
@@ -2307,6 +2778,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         });
         if (overlaySurface) overlaySurface.style.opacity = String(snapshot.opacityPercent / 100);
         if (fontMetricsChanged) phase3Runtime?.markGeometryDirty(geometryCore.DIRTY_SIGNALS.FONT_METRICS);
+        pinned?.restyle();
     }
 
     function refreshManagementBarPlacement() {
@@ -2375,6 +2847,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
             if (adActive === playbackContextWasAd) return;
             playbackContextWasAd = adActive;
             privateBridge.synchronize(); cleanupOverlay();
+            liveView?.look(); avoidArea?.refresh(); pinned?.refresh();
         });
         playbackContextObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
     }
@@ -2447,6 +2920,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function detectPage() {
         if (!live) return;
+        avoidArea?.refresh();
         if (!persistentSettingsReady) return;
         if (!isYouTubeWatchPage()) return;
         const nextPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`;
@@ -2464,13 +2938,16 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     }
 
     function handleNavigationStart() {
-        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); }
+        avoidArea?.interrupt();
+        if (privateBridge.navigationChanged()) { currentMessages = []; cleanupOverlay(); pinned?.clear(); liveView?.end(); }
     }
 
     function handlePageHide(event) {
+        avoidArea?.interrupt();
         // The browser may keep the page and bring it back: then only what is on the screen goes.
-        if (event?.persisted === true) { setReadIndicatorState('idle'); cleanupOverlay(); return; }
+        if (event?.persisted === true) { liveView?.stopped(); setReadIndicatorState('idle'); cleanupOverlay(); return; }
         privateBridge.retire();
+        liveView?.end();
         clearNativeChatOpenAttempt();
         disconnectNativeChatObserver();
         cleanupOverlay();
@@ -2478,7 +2955,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     function handleVisibilityChange() {
         privateBridge.synchronize();
-        if (document.hidden) { setReadIndicatorState('idle'); cleanupOverlay(); }
+        pinned?.refresh();
+        if (document.hidden) { avoidArea?.interrupt(); setReadIndicatorState('idle'); cleanupOverlay(); }
     }
 
     function handleGeometryChange() {
@@ -2494,7 +2972,7 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     }
 
     function handleReplayMediaContextChange(event) {
-        if (!privateBridge.mediaChanged(currentChatMode === 'live' && (event.type === 'seeking' || event.type === 'pause'))) return;
+        if (!privateBridge.mediaChanged(event.type === 'seeking' || event.type === 'pause')) return;
         const media = getCurrentMainMedia();
         if (!media || event.target !== media.video) return;
         if (currentChatMode === 'live' && ['pause', 'seeking'].includes(event.type)) {
@@ -2508,7 +2986,9 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
 
     const renderer = createRenderer({
         images: session.images,
+        wasTaken: message => takenBack.took(message),
         scheduleSurface: (callback, delay) => later(callback, delay),
+        surfaceReady: (...seen) => avoidArea?.launching(...seen),
         afterStart() { sharedBar?.moving(); },
         epochIdentity: privateBridge.rendererEpoch,
         ownsRendererLease: privateBridge.ownsRendererLease,
@@ -2535,6 +3015,57 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         withPresentationCleanup: privateBridge.privateEntry.withPresentationCleanup
     });
 
+    const { createAvoidArea, videoKey } = require('./avoid-area.js');
+    avoidArea = createAvoidArea({ document, window, overlayCore, MutationObserver, ResizeObserver,
+        media: getCurrentMainMedia, frame: renderer.surfaceFrame, displayActive: isEffectiveDisplayActive,
+        current: () => live && session.managementCurrent(), key: () => videoKey(window.location.href),
+        label: () => managementUI.message('areaFrame'), changed: () => { managementUI.schedule(); pinned?.schedule(); } });
+    const { createPinnedDisplay } = require('./pinned-display.js'), { pinMemoryOf } = require('./pinned-message.js');
+    const takenBack = pinMemoryOf(document);
+    const { createLiveView } = require('./live-sync.js');
+    liveView = createLiveView({ wall: livePage().wall, known: takePlace(), active: isEffectiveDisplayActive, later, cancel: cancelLater,
+        picture() {
+            const media = getCurrentMainMedia();
+            if (media && isAdPlaybackActive(media.player)) return 'AD';
+            if (!media || media.video.seeking || !overlayCore.isMainContentPlaybackEligible(media.player, media.video)) return null;
+            const badge = media.player.querySelector('.ytp-live-badge');
+            return { place: media.video.currentTime, atHead: !!badge && (badge.classList.contains('ytp-live-badge-is-livehead') || badge.disabled === true) };
+        },
+        show(list) {
+            try { session.images?.still?.(list); } catch { /* Images are optional. */ }
+            const { pendingOwner, productLease } = lastOwner ?? {};
+            const go = () => contentHandoff.showKept(list, pendingOwner, productLease);
+            if (lastOwner && go() === null) soon(go);
+        },
+        changed: () => managementUI.schedule(),
+        withdraw(note) { retract(message => { note?.(message); return true; }); } });
+    function retract(test) { const go = () => phase3Runtime?.retract?.(test); if (go() === null) window.queueMicrotask(go); }
+    // The owner of the last batch: under it, and under no other, comments from the memory may wait.
+    let lastOwner = null;
+    // Every answer passes here before its comments are given to the display, also one that is not displayed.
+    function noteLive(told) {
+        if (told.ended) { liveView.stopped(); return; }
+        if (!told.target || told.target !== videoKey(window.location.href)) return;
+        const named = new Set(told.events.filter(event => event.type === 'DELETE' && event.version === undefined).map(event => event.item));
+        const gone = told.events.some(event => event.type === 'DELETE' || event.type === 'DELETE_AUTHOR' || event.version !== undefined)
+            ? message => named.has(message.id) || takenBack.took(message) : null;
+        liveView.came(told, told.messages ?? [], gone, takenBack.refused);
+    }
+    // Only of the video that is open now. The comments of the same answer come after this and are asked for one by one.
+    function clearTakenBack(told) {
+        if (!told.target || told.target !== videoKey(window.location.href)) return;
+        const events = told.events.filter(event => event.type === 'DELETE' || event.type === 'DELETE_AUTHOR' || event.version !== undefined);
+        if (!events.length || !phase3Runtime?.queue.snapshot().length) return;
+        // By name too: one answer may delete more than is kept.
+        const named = new Set(events.filter(event => event.type === 'DELETE' && event.version === undefined).map(event => event.item));
+        retract(message => named.has(message?.id) || takenBack.took(message));
+    }
+    pinned = createPinnedDisplay({ document, window, MutationObserver, ResizeObserver, memory: pinMemoryOf(document), later, cancel: cancelLater,
+        media: getCurrentMainMedia, key: () => videoKey(window.location.href), active: isEffectiveDisplayActive, settings: () => runtimeSettings, line: () => liveView.now(),
+        avoid: () => avoidArea.shown(), captions: () => renderer.readCaptionBoxes(),
+        borrow: run => { try { return session.images?.borrow?.(run) ?? null; } catch { return null; } },
+        label: () => managementUI.message('pinnedLabel') });
+
     const contentHandoff = createContentHandoff({
         state: {
             get currentMessages() { return currentMessages; }, set currentMessages(value) { currentMessages = value; },
@@ -2550,7 +3081,12 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         overlayCore, phase5Tuning, performance, PHASE3_UNTUNED_RUNTIME,
         isEffectiveDisplayActive, getCurrentMainMedia, cleanupOverlay, ensurePhase3Runtime,
         ensureSubtitleGeometryObservers, ensurePlaybackContextObserver,
-        admitted(message, settings) {
+        // What the stream took back of this video, for one batch. It does not depend on whether the pinned message is shown.
+        behind() { liveView.look(); return liveView.state() !== 'HEAD'; },
+        takenBack(kept) { takenBack.of(videoKey(window.location.href)); return kept ? takenBack.took : takenBack.refused; },
+        admitted(message, settings, kept) {
+            liveView.drawn(message);
+            if (kept) return;
             try { session.images?.admitted(overlayCore.normalizeDanmakuMessage(message)); } catch { /* Images are optional. */ }
         },
         getPending: () => window.LiveFlowPendingSelection,
@@ -2563,8 +3099,12 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         setBinding(mode) { currentChatMode = mode; currentPageRevision = 0; currentPageLifecycleGeneration = 0;
             currentPageKey = `${window.location.origin}${window.location.pathname}${window.location.search}`; },
         onBatch(messages, scope, handle, pendingOwner, productLease) {
+            lastOwner = { pendingOwner, productLease };
             if (handle && contentHandoff.registerBatch(handle)) contentHandoff.processRegisteredBatch(handle, productLease);
             else contentHandoff.processLegacySuccess(messages, pendingOwner, scope, productLease);
+        }, onPins(told) {
+            // The box is only drawn. When that fails, what was taken back still goes.
+            try { liveView.look(); pinned.told(told); } finally { try { clearTakenBack(told); } finally { noteLive(told); } }
         }, setReadIndicatorState });
 
     listen(window,'yt-navigate-start', handleNavigationStart);
@@ -2576,15 +3116,23 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
     listen(window,'orientationchange', handleGeometryChange);
     listen(window,'pause', handleReplayMediaContextChange, true);
     listen(window,'seeking', handleReplayMediaContextChange, true);
+    const ofMain = event => event.target === getCurrentMainMedia()?.video;
+    listen(window,'seeking', event => { if (ofMain(event)) liveView.jump(); pinned.refresh(); }, true);
+    listen(window,'emptied', event => { if (ofMain(event)) liveView.cut(); }, true);
     listen(window,'ratechange', handleReplayMediaContextChange, true);
     for (const signal of ['play','playing','seeked','loadedmetadata','loadeddata','canplay','timeupdate','load']) {
         // Notifications only: actual native facts, never event payloads, authorize work.
-        listen(window,signal, () => privateBridge.synchronize(), true);
+        listen(window,signal, () => { privateBridge.synchronize(); if (signal !== 'load') { liveView.look(); pinned.refresh(); } }, true);
     }
     listen(document,'fullscreenchange', handleGeometryChange);
     listen(window.visualViewport,'resize', handleGeometryChange);
     listen(window.visualViewport,'scroll', handleGeometryChange);
+    // The area has its own look at sizes, because the geometry above answers only for a page that can be read now.
+    for (const signal of ['resize', 'orientationchange']) listen(window, signal, () => { avoidArea.schedule(); pinned.schedule(); });
+    for (const signal of ['resize', 'loadedmetadata']) listen(document, signal, avoidArea.schedule, true);
     listen(document.fonts, 'loadingdone', () => renderer.forgetSizes());
+    listen(document, 'fullscreenchange', () => { avoidArea.interrupt(); avoidArea.schedule(); pinned.schedule(); });
+    listen(window, 'blur', avoidArea.interrupt);
 
     function bindManagement(restorePresentation = false) {
         if (!live || !session.managementCurrent()) return;
@@ -2592,6 +3140,8 @@ function createManagementUI({realm, api, write, validRoute, target, recovering, 
         const candidate = {
             current: () => live && sharedBarCandidate === candidate && session.managementCurrent(),
             admitted: () => admitted,
+            place: () => currentChatMode === 'live' ? liveView.state() : 'HEAD',
+            area: avoidArea,
             restart() {
                 if(!candidate.current()||!userEnabled||!session.resetDisplay())return false;
                 const result=cleanupOverlay(true);

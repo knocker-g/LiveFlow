@@ -143,16 +143,163 @@
   "shortStop": {
     "message": "再読込み"
   },
+  "shortPast": {
+    "message": "過去の場面"
+  },
+  "shortBehind": {
+    "message": "コメントなし"
+  },
+  "movingPast": {
+    "message": "映像が最新より遅れています。この場面のコメントを表示しています"
+  },
+  "movingBehind": {
+    "message": "映像が最新より遅れていて、この場面のコメントは残っていません。プレーヤーの「ライブ」を押すと、最新のコメントに戻ります"
+  },
   "reloadPage": {
     "message": "再読み込みする"
   },
   "imagesUnavailable": {
-    "message": "現在、画像を取得できません。文字の弾幕は流れ続けます。"
+    "message": "現在、新しい画像を取得できません。文字の弾幕は流れ続けます。"
   },
   "otherSection": {
     "message": "その他"
   },
   "showAvatarsDescription": {
     "message": "コメントに投稿者のアイコンを表示します。"
+  },
+  "avoidArea": {
+    "message": "回避範囲"
+  },
+  "avoidAreaActive": {
+    "message": "回避範囲あり"
+  },
+  "avoidAreaPaused": {
+    "message": "回避範囲 休止中"
+  },
+  "areaGuide": {
+    "message": "ドラッグで範囲を指定。枠の中で移動、四隅で調整します。"
+  },
+  "areaSmall": {
+    "message": "小さすぎます。縦横とも映像の5%以上にしてください。"
+  },
+  "areaLarge": {
+    "message": "大きすぎます。映像の半分以下にしてください。"
+  },
+  "areaTooSmall": {
+    "message": "映像の表示が小さいため指定できません（480×270以上）。"
+  },
+  "areaBusy": {
+    "message": "今は指定できません（広告中、全画面など）。"
+  },
+  "areaFrame": {
+    "message": "弾幕を流さない範囲。矢印キーで移動、Shiftと矢印キーで大きさの変更、Enterで確定、Escで取り消し"
+  },
+  "areaApply": {
+    "message": "確定"
+  },
+  "areaClear": {
+    "message": "解除"
+  },
+  "areaMove": {
+    "message": "移動"
+  },
+  "areaTopLeft": {
+    "message": "左上を調整"
+  },
+  "areaBottomRight": {
+    "message": "右下を調整"
+  },
+  "imageDetail": {
+    "message": "画像の状態"
+  },
+  "imageDetailCopy": {
+    "message": "状態をコピー"
+  },
+  "imageDetailCopied": {
+    "message": "コピーしました"
+  },
+  "imageDetailNotCopied": {
+    "message": "コピーできませんでした"
+  },
+  "imageWorks": {
+    "message": "新しい画像を取得できます。"
+  },
+  "imageRests": {
+    "message": "取得の失敗が続いたため、新しい画像を休んでいます。"
+  },
+  "imageReason": {
+    "message": "理由：{n}。"
+  },
+  "imageRestLeft": {
+    "message": "約{n}分後に、もう一度試す見込みです。長くなる場合もあります。"
+  },
+  "imageFull": {
+    "message": "1時間の上限に達したため、新しい画像を休んでいます。"
+  },
+  "imageFullLeft": {
+    "message": "約{n}分後から、少しずつ戻る見込みです。"
+  },
+  "imageIconsFull": {
+    "message": "新しいアイコンだけ、1時間の上限で休んでいます。約{n}分後から戻る見込みです。"
+  },
+  "imageRecord": {
+    "message": "取得量の記録を読めないため、新しい画像を休んでいます。最長で1時間ほどかかる見込みです。"
+  },
+  "imageInside": {
+    "message": "拡張機能の中で確認に失敗しています。ページを再読み込みすると直ることがあります。"
+  },
+  "imageUnknown": {
+    "message": "取得量の記録を今は読めないため、状態は不明です。"
+  },
+  "imageNoPage": {
+    "message": "このタブの動画ページから返事がありません。"
+  },
+  "imageIconsUnknown": {
+    "message": "アイコンの設定を読めていません。ページを再読み込みすると直ることがあります。"
+  },
+  "imageKept": {
+    "message": "すぐに表示できる画像：{n}"
+  },
+  "imageKinds": {
+    "message": "スタンプ {a}、アイコン {b}"
+  },
+  "imageLast": {
+    "message": "直近の失敗：{n}"
+  },
+  "imageAgo": {
+    "message": "（約{n}分前）"
+  },
+  "imageFaultTIMEOUT": {
+    "message": "応答が遅い"
+  },
+  "imageFaultNETWORK": {
+    "message": "通信エラー"
+  },
+  "imageFaultBUSY": {
+    "message": "配信側の混雑"
+  },
+  "imageFaultREFUSED": {
+    "message": "配信側の拒否"
+  },
+  "imageFaultANSWER": {
+    "message": "想定外の応答"
+  },
+  "imageFaultFORMAT": {
+    "message": "画像の形式"
+  },
+  "imageFaultOTHER": {
+    "message": "その他"
+  },
+  "imageAgoSoon": {
+    "message": "（1分以内）"
+  },
+  "showPinnedComments": {
+    "message": "固定コメントを表示"
+  },
+  "showPinnedDescription": {
+    "message": "配信者がチャットに固定したコメントを、映像の上部に表示します。"
+  },
+  "pinnedLabel": {
+    "message": "固定コメント"
   }
 }

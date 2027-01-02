@@ -230,7 +230,8 @@ const r6Crypto=(()=>{try{return (function createRebindPrimitives(crypto, Encoder
                 return true;
             },
             start({oldPort,newPort,expectedEpoch,expectedBinding,fenced}){
-                if(disabled||(purpose==="R6_LIVE_READ_TRANSPORT"?used===expectedEpoch:used)||pending||oldPort!==(cutover?.port??originalPort)||purpose!=='D26_INITIAL_HANDOFF'&&expectedEpoch!==(cutover?.epoch??1)||cutover&&expectedBinding!==cutover.binding||!newPort||newPort===oldPort||!epoch(expectedEpoch)||!id(expectedBinding)||
+                const again=purpose==='D26_INITIAL_HANDOFF';if(again&&pending&&used===pending.expectedBinding&&expectedBinding!==used)pending=null;
+                if(disabled||(purpose==="R6_LIVE_READ_TRANSPORT"?used===expectedEpoch:again?used===expectedBinding:used)||pending||oldPort!==(cutover?.port??originalPort)||purpose!=='D26_INITIAL_HANDOFF'&&expectedEpoch!==(cutover?.epoch??1)||cutover&&expectedBinding!==cutover.binding||!newPort||newPort===oldPort||!epoch(expectedEpoch)||!id(expectedBinding)||
                    typeof fenced!=='function'||fenced()!==true)return null;
                 const attempt=nonce();
                 pending={port:newPort,expectedEpoch,expectedBinding,attempt,fenced};
@@ -238,10 +239,10 @@ const r6Crypto=(()=>{try{return (function createRebindPrimitives(crypto, Encoder
             },
             async prove(port,challenge){
                 const row=pending, bytes=transcript(challenge,purpose);
-                if(disabled||!row||(purpose==="R6_LIVE_READ_TRANSPORT"?used===row.expectedEpoch:used)||port!==row.port||!bytes||challenge.attempt!==row.attempt||
+                if(disabled||!row||(purpose==="R6_LIVE_READ_TRANSPORT"?used===row.expectedEpoch:purpose==='D26_INITIAL_HANDOFF'?used===row.expectedBinding:used)||port!==row.port||!bytes||challenge.attempt!==row.attempt||
                    challenge.generation!==generation||challenge.expectedEpoch!==row.expectedEpoch||
                    challenge.expectedBinding!==row.expectedBinding||!sameRoute(challenge.route,route)||row.fenced()!==true)return null;
-                used=row.expectedEpoch;
+                used=purpose==='D26_INITIAL_HANDOFF'?row.expectedBinding:row.expectedEpoch;
                 try{
                     const signature=encode(await sign(signatureAlgorithm,keys.privateKey,bytes));
                     return !disabled&&pending===row&&row.fenced()===true?signature:null;
@@ -574,9 +575,7 @@ function sealRetiredAcquisition(candidate,coordinator,receipt,channel,realm,curr
    }else if(packet.kind==='D_D26_COMMIT'){
     const accepted=Reflect.ownKeys(packet).length===4&&packet.attempt===attempt&&packet.generation===value.operationId&&packet.accepted===true&&!!offer;
     if(accepted&&value.handoffSigner){
-     const row={channel,offer,peerClosed:false,started:false,spent:false};
-     value.initialHandoff=row;
-     channel.onWake(kind=>{if(kind==='DISCONNECTED')row.peerClosed=true;});
+     holdInitial(value,channel,offer);
     }
     finish(accepted);
    }
@@ -603,6 +602,11 @@ function reportEnded(candidate,coordinator,receipt,channel,realm){
   if(!next.post({kind:'D_READ_ENDED',generation:value.operationId,epoch:binding.epoch,binding:binding.id,...(delay===undefined?{}:{delay})}))finish(null);
  });
 }
+function holdInitial(value,channel,offer){
+ const row={channel,offer,peerClosed:false,started:false,spent:false};
+ value.initialHandoff=row;
+ channel.onWake(kind=>{if(kind==='DISCONNECTED')row.peerClosed=true;});
+}
 function canHandoffInitial(candidate,previous){
  const value=candidates.get(candidate), row=value?.initialHandoff;
  return !!row&&row.channel===previous&&row.peerClosed&&previous.closed&&!row.started&&!row.spent;
@@ -626,7 +630,10 @@ function handoffInitial(candidate,previous,channel,currentContext,complete){
  const remove=channel.onWake(kind=>{if(kind==='DISCONNECTED')finish(false);});
  function finish(accepted){
     if(done)return;
-    done=true;remove();next.closurePacket=null;value.handoffSigner.disable();complete(accepted);
+    done=true;remove();next.closurePacket=null;
+    // What was given can be given on, as long as nothing was reserved under it. Anything but a clear yes ends it.
+    if(accepted)holdInitial(value,channel,offer);else value.handoffSigner.disable();
+    complete(accepted);
  }
  next.closurePacket=async packet=>{
     if(done||!current()){finish(false);return;}
@@ -708,6 +715,12 @@ function connectDataChannel(api,document,readOnly=false,openSignal,explain){
    if(!finishClose(true))return;
    try{port.disconnect();}catch{}
   }
+  // The browser does not tell a page that it had frozen about a connection that ended meanwhile. A word without a meaning to the Worker
+  // finds it out: it can not be sent on an ended connection. On one that is there nothing happens.
+  function endedWhileFrozen(){
+   if(closed)return;
+   try{port.postMessage({kind:'D_DATA_CANCEL',operationId:'0'.repeat(32)});}catch{finishClose(true);}
+  }
   function account(binding,generation,action,operation,delay,signal,retainTerminal=false,onSent,predecessor,episode,localOnly,derived,background,failure){if(!binding)return Promise.resolve('UNKNOWN_DENY');const starts=action==='CLAIM'||action==='BEGIN',mode=starts?eligible.get(generation)?.():null;if(closed||!route||starts&&!mode)return Promise.resolve('UNKNOWN_DENY');return new Promise(resolve=>{
    const requestId=++accountSequence;
    const stopped=()=>done('UNKNOWN_DENY');
@@ -772,7 +785,7 @@ function connectDataChannel(api,document,readOnly=false,openSignal,explain){
    }
    if(packet?.kind==='D_ACCOUNT_RESULT'){const done=accounts.get(packet.requestId);if(done){accounts.delete(packet.requestId);done(['COMMITTED','NO_DEBIT','ALREADY_SPENT','CLOSED_NO_EMISSION'].includes(packet.status)||packet.status?.kind==='TERMINAL_SETTLED'?packet.status:'UNKNOWN_DENY');}return;}
    if(!route){if(packet?.kind!=='D_ROUTE')return;const c=validateEnvelope({version:1,operationId:'0'.repeat(32),route:packet.route,result:{status:'ERROR',stage:'COORDINATOR',code:'PERMIT_DENIED'}});if(!c.valid||c.value.route.frameId!==0){closeLocal();return;}route=Object.freeze(c.value.route);
-    channel=Object.freeze({route,get closed(){return closed;},close:closeLocal,closedWhileKept,onWake(f){if(closed||typeof f!=='function')return ()=>{};wakeListeners.add(f);return ()=>wakeListeners.delete(f);},bound(generation){
+    channel=Object.freeze({route,get closed(){return closed;},close:closeLocal,closedWhileKept,endedWhileFrozen,onWake(f){if(closed||typeof f!=='function')return ()=>{};wakeListeners.add(f);return ()=>wakeListeners.delete(f);},bound(generation){
       let original=null;
       const capture=()=>original??=(bindings.get(generation)??null);
       const issue=(...args)=>account(capture(),...args);

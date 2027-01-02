@@ -35,12 +35,24 @@ test('guest, tooltip-only, unrecognized, malformed and conflicting evidence neve
         [badge({ icon: { iconType: 'owner' } })], [badge({ icon: { iconType: 'UNKNOWN_ROLE' } })],
         [badge({ customThumbnail: {} })], [badge({ customThumbnail: { thumbnails: [{ url: 'javascript:alert(1)' }] } })],
         [badge({ customThumbnail: { thumbnails: [{ url: 'https://example.com/member.png' }] }, icon: { iconType: 'UNKNOWN_ROLE' } })],
-        [owner, moderator], [member, owner], [member, moderator]];
+        [owner, moderator], [owner, moderator, member],
+        [badge({ icon: { iconType: 'OWNER_X' } }), badge({ customThumbnail: { thumbnails: [{ url: 'javascript:alert(1)' }] } })]];
     for (const evidence of cases) {
         const message = ChatMessage.fromRenderer(renderer(evidence));
         assert.equal(message.authorRole, 'guest', JSON.stringify(evidence));
         assert.equal(message.message, 'Keep this body');
         assert.equal(normalizeDanmakuMessage(message).authorRole, 'guest');
+    }
+});
+
+test('the streamer and a moderator who are members too keep their role, in both orders and in every kind of comment', () => {
+    for (const [role, evidence] of [['moderator', moderator], ['owner', owner]]) for (const badges of [[evidence, member], [member, evidence], [member, evidence, member, evidence]]) {
+        for (const messageType of ['text', 'superChat', 'superSticker']) {
+            const message = ChatMessage.fromRenderer(renderer(badges), messageType);
+            assert.equal(message.authorRole, role); assert.equal(normalizeDanmakuMessage(message).authorRole, role);
+        }
+        // Words that say the same are no evidence beside the badge of a member.
+        assert.equal(ChatMessage.fromRenderer(renderer([member, badge({ tooltip: role }), badge({ icon: { iconType: role } })])).authorRole, 'member');
     }
 });
 
@@ -69,4 +81,15 @@ test('shared Live and Replay Adapter preserves source ordering and offsets for n
     assert.equal(milestone.authorRole, 'member');
     assert.equal(milestone.messageType, 'text');
     assert.equal(milestone.message, 'Keep this body');
+});
+
+test('a streamer or moderator who is a member too is drawn in the color of the higher role', () => {
+    const { cardPage } = require('./fixtures/card-page.js');
+    const look = badges => {
+        const { node } = cardPage({ settings: { roleColorsEnabled: true } }).launch({ ...ChatMessage.fromRenderer(renderer(badges)), id: 'id' });
+        return `${node.dataset.authorRole} ${node.style.cssText}`;
+    };
+    const plain = look([member]);
+    for (const evidence of [moderator, owner]) { assert.equal(look([evidence, member]), look([evidence])); assert.notEqual(look([evidence, member]), plain); }
+    assert.equal(look([owner, moderator]).startsWith('guest '), true);
 });

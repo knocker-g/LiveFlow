@@ -1,5 +1,5 @@
 (function (global) {
-    const { transferImageCandidate, transferAuthorPhoto } = require('./image-candidate.js');
+    const { transferImageCandidate, transferAuthorPhoto, getImageCandidate } = require('./image-candidate.js');
     const MAX_VISIBLE_MESSAGES = 20;
     const DANMAKU_FONT_SIZE_PX = 24;
     const DANMAKU_LINE_HEIGHT_PX = 32;
@@ -13,6 +13,9 @@
     const DANMAKU_LIVE_MAX_WAIT_MS = 10000;
     const DANMAKU_PACE = Object.freeze({ hold: 8500, target: 9000, share: 1.2, late: 1.1, mean: 4600, perWaiting: 120, step: 2500, first: 3500, silence: 15000, same: 500, near: 2000 });
     const DANMAKU_MAX_MESSAGE_LENGTH = 300;
+    // For a comment that is too long with the names of its member emoji.
+    const DANMAKU_MAX_EMOJI_PLACES = 100;
+    const DANMAKU_MAX_RECOUNTED_TEXT = 9600;
     const MIN_PLAYABLE_READY_STATE = 2;
     const DANMAKU_TARGET_DURATION_MS = 8000;
     const DANMAKU_MIN_SPEED_PX_PER_SECOND = 120;
@@ -29,12 +32,15 @@
     const DANMAKU_MIN_TARGET_DURATION_MS = 6400;
 
     let segmenter = null;
+    function graphemesOf(value) {
+        if (typeof Intl?.Segmenter !== 'function') return null;
+        segmenter ??= new Intl.Segmenter('und', { granularity: 'grapheme' });
+        return segmenter.segment(value);
+    }
     function segmentGraphemes(value) {
         if (typeof value !== 'string' || value.length === 0) return Object.freeze([]);
-        if (typeof Intl?.Segmenter === 'function') {
-            segmenter ??= new Intl.Segmenter('und', { granularity: 'grapheme' });
-            return Object.freeze(Array.from(segmenter.segment(value), ({ segment }) => segment));
-        }
+        const graphemes = graphemesOf(value);
+        if (graphemes) return Object.freeze(Array.from(graphemes, ({ segment }) => segment));
         // Chrome supports Intl.Segmenter; this fallback keeps code points intact without UTF-16 splitting.
         return Object.freeze(Array.from(value));
     }
@@ -68,9 +74,34 @@
         return author ? `${author}: ${message.message}` : message.message;
     }
 
+    // The number of letters, or `limit` + 1 as soon as there are more.
+    function countGraphemes(value, limit) {
+        let count = 0;
+        if (value) for (const _grapheme of graphemesOf(value) ?? value) if (++count > limit) break;
+        return count;
+    }
+    // A member emoji that the reader of the chat marked: from a known address, so its picture may be asked for.
+    const isMemberEmoji = run => run?.type === 'image' && run.isCustomEmoji === true && getImageCandidate(run, 'CUSTOM_EMOJI') !== null;
+    // Whether a text that is too long is short enough when each member emoji counts as one letter and not by the length of its name.
+    function fitsWithEmojiPlaces(message) {
+        if (message.messageType === 'superSticker' || !Array.isArray(message.messageRuns)) return false;
+        let places = 0, letters = 0, length = 0, part = '';
+        const count = () => { letters += countGraphemes(part, DANMAKU_MAX_MESSAGE_LENGTH); part = ''; return places + letters <= DANMAKU_MAX_MESSAGE_LENGTH; };
+        for (const run of message.messageRuns) {
+            if (isMemberEmoji(run)) { if (++places > DANMAKU_MAX_EMOJI_PLACES || !count()) return false; continue; }
+            const text = run?.type === 'text' ? run.text : run?.type === 'image' ? run.alt : '';
+            if (typeof text !== 'string') continue;
+            if ((length += text.length) > DANMAKU_MAX_RECOUNTED_TEXT) return false;
+            part += text;
+        }
+        return places > 0 && count();
+    }
+
     function normalizeDanmakuMessage(message) {
         if (!message || !['text', 'superChat', 'superSticker'].includes(message.messageType) || typeof message.message !== 'string') return null;
         const text = message.message;
+        const emojiPlaces = countGraphemes(text, DANMAKU_MAX_MESSAGE_LENGTH) > DANMAKU_MAX_MESSAGE_LENGTH;
+        if (emojiPlaces && !fitsWithEmojiPlaces(message)) return null;
         const visibleText = text.trim();
         const purchaseAmountText = typeof message.purchaseAmountText === 'string' ? message.purchaseAmountText.trim() : '';
         const sticker = message.messageType === 'superSticker' && message.sticker
@@ -85,8 +116,7 @@
                 return url ? [transferImageCandidate(run, { type: 'image', url, alt: typeof run.alt === 'string' ? run.alt : '', isCustomEmoji: run.isCustomEmoji === true }, 'CUSTOM_EMOJI')] : [];
             })
             : visibleText ? [{ type: 'text', text }] : [];
-        if ((!visibleText && messageRuns.length === 0 && !purchaseAmountText && !sticker?.url) ||
-            segmentGraphemes(text).length > DANMAKU_MAX_MESSAGE_LENGTH) return null;
+        if (!visibleText && messageRuns.length === 0 && !purchaseAmountText && !sticker?.url) return null;
         const normalized = {
             id: typeof message.id === 'string' ? message.id : '',
             text,
@@ -97,6 +127,8 @@
             laneSpan: getDanmakuLaneSpan(message),
             messageRuns
         };
+        // Each member emoji of this comment has a place of the size of a letter, with or without its picture. Its name is never drawn.
+        if (emojiPlaces) normalized.emojiPlaces = true;
         if (message.messageType !== 'text') {
             normalized.messageType = message.messageType;
             normalized.purchaseAmountText = purchaseAmountText;
@@ -137,7 +169,7 @@
             const url = normalizeImageUrl(run.url);
             if (!url) return [];
             const alt = typeof run.alt === 'string' ? run.alt : '';
-            return settings.emojiImages === false
+            return settings.emojiImages === false && message.emojiPlaces !== true
                 ? alt ? [{ type: 'text', text: alt }] : []
                 : [transferImageCandidate(run, { type: 'image', url, alt, isCustomEmoji: run.isCustomEmoji === true }, 'CUSTOM_EMOJI')];
         });
@@ -163,6 +195,13 @@
             if (color) normalized[key] = color;
         }
         return normalized;
+    }
+
+    // The outline of a comment: its own letters in the dark colour, moved to eight sides. A browser that darkens a page by itself makes a dark
+    // stroke white; it leaves a shadow as it is.
+    const OUTLINE_SIDES = Object.freeze([[1, 0], [-1, 0], [0, 1], [0, -1], [.71, .71], [-.71, .71], [.71, -.71], [-.71, -.71]]);
+    function createOutlineShadow(width, color) {
+        return OUTLINE_SIDES.map(([x, y]) => `${(x * width / 2).toFixed(2)}px ${(y * width / 2).toFixed(2)}px 0 ${color}`).join(',');
     }
 
     function withCssColorAlpha(value, alpha = 0.8) {
@@ -651,6 +690,19 @@
         } });
     }
 
+    // What the browser reports is rounded, and dividing by a scale rounds it again. Two rows that touch may then seem to lie on each other by less
+    // than a thousandth of a pixel, and the collision rules, which are exact, refuse the row. Where a comment was put is known: when the reported
+    // length is that near to it, it is that one. Anything further away stays as it is reported, so that an overlap is still seen as one.
+    const ROUNDING = 1 / 16;
+    function settleLength(seen, meant) {
+        return Math.abs(seen - meant) < ROUNDING ? meant : seen;
+    }
+    // Rows and half rows: the heights that the lanes have.
+    function settleRowHeight(height, pitch) {
+        const half = pitch / 2;
+        return settleLength(height, Math.max(1, Math.round(height / half)) * half);
+    }
+
     function calculateVideoSurfaceRect(playerRect, videoRect) {
         if (!playerRect || !videoRect) return null;
         const values = [
@@ -686,6 +738,9 @@
         calculateActiveLimit,
         DANMAKU_MAX_LANES,
         DANMAKU_MAX_MESSAGE_LENGTH,
+        DANMAKU_MAX_EMOJI_PLACES,
+        DANMAKU_MAX_RECOUNTED_TEXT,
+        isMemberEmoji,
         MIN_PLAYABLE_READY_STATE,
         DANMAKU_TARGET_DURATION_MS,
         DANMAKU_MIN_SPEED_PX_PER_SECOND,
@@ -713,10 +768,13 @@
         getRenderableMessageRuns,
         normalizeYouTubeColor,
         normalizeMessageColors,
+        createOutlineShadow,
         withCssColorAlpha,
         calculateLaneCount,
         selectAvailableLane,
         createPlayerSpace,
+        settleLength,
+        settleRowHeight,
         calculateDanmakuMotion,
         calculateDanmakuSpeed,
         calculateCompensatedDanmakuDuration,

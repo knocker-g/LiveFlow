@@ -8,7 +8,7 @@ const { createManagementUI, startContent } = require('../../src/youtube-chat.js'
 const { createSchedulerRuntime } = require('../../src/scheduler-runtime.js');
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 
-async function open({ width = 1280, height = 720, video = null, scale = 1, picture = [1920, 1080], css = {}, language = 'ja', support = true, textWidth = 160 } = {}) {
+async function open({ width = 1280, height = 720, video = null, scale = 1, picture = [1920, 1080], css = {}, language = 'ja', support = true, textWidth = 160, mode = 'live', media = () => true, stored = {} } = {}) {
     let now = 1000, count = 0;
     const view = { scale, scaleY: scale, left: 24, top: 56, turned: false }, timers = new Map(), frames = new Map(), calls = { styles: 0, network: 0, launches: [], events: [], runtimes: 0 };
     const observers = [];
@@ -115,14 +115,14 @@ async function open({ width = 1280, height = 720, video = null, scale = 1, pictu
     }
     const words = JSON.parse(fs.readFileSync(path.join(__dirname, `../../_locales/${language}/messages.json`), 'utf8')), store = {};
     const api = { i18n: { getMessage: key => words[key]?.message ?? '' }, storage: { onChanged: { addListener() {}, removeListener() {} }, local: {
-        get: (keys, reply) => reply({}), set: (value, reply) => { Object.assign(store, value); reply?.(); } } } };
+        get: (keys, reply) => reply({ ...stored }), set: (value, reply) => { Object.assign(store, value); reply?.(); } } } };
     const w = { view, player, film, document, win, calls, store, timers, frames, observers, current: true, recovering: false, changed: false, dispatch, words };
     w.ui = createManagementUI({ realm: win, api, write: (_p, _n, _a, effect) => effect(), validRoute: () => true, target: () => new URL(win.location.href).searchParams.get('v'), recovering: () => w.recovering, reloadPage() {} });
     let hooks = null, runtime = null;
     function owner() {
         const made = {};
         startContent({ managementUI: w.ui, images: null, resetDisplay: () => true, managementCurrent: () => w.current && !made.gone, lifecycle: { capture: shell => { made.shell = shell; } },
-            createBridge: () => ({ privateEntry: {}, rendererEpoch: {}, bind(value) { hooks = made.hooks = value; }, start() { made.hooks.setBinding('live'); made.hooks.setReadIndicatorState('active'); }, synchronize() {}, retire() {}, mediaChanged: () => true,
+            createBridge: () => ({ privateEntry: {}, rendererEpoch: {}, bind(value) { hooks = made.hooks = value; }, start() { made.hooks.setBinding(mode); made.hooks.setReadIndicatorState('active'); }, synchronize() {}, retire() {}, mediaChanged: held => media(held),
                 geometryChanged: () => true, navigationChanged: () => w.changed, cleanupPresentation: renderer => renderer.cleanupOverlay(),
                 createRuntime(options) {
                     calls.runtimes++;

@@ -32,7 +32,7 @@ function createDocument() {
     const all = node => [node, ...node.childNodes.filter(n => n.tagName).flatMap(all)];
     const fits = (node, s) => s.startsWith('#') ? node.id === s.slice(1) : s === '[data-i18n]' ? !!node.dataset.i18n : node.tagName === s.toUpperCase();
     const find = (from, selector) => all(from).slice(1).filter(node => fits(node, selector));
-    const document = { activeElement: null, createElement: tag => new Node(tag), createTextNode: text, hidden: false };
+    const document = { activeElement: null, createElement: tag => new Node(tag), createElementNS: (_space, tag) => new Node(tag), createTextNode: text, hidden: false };
     document.documentElement = new Node('html');
     document.head = document.documentElement.appendChild(new Node('head'));
     document.body = document.documentElement.appendChild(new Node('body'));
